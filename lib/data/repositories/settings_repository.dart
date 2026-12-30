@@ -1,0 +1,270 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../core/constants/system_categories.dart';
+
+class AppSettings {
+  const AppSettings({
+    this.baseUrl = AppDefaults.defaultBaseUrl,
+    this.apiKey = '',
+    this.primaryModel = AppDefaults.defaultPrimaryModel,
+    this.secondaryModel = AppDefaults.defaultSecondaryModel,
+    this.confidenceThreshold = AppDefaults.defaultConfidenceThreshold,
+    this.concurrency = AppDefaults.defaultConcurrency,
+    this.budgetLimitCny = AppDefaults.defaultBudgetLimitCny,
+    this.namingTemplate = AppDefaults.defaultNamingTemplate,
+    this.privacyFilterEnabled = true,
+    this.customSensitiveKeywords = const [],
+    this.excludedAlbums = const [],
+    this.themeMode = ThemeMode.system,
+    this.totalPromptTokens = 0,
+    this.totalCompletionTokens = 0,
+    this.estimatedCostCny = 0.0,
+    this.lastRuleSetHash = '',
+  });
+
+  final String baseUrl;
+  final String apiKey;
+  final String primaryModel;
+  final String secondaryModel;
+  final double confidenceThreshold;
+  final int concurrency;
+  final double budgetLimitCny;
+  final String namingTemplate;
+  final bool privacyFilterEnabled;
+  final List<String> customSensitiveKeywords;
+  final List<String> excludedAlbums;
+  final ThemeMode themeMode;
+  final int totalPromptTokens;
+  final int totalCompletionTokens;
+  final double estimatedCostCny;
+  final String lastRuleSetHash;
+
+  bool get hasApiKey => apiKey.trim().isNotEmpty;
+
+  static double estimateCostCny({
+    required int promptTokens,
+    required int completionTokens,
+  }) {
+    return (promptTokens / 1000000.0) * AppDefaults.flashInputPricePerMillionCny +
+        (completionTokens / 1000000.0) *
+            AppDefaults.flashOutputPricePerMillionCny;
+  }
+
+  static double estimateBatchCostCny(int imageCount) {
+    return estimateCostCny(
+      promptTokens: imageCount * AppDefaults.estimatedPromptTokensPerImage,
+      completionTokens:
+          imageCount * AppDefaults.estimatedCompletionTokensPerImage,
+    );
+  }
+
+  AppSettings copyWith({
+    String? baseUrl,
+    String? apiKey,
+    String? primaryModel,
+    String? secondaryModel,
+    double? confidenceThreshold,
+    int? concurrency,
+    double? budgetLimitCny,
+    String? namingTemplate,
+    bool? privacyFilterEnabled,
+    List<String>? customSensitiveKeywords,
+    List<String>? excludedAlbums,
+    ThemeMode? themeMode,
+    int? totalPromptTokens,
+    int? totalCompletionTokens,
+    double? estimatedCostCny,
+    String? lastRuleSetHash,
+  }) {
+    return AppSettings(
+      baseUrl: baseUrl ?? this.baseUrl,
+      apiKey: apiKey ?? this.apiKey,
+      primaryModel: primaryModel ?? this.primaryModel,
+      secondaryModel: secondaryModel ?? this.secondaryModel,
+      confidenceThreshold: confidenceThreshold ?? this.confidenceThreshold,
+      concurrency: concurrency ?? this.concurrency,
+      budgetLimitCny: budgetLimitCny ?? this.budgetLimitCny,
+      namingTemplate: namingTemplate ?? this.namingTemplate,
+      privacyFilterEnabled: privacyFilterEnabled ?? this.privacyFilterEnabled,
+      customSensitiveKeywords:
+          customSensitiveKeywords ?? this.customSensitiveKeywords,
+      excludedAlbums: excludedAlbums ?? this.excludedAlbums,
+      themeMode: themeMode ?? this.themeMode,
+      totalPromptTokens: totalPromptTokens ?? this.totalPromptTokens,
+      totalCompletionTokens:
+          totalCompletionTokens ?? this.totalCompletionTokens,
+      estimatedCostCny: estimatedCostCny ?? this.estimatedCostCny,
+      lastRuleSetHash: lastRuleSetHash ?? this.lastRuleSetHash,
+    );
+  }
+}
+
+class SettingsRepository {
+  SettingsRepository({
+    this._prefs,
+    FlutterSecureStorage? secureStorage,
+  }) : _secureStorage = secureStorage ?? const FlutterSecureStorage();
+
+  SharedPreferences? _prefs;
+  final FlutterSecureStorage _secureStorage;
+
+  static const _kApiKey = 'starfolio_api_key';
+  static const _kBaseUrl = 'base_url';
+  static const _kPrimaryModel = 'primary_model';
+  static const _kSecondaryModel = 'secondary_model';
+  static const _kConfidenceThreshold = 'confidence_threshold';
+  static const _kConcurrency = 'concurrency';
+  static const _kBudgetLimit = 'budget_limit_cny';
+  static const _kNamingTemplate = 'naming_template';
+  static const _kPrivacyEnabled = 'privacy_filter_enabled';
+  static const _kCustomKeywords = 'custom_sensitive_keywords';
+  static const _kExcludedAlbums = 'excluded_albums';
+  static const _kThemeMode = 'theme_mode';
+  static const _kPromptTokens = 'total_prompt_tokens';
+  static const _kCompletionTokens = 'total_completion_tokens';
+  static const _kEstimatedCost = 'estimated_cost_cny';
+  static const _kLastRuleHash = 'last_rule_set_hash';
+
+  Future<SharedPreferences> _ensurePrefs() async {
+    return _prefs ??= await SharedPreferences.getInstance();
+  }
+
+  Future<AppSettings> load() async {
+    final prefs = await _ensurePrefs();
+    String apiKey = '';
+    try {
+      apiKey = await _secureStorage.read(key: _kApiKey) ?? '';
+    } catch (_) {
+      apiKey = '';
+    }
+    return AppSettings(
+      baseUrl: prefs.getString(_kBaseUrl) ?? AppDefaults.defaultBaseUrl,
+      apiKey: apiKey,
+      primaryModel:
+          prefs.getString(_kPrimaryModel) ?? AppDefaults.defaultPrimaryModel,
+      secondaryModel: prefs.getString(_kSecondaryModel) ??
+          AppDefaults.defaultSecondaryModel,
+      confidenceThreshold: prefs.getDouble(_kConfidenceThreshold) ??
+          AppDefaults.defaultConfidenceThreshold,
+      concurrency: (prefs.getInt(_kConcurrency) ?? AppDefaults.defaultConcurrency)
+          .clamp(AppDefaults.minConcurrency, AppDefaults.maxConcurrency),
+      budgetLimitCny:
+          prefs.getDouble(_kBudgetLimit) ?? AppDefaults.defaultBudgetLimitCny,
+      namingTemplate: prefs.getString(_kNamingTemplate) ??
+          AppDefaults.defaultNamingTemplate,
+      privacyFilterEnabled: prefs.getBool(_kPrivacyEnabled) ?? true,
+      customSensitiveKeywords: _decodeStringList(prefs.getString(_kCustomKeywords)),
+      excludedAlbums: _decodeStringList(prefs.getString(_kExcludedAlbums)),
+      themeMode: _decodeThemeMode(prefs.getString(_kThemeMode)),
+      totalPromptTokens: prefs.getInt(_kPromptTokens) ?? 0,
+      totalCompletionTokens: prefs.getInt(_kCompletionTokens) ?? 0,
+      estimatedCostCny: prefs.getDouble(_kEstimatedCost) ?? 0.0,
+      lastRuleSetHash: prefs.getString(_kLastRuleHash) ?? '',
+    );
+  }
+
+  Future<void> save(AppSettings settings) async {
+    final prefs = await _ensurePrefs();
+    await _secureStorage.write(key: _kApiKey, value: settings.apiKey.trim());
+    await prefs.setString(_kBaseUrl, settings.baseUrl.trim());
+    await prefs.setString(_kPrimaryModel, settings.primaryModel.trim());
+    await prefs.setString(_kSecondaryModel, settings.secondaryModel.trim());
+    await prefs.setDouble(_kConfidenceThreshold, settings.confidenceThreshold);
+    await prefs.setInt(_kConcurrency, settings.concurrency);
+    await prefs.setDouble(_kBudgetLimit, settings.budgetLimitCny);
+    await prefs.setString(_kNamingTemplate, settings.namingTemplate.trim());
+    await prefs.setBool(_kPrivacyEnabled, settings.privacyFilterEnabled);
+    await prefs.setString(
+      _kCustomKeywords,
+      jsonEncode(settings.customSensitiveKeywords),
+    );
+    await prefs.setString(_kExcludedAlbums, jsonEncode(settings.excludedAlbums));
+    await prefs.setString(_kThemeMode, settings.themeMode.name);
+    await prefs.setInt(_kPromptTokens, settings.totalPromptTokens);
+    await prefs.setInt(_kCompletionTokens, settings.totalCompletionTokens);
+    await prefs.setDouble(_kEstimatedCost, settings.estimatedCostCny);
+    await prefs.setString(_kLastRuleHash, settings.lastRuleSetHash);
+  }
+
+  List<String> _decodeStringList(String? raw) {
+    if (raw == null || raw.isEmpty) return const [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return decoded
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .toList(growable: false);
+      }
+    } catch (_) {
+      return const [];
+    }
+    return const [];
+  }
+
+  ThemeMode _decodeThemeMode(String? name) {
+    switch (name) {
+      case 'light':
+        return ThemeMode.light;
+      case 'dark':
+        return ThemeMode.dark;
+      default:
+        return ThemeMode.system;
+    }
+  }
+}
+
+class SettingsNotifier extends StateNotifier<AppSettings> {
+  SettingsNotifier(this._repository) : super(const AppSettings()) {
+    _hydrate();
+  }
+
+  final SettingsRepository _repository;
+  bool _hydrated = false;
+
+  bool get isHydrated => _hydrated;
+
+  Future<void> _hydrate() async {
+    final loaded = await _repository.load();
+    if (!mounted) return;
+    state = loaded;
+    _hydrated = true;
+  }
+
+  Future<void> update(AppSettings next) async {
+    state = next;
+    await _repository.save(next);
+  }
+
+  Future<void> addTokenUsage({
+    required int promptTokens,
+    required int completionTokens,
+  }) async {
+    final deltaCost = AppSettings.estimateCostCny(
+      promptTokens: promptTokens,
+      completionTokens: completionTokens,
+    );
+    final next = state.copyWith(
+      totalPromptTokens: state.totalPromptTokens + promptTokens,
+      totalCompletionTokens: state.totalCompletionTokens + completionTokens,
+      estimatedCostCny: state.estimatedCostCny + deltaCost,
+    );
+    state = next;
+    await _repository.save(next);
+  }
+
+  Future<void> resetUsageStats() async {
+    await update(
+      state.copyWith(
+        totalPromptTokens: 0,
+        totalCompletionTokens: 0,
+        estimatedCostCny: 0.0,
+      ),
+    );
+  }
+}

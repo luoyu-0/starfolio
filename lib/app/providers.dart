@@ -1,0 +1,84 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../core/utils/prompt_builder.dart';
+import '../data/database/app_database.dart';
+import '../data/models/domain_models.dart';
+import '../data/repositories/settings_repository.dart';
+import '../data/services/bailian_api_client.dart';
+import '../data/services/image_compressor.dart';
+import '../data/services/media_scan_service.dart';
+import '../data/services/ocr_service.dart';
+
+final appDatabaseProvider = Provider<AppDatabase>((ref) {
+  final db = AppDatabase();
+  ref.onDispose(db.close);
+  return db;
+});
+
+final settingsRepositoryProvider = Provider<SettingsRepository>((ref) {
+  return SettingsRepository();
+});
+
+final settingsProvider =
+    StateNotifierProvider<SettingsNotifier, AppSettings>((ref) {
+  return SettingsNotifier(ref.watch(settingsRepositoryProvider));
+});
+
+final bailianApiClientProvider = Provider<BailianApiClient>((ref) {
+  return BailianApiClient();
+});
+
+final ocrServiceProvider = Provider<OcrService>((ref) {
+  final service = OcrService();
+  ref.onDispose(service.dispose);
+  return service;
+});
+
+final imageCompressorProvider = Provider<ImageCompressor>((ref) {
+  return const ImageCompressor();
+});
+
+final mediaScanServiceProvider = Provider<MediaScanService>((ref) {
+  return MediaScanService(ref.watch(appDatabaseProvider));
+});
+
+/// 触发全局数据刷新的轻量版本号（分类、审阅、规则、流水线写入后递增）。
+final dataRevisionProvider = StateProvider<int>((ref) => 0);
+
+final customCategoriesProvider =
+    FutureProvider<List<CategoryRuleModel>>((ref) async {
+  ref.watch(dataRevisionProvider);
+  return ref.watch(appDatabaseProvider).getAllCategories(includeSystem: false);
+});
+
+final allCategoriesWithSystemProvider =
+    FutureProvider<List<CategoryRuleModel>>((ref) async {
+  ref.watch(dataRevisionProvider);
+  return ref.watch(appDatabaseProvider).getAllCategories(includeSystem: true);
+});
+
+final categorySummariesProvider =
+    FutureProvider<List<CategorySummary>>((ref) async {
+  ref.watch(dataRevisionProvider);
+  return ref.watch(appDatabaseProvider).getCategorySummaries(includeSystem: true);
+});
+
+final currentRuleSetHashProvider = FutureProvider<String>((ref) async {
+  final rules = await ref.watch(customCategoriesProvider.future);
+  return PromptBuilder.computeRuleSetHash(rules);
+});
+
+final libraryStatsProvider = FutureProvider<LibraryStats>((ref) async {
+  ref.watch(dataRevisionProvider);
+  final threshold = ref.watch(
+    settingsProvider.select((s) => s.confidenceThreshold),
+  );
+  return ref.watch(appDatabaseProvider).getLibraryStats(
+        confidenceThreshold: threshold,
+      );
+});
+
+final pendingCountProvider = FutureProvider<int>((ref) async {
+  ref.watch(dataRevisionProvider);
+  return ref.watch(appDatabaseProvider).countPendingPhotos();
+});
