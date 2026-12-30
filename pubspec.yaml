@@ -1,0 +1,37 @@
+name: starfolio
+description: "星匣相册 — Android 智能相册自定义分类、命名与检索客户端"
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.13.3
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  flutter_riverpod: ^2.6.1
+  drift: ^2.26.0
+  drift_flutter: ^0.2.4
+  sqlite3_flutter_libs: ^0.5.32
+  photo_manager: ^3.6.4
+  google_mlkit_text_recognition: ^0.15.0
+  dio: ^5.8.0+1
+  flutter_secure_storage: ^9.2.4
+  flutter_image_compress: ^2.4.0
+  shared_preferences: ^2.5.3
+  uuid: ^4.5.1
+  crypto: ^3.0.6
+  path: ^1.9.1
+  path_provider: ^2.1.5
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  build_runner: ^2.4.15
+  drift_dev: ^2.26.0
+  mocktail: ^1.0.4
+
+flutter:
+  uses-material-design: true
