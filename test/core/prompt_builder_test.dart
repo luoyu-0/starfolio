@@ -105,6 +105,10 @@ void main() {
       expect(PromptBuilder.extractMeaningfulFileNameHint('550e8400-e29b-41d4-a716-446655440000.png'), '');
       expect(PromptBuilder.extractMeaningfulFileNameHint('1234567890.jpg'), '');
       expect(PromptBuilder.extractMeaningfulFileNameHint('QQ图片20261231.jpg'), '');
+      expect(PromptBuilder.extractMeaningfulFileNameHint('bili_poster-1798709715865.png'), '');
+      expect(PromptBuilder.extractMeaningfulFileNameHint('xhs_123456.jpg'), '');
+      expect(PromptBuilder.extractMeaningfulFileNameHint('weibo_987654.png'), '');
+      expect(PromptBuilder.extractMeaningfulFileNameHint('bili_日奈壁纸.png'), 'bili_日奈壁纸');
       expect(PromptBuilder.extractMeaningfulFileNameHint('ba_hina_camera.png'), 'ba_hina_camera');
       expect(PromptBuilder.extractMeaningfulFileNameHint('绝区零_千夏_哭泣.jpg'), '绝区零_千夏_哭泣');
       final prompt = PromptBuilder.buildUserPromptText(
@@ -217,6 +221,50 @@ void main() {
       expect(secondaryRecall.shouldVerify, isTrue);
       expect(secondaryRecall.reason, 'secondary_ref_recall');
       expect(secondaryRecall.candidateIds, ['ai-avatar']);
+    });
+
+    test('buildSystemPrompt emits short IDs and parser resolves alias/priority/name/UUID',
+        () {
+      final prompt = PromptBuilder.buildSystemPrompt(rules);
+      // rules 中 cat-a(priority=1), cat-b(priority=2)
+      expect(prompt, contains('id="r1"'));
+      expect(prompt, contains('id="r2"'));
+      expect(prompt, isNot(contains('id="cat-a"')));
+
+      final validIds = {'cat-a', 'cat-b'};
+
+      final byAlias = PromptBuilder.parseAiClassificationJson(
+        rawContent: '{"category_id":"r2","reason":"票据","confidence":0.9,"secondary_category_id":"r1"}',
+        validEnabledCategoryIds: validIds,
+        confidenceThreshold: 0.65,
+        enabledRules: rules,
+      );
+      expect(byAlias.categoryId, 'cat-b');
+      expect(byAlias.secondaryCategoryId, 'cat-a');
+
+      final byPriorityNum = PromptBuilder.parseAiClassificationJson(
+        rawContent: '{"category_id":"2","reason":"票据","confidence":0.9}',
+        validEnabledCategoryIds: validIds,
+        confidenceThreshold: 0.65,
+        enabledRules: rules,
+      );
+      expect(byPriorityNum.categoryId, 'cat-b');
+
+      final byName = PromptBuilder.parseAiClassificationJson(
+        rawContent: '{"category_id":"账单票据","reason":"票据","confidence":0.9}',
+        validEnabledCategoryIds: validIds,
+        confidenceThreshold: 0.65,
+        enabledRules: rules,
+      );
+      expect(byName.categoryId, 'cat-b');
+
+      final byUuid = PromptBuilder.parseAiClassificationJson(
+        rawContent: '{"category_id":"cat-b","reason":"票据","confidence":0.9}',
+        validEnabledCategoryIds: validIds,
+        confidenceThreshold: 0.65,
+        enabledRules: rules,
+      );
+      expect(byUuid.categoryId, 'cat-b');
     });
   });
 }

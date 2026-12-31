@@ -90,3 +90,5 @@
   - **按模型动态计价**：在 `AppDefaults.pricingForModel` 内置 5 款预设模型参考单价（支持快照后缀前缀匹配），流水线首轮与复判分开核算。
   - **零数据库变更的脱敏诊断日志**：新增默认关闭的 `AiTraceLogger`（App 私有目录 `debug_logs/ai_trace.jsonl`，滚动 300 条，同 `rule_set_hash` 去重 `system_prompt`），强制脱敏密钥与内联 Base64，隐私拦截绝不接收或记录 OCR 原文。
 - **状态**：已采纳并由 `prompt_builder_test.dart`、`bailian_models_test.dart`、`ai_trace_logger_test.dart` 守护。
+- **实测补充（2026-12-31 真机 `ai_trace.jsonl` 分析）**：
+  - 暴露 3 个代码级问题并立即修复：① 36 位 UUID 导致复判输出 `"category_id": "4"` 误入 `uncategorized` → 改为稳定短码 `r1`/`r2`… 并在解析时依次兼容 UUID / 短码 / 纯数字 `priority` / 规则中文名；② `bili_poster-1798709715865` 干扰模型臆测 → 补全平台自动前缀 + 纯数字噪声过滤；③ 复判未携带首轮初判导致强行往参考样图凑（且真机当时复判模型配成更弱的 `qwen3.5-flash`） → 复判注入首轮初判摘要与反确认偏误护栏，并提示复判模型应不弱于主力模型。

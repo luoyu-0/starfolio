@@ -17,7 +17,8 @@
    - **防误闯（`strict_ref_hit`）**：首轮主选命中配有参考样图的分类时，无论置信度高低均强制复判；
    - **次选召回（`secondary_ref_recall`）**：次候选命中配有参考样图的分类时触发复判；
    - **防漏网（`higher_priority_ref_recall` / `uncategorized_ref_recall`）**：非高密度文字图（OCR 紧凑字符数 `< 80`）落入「待归类」或优先级更低的通用大类时，自动携带前序最多 2 个参考样图类对比找回。
-   - 复判阶段将目标图与参考样图统一提升至 768px（每候选类最多 4 张），调用 `secondaryModel` 严查核心身份不变特征。
+   - **反确认偏误复判护栏**：复判请求附带首轮初判摘要（分类、置信度、标题、依据），并显式声明目标图大概率不属于参考样图分类；同一分类含多角色时严禁张冠李戴，若首轮已认出其他公域动漫/游戏角色则禁止强行改判。
+   - 复判阶段将目标图与参考样图统一提升至 768px（每候选类最多 4 张），调用 `secondaryModel`（建议不弱于主力模型）严查核心身份不变特征。
 4. 效果试测（Dry-Run）与正式流水线共用同一套分类与双向复判逻辑，支持单次选择 1~20 张样图预览分类、复判标记、模型名、标题与拦截效果，并实时回传进度。
 
 ### 开发者 AI 诊断日志（默认关闭，严格脱敏）
@@ -28,13 +29,13 @@
 
 ## 2. Dynamic Prompt 编排与 JSON 解析
 
-- **System Prompt（固定前缀）**：按 `priority` 升序拼入启用规则的 `id`、`name`、`description`、`negative_hint`、`visual_anchor_summary` 与 `含参考样图=是` 标记；明确多标签冲突取 `priority` 最小者，不匹配返回 `uncategorized`。
+- **System Prompt（固定前缀）**：按 `priority` 升序拼入启用规则的短码 `id`（`r1`, `r2`…，本地自动映射回真实 UUID 并兼容纯数字 `priority`/中文名兜底）、`name`、`description`、`negative_hint`、`visual_anchor_summary` 与 `含参考样图=是` 标记；明确多标签冲突取 `priority` 最小者，不匹配返回 `uncategorized`。
 - **置信度校准与角色命名引导**：JSON Schema 将 `reason` 置于 `confidence` 之前，先分析视觉依据与潜在跨类歧义再按分级标尺（`0.90~1.00` / `0.70~0.89` / `0.50~0.69` / `<0.50`）打分，禁止习惯性一律输出 `0.95`；`suggested_name` 优先识别具体角色名与作品简称或规则指定称呼，无法确信时客观描述外貌动作，严禁臆造。
-- **User Prompt（单图上下文）**：压缩缩略图 + `source_album`、`has_camera_exif`、`aspect_ratio`、`is_gif` + 过滤相机/截图/微信/QQ/UUID 流水号后的有效 `file_name_hint`（若有）+ 前 200 Unicode 字符的 OCR 摘要。
+- **User Prompt（单图上下文）**：压缩缩略图 + `source_album`、`has_camera_exif`、`aspect_ratio`、`is_gif` + 过滤相机/截图/微信/QQ/B站/小红书/微博等流水号及 UUID 后的有效 `file_name_hint`（若有）+ 前 200 Unicode 字符的 OCR 摘要。
 - **输出 Schema**：
   ```json
   {
-    "category_id": "string",
+    "category_id": "r1",
     "reason": "一句话说明归类依据与潜在歧义",
     "confidence": 0.78,
     "secondary_category_id": null,

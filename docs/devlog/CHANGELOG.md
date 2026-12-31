@@ -17,6 +17,10 @@
 - **开发者 AI 脱敏诊断日志**：
   - 新增 `AiTraceLogger`（`debug_logs/ai_trace.jsonl`，默认关闭，最多 300 条滚动保留，同 `rule_set_hash` 去重 `system_prompt`）；强制脱敏 `sk-...` 密钥与内联 Base64；隐私拦截仅记录命中类型，绝不写入 OCR 原文。
   - 「设置 → 高级识别偏好」新增默认关闭的开关及 `_AiDiagnosticLogSheet`（查看详情、复制全部 JSONL、清空）。
+- **真机日志实测修复（ADR-011 迭代）**：
+  - 短码 ID 映射：`PromptBuilder.buildRuleAliasMap` 生成 `r1`/`r2`… 替代 36 位 UUID 传入 Prompt，解析支持真实 UUID、短码、纯数字 `priority` 与精确中文名兜底，根治模型抄错输出 `"category_id": "4"` 误落「待归类」。
+  - 平台噪声文件名过滤：补充 `bili_poster-*`、`bilibili_*`、`xhs_*`、`weibo_*` 等平台前缀 + 纯数字模式过滤（保留含中文/词根的有效文件名）。
+  - 复判反确认偏误护栏：`verifyWithReferenceImages` 注入首轮初判摘要，严禁强行把首轮已认出的其他公域角色（如《蔚蓝档案》空崎日奈）改判为参考样图分类。
 - **测试**：扩展 `prompt_builder_test.dart`、`bailian_models_test.dart`，新增 `ai_trace_logger_test.dart`。
 
 ## 2026-12-31（第五轮）— 根治大相册「整理新图」卡死闪退与提升样图上限
