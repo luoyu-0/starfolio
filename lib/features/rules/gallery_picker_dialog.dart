@@ -3,7 +3,11 @@ import 'package:photo_manager/photo_manager.dart';
 
 import '../../shared/widgets/asset_thumbnail.dart';
 
-/// 基于 photo_manager 的分页相册选择器（支持 3000+ 大相册滚动懒加载）。
+/// QQ 风格全屏相册选图器：
+/// - 顶部居中「最近照片 ⌄」相册下拉切换（含封面与数量）；
+/// - 默认全部照片严格按最新时间置顶排序；
+/// - 右上角编号勾选圈，点图片或左下角「预览」全屏左右滑动预览并勾选；
+/// - 支持 3000+ 大相册滚动分页懒加载。
 Future<List<AssetEntity>> showGalleryAssetPicker({
   required BuildContext context,
   required int maxSelection,
@@ -26,57 +30,116 @@ Future<List<AssetEntity>> showGalleryAssetPicker({
     return const [];
   }
 
+  final filterOption = FilterOptionGroup(
+    orders: const [
+      OrderOption(type: OrderOptionType.createDate, asc: false),
+      OrderOption(type: OrderOptionType.updateDate, asc: false),
+    ],
+  );
   final paths = await PhotoManager.getAssetPathList(
     type: RequestType.image,
     hasAll: true,
+    filterOption: filterOption,
   );
   if (paths.isEmpty) return const [];
-  final recent = paths.firstWhere((e) => e.isAll, orElse: () => paths.first);
-  final total = await recent.assetCountAsync;
-  final firstPage = await recent.getAssetListPaged(page: 0, size: 120);
+
+  final albumInfos = <_PickerAlbumInfo>[];
+  for (final p in paths) {
+    final count = await p.assetCountAsync;
+    if (count <= 0) continue;
+    String? coverId;
+    try {
+      final first = await p.getAssetListPaged(page: 0, size: 1);
+      if (first.isNotEmpty) coverId = first.first.id;
+    } catch (_) {
+      coverId = null;
+    }
+    albumInfos.add(
+      _PickerAlbumInfo(
+        entity: p,
+        name: p.isAll ? '最近照片' : p.name,
+        count: count,
+        coverId: coverId,
+        isAll: p.isAll,
+      ),
+    );
+  }
+  if (albumInfos.isEmpty) return const [];
+
+  albumInfos.sort((a, b) {
+    if (a.isAll != b.isAll) return a.isAll ? -1 : 1;
+    return b.count.compareTo(a.count);
+  });
+
+  final initialAlbum = albumInfos.first;
+  final firstPage = await initialAlbum.entity.getAssetListPaged(
+    page: 0,
+    size: 120,
+  );
   if (!context.mounted) return const [];
 
-  final picked = await showModalBottomSheet<List<AssetEntity>>(
-    context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
-    builder: (ctx) => _GalleryPickerSheet(
-      title: title,
-      album: recent,
-      totalCount: total,
-      initialAssets: firstPage,
-      maxSelection: maxSelection,
+  final picked = await Navigator.of(context).push<List<AssetEntity>>(
+    MaterialPageRoute(
+      fullscreenDialog: true,
+      builder: (_) => _GalleryPickerPage(
+        title: title,
+        albums: albumInfos,
+        initialAlbum: initialAlbum,
+        initialAssets: firstPage,
+        maxSelection: maxSelection,
+      ),
     ),
   );
   return picked ?? const [];
 }
 
-class _GalleryPickerSheet extends StatefulWidget {
-  const _GalleryPickerSheet({
+class _PickerAlbumInfo {
+  const _PickerAlbumInfo({
+    required this.entity,
+    required this.name,
+    required this.count,
+    required this.coverId,
+    required this.isAll,
+  });
+
+  final AssetPathEntity entity;
+  final String name;
+  final int count;
+  final String? coverId;
+  final bool isAll;
+}
+
+class _GalleryPickerPage extends StatefulWidget {
+  const _GalleryPickerPage({
     required this.title,
-    required this.album,
-    required this.totalCount,
+    required this.albums,
+    required this.initialAlbum,
     required this.initialAssets,
     required this.maxSelection,
   });
 
   final String title;
-  final AssetPathEntity album;
-  final int totalCount;
+  final List<_PickerAlbumInfo> albums;
+  final _PickerAlbumInfo initialAlbum;
   final List<AssetEntity> initialAssets;
   final int maxSelection;
 
   @override
-  State<_GalleryPickerSheet> createState() => _GalleryPickerSheetState();
+  State<_GalleryPickerPage> createState() => _GalleryPickerPageState();
 }
 
-class _GalleryPickerSheetState extends State<_GalleryPickerSheet> {
+class _GalleryPickerPageState extends State<_GalleryPickerPage> {
   static const int _pageSize = 120;
   final List<AssetEntity> _selected = [];
-  late final List<AssetEntity> _assets = List.from(widget.initialAssets);
   final ScrollController _scrollController = ScrollController();
+
+  late _PickerAlbumInfo _currentAlbum = widget.initialAlbum;
+  late List<AssetEntity> _assets = List.from(widget.initialAssets);
   int _nextPage = 1;
+  bool _loadingAlbum = false;
   bool _loadingMore = false;
+  bool _albumDropdownOpen = false;
+  int _loadToken = 0;
 
   @override
   void initState() {
@@ -91,57 +154,364 @@ class _GalleryPickerSheetState extends State<_GalleryPickerSheet> {
   }
 
   void _onScroll() {
-    if (_loadingMore || _assets.length >= widget.totalCount) return;
+    if (_loadingMore || _loadingAlbum || _assets.length >= _currentAlbum.count) {
+      return;
+    }
     if (_scrollController.position.pixels >=
-        _scrollController.position.maxScrollExtent - 360) {
+        _scrollController.position.maxScrollExtent - 420) {
       _loadNextPage();
     }
   }
 
+  Future<void> _switchAlbum(_PickerAlbumInfo album) async {
+    final isSame = album.entity.id == _currentAlbum.entity.id;
+    setState(() {
+      _albumDropdownOpen = false;
+      if (!isSame) {
+        _currentAlbum = album;
+        _loadingAlbum = true;
+        _assets = const [];
+        _nextPage = 0;
+      }
+    });
+    if (isSame) return;
+
+    final token = ++_loadToken;
+    try {
+      final firstPage = await album.entity.getAssetListPaged(
+        page: 0,
+        size: _pageSize,
+      );
+      if (!mounted || token != _loadToken) return;
+      setState(() {
+        _assets = List<AssetEntity>.from(firstPage);
+        _nextPage = 1;
+        _loadingAlbum = false;
+      });
+      if (_scrollController.hasClients) {
+        _scrollController.jumpTo(0);
+      }
+    } catch (_) {
+      if (!mounted || token != _loadToken) return;
+      setState(() => _loadingAlbum = false);
+    }
+  }
+
   Future<void> _loadNextPage() async {
+    final token = _loadToken;
     setState(() => _loadingMore = true);
     try {
-      final pageItems = await widget.album.getAssetListPaged(
+      final pageItems = await _currentAlbum.entity.getAssetListPaged(
         page: _nextPage,
         size: _pageSize,
       );
-      if (!mounted) return;
+      if (!mounted || token != _loadToken) return;
       setState(() {
         _assets.addAll(pageItems);
         _nextPage++;
       });
     } finally {
-      if (mounted) setState(() => _loadingMore = false);
+      if (mounted && token == _loadToken) {
+        setState(() => _loadingMore = false);
+      }
+    }
+  }
+
+  void _toggleSelect(AssetEntity asset) {
+    setState(() {
+      final idx = _selected.indexWhere((e) => e.id == asset.id);
+      if (idx != -1) {
+        _selected.removeAt(idx);
+      } else if (_selected.length < widget.maxSelection) {
+        _selected.add(asset);
+      } else {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(content: Text('最多只能选择 ${widget.maxSelection} 张图片')),
+          );
+      }
+    });
+  }
+
+  Future<void> _openPreview(List<AssetEntity> list, int initialIndex) async {
+    if (list.isEmpty) return;
+    final confirmed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => _PickerPreviewPage(
+          assets: list,
+          initialIndex: initialIndex.clamp(0, list.length - 1),
+          selected: _selected,
+          maxSelection: widget.maxSelection,
+          onToggle: _toggleSelect,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    setState(() {});
+    if (confirmed == true && _selected.isNotEmpty) {
+      Navigator.of(context).pop(List<AssetEntity>.from(_selected));
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final height = MediaQuery.sizeOf(context).height * 0.76;
-    return SafeArea(
-      child: SizedBox(
-        height: height,
+    final width = MediaQuery.sizeOf(context).width;
+    final crossAxisCount = width >= 1000
+        ? 6
+        : width >= 680
+            ? 5
+            : 4;
+
+    return Scaffold(
+      backgroundColor: scheme.surface,
+      body: SafeArea(
         child: Column(
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-              child: Row(
+            // 顶部居中「最近照片 ⌄」相册切换栏
+            Container(
+              height: 52,
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              decoration: BoxDecoration(
+                color: scheme.surface,
+                border: Border(
+                  bottom: BorderSide(
+                    color: scheme.outlineVariant.withValues(alpha: 0.4),
+                  ),
+                ),
+              ),
+              child: Stack(
+                alignment: Alignment.center,
                 children: [
-                  Expanded(
-                    child: Text(
-                      widget.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: IconButton(
+                      tooltip: '关闭',
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: const Icon(Icons.close_rounded),
                     ),
                   ),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(99),
+                    onTap: () => setState(
+                      () => _albumDropdownOpen = !_albumDropdownOpen,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 7,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 190),
+                            child: Text(
+                              _currentAlbum.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleMedium
+                                  ?.copyWith(fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          AnimatedRotation(
+                            turns: _albumDropdownOpen ? 0.5 : 0.0,
+                            duration: const Duration(milliseconds: 180),
+                            child: const Icon(
+                              Icons.keyboard_arrow_down_rounded,
+                              size: 22,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: Stack(
+                children: [
+                  _loadingAlbum
+                      ? const Center(child: CircularProgressIndicator())
+                      : _assets.isEmpty
+                          ? Center(
+                              child: Text(
+                                '该相册暂无图片',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodyMedium
+                                    ?.copyWith(color: scheme.onSurfaceVariant),
+                              ),
+                            )
+                          : GridView.builder(
+                              controller: _scrollController,
+                              padding: const EdgeInsets.all(2),
+                              gridDelegate:
+                                  SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: crossAxisCount,
+                                crossAxisSpacing: 2,
+                                mainAxisSpacing: 2,
+                              ),
+                              itemCount: _assets.length +
+                                  (_loadingMore ? crossAxisCount : 0),
+                              itemBuilder: (context, index) {
+                                if (index >= _assets.length) {
+                                  return ColoredBox(
+                                    color: scheme.surfaceContainer,
+                                  );
+                                }
+                                final asset = _assets[index];
+                                final selIdx = _selected
+                                    .indexWhere((e) => e.id == asset.id);
+                                final isSelected = selIdx != -1;
+                                return _PickerGridCell(
+                                  asset: asset,
+                                  selectedNumber: isSelected ? selIdx + 1 : null,
+                                  onTapImage: () => _openPreview(_assets, index),
+                                  onTapCheckbox: () => _toggleSelect(asset),
+                                );
+                              },
+                            ),
+                  if (_albumDropdownOpen) ...[
+                    Positioned.fill(
+                      child: GestureDetector(
+                        onTap: () =>
+                            setState(() => _albumDropdownOpen = false),
+                        child: ColoredBox(
+                          color: Colors.black.withValues(alpha: 0.45),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxHeight: MediaQuery.sizeOf(context).height * 0.60,
+                        ),
+                        child: Material(
+                          color: scheme.surfaceContainerHigh,
+                          elevation: 8,
+                          borderRadius: const BorderRadius.vertical(
+                            bottom: Radius.circular(20),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: ListView.separated(
+                            shrinkWrap: true,
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            itemCount: widget.albums.length,
+                            separatorBuilder: (_, _) => Divider(
+                              height: 1,
+                              indent: 72,
+                              color:
+                                  scheme.outlineVariant.withValues(alpha: 0.35),
+                            ),
+                            itemBuilder: (context, idx) {
+                              final info = widget.albums[idx];
+                              final active = info.entity.id ==
+                                  _currentAlbum.entity.id;
+                              return ListTile(
+                                leading: SizedBox(
+                                  width: 48,
+                                  height: 48,
+                                  child: info.coverId != null
+                                      ? AssetThumbnail(
+                                          mediaStoreId: info.coverId!,
+                                          size: 160,
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                        )
+                                      : DecoratedBox(
+                                          decoration: BoxDecoration(
+                                            color: scheme.surfaceContainer,
+                                            borderRadius:
+                                                BorderRadius.circular(8),
+                                          ),
+                                          child: const Icon(
+                                            Icons.photo_outlined,
+                                            size: 20,
+                                          ),
+                                        ),
+                                ),
+                                title: RichText(
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  text: TextSpan(
+                                    style:
+                                        Theme.of(context).textTheme.bodyLarge,
+                                    children: [
+                                      TextSpan(
+                                        text: info.name,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      TextSpan(
+                                        text: '  (${info.count})',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          color: scheme.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                trailing: active
+                                    ? Icon(
+                                        Icons.check_rounded,
+                                        color: scheme.primary,
+                                      )
+                                    : null,
+                                onTap: () => _switchAlbum(info),
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            // 底部栏：预览 + 确定
+            Container(
+              height: 58,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              decoration: BoxDecoration(
+                color: scheme.surface,
+                border: Border(
+                  top: BorderSide(
+                    color: scheme.outlineVariant.withValues(alpha: 0.4),
+                  ),
+                ),
+              ),
+              child: Row(
+                children: [
+                  TextButton(
+                    onPressed: _selected.isEmpty
+                        ? null
+                        : () => _openPreview(
+                              List<AssetEntity>.from(_selected),
+                              0,
+                            ),
+                    child: Text(
+                      _selected.isEmpty ? '预览' : '预览 (${_selected.length})',
+                    ),
+                  ),
+                  const Spacer(),
                   FilledButton(
                     onPressed: _selected.isEmpty
                         ? null
-                        : () => Navigator.of(context).pop(_selected),
+                        : () => Navigator.of(context).pop(
+                              List<AssetEntity>.from(_selected),
+                            ),
                     child: Text(
                       '确定 (${_selected.length}/${widget.maxSelection})',
                     ),
@@ -149,72 +519,255 @@ class _GalleryPickerSheetState extends State<_GalleryPickerSheet> {
                 ],
               ),
             ),
-            Expanded(
-              child: GridView.builder(
-                controller: _scrollController,
-                padding: const EdgeInsets.all(8),
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 4,
-                  crossAxisSpacing: 4,
-                  mainAxisSpacing: 4,
-                ),
-                itemCount: _assets.length + (_loadingMore ? 4 : 0),
-                itemBuilder: (context, index) {
-                  if (index >= _assets.length) {
-                    return DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: scheme.surfaceContainer,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                    );
-                  }
-                  final asset = _assets[index];
-                  final selectedIndex =
-                      _selected.indexWhere((e) => e.id == asset.id);
-                  final isSelected = selectedIndex != -1;
-                  return InkWell(
-                    onTap: () {
-                      setState(() {
-                        if (isSelected) {
-                          _selected.removeAt(selectedIndex);
-                        } else if (_selected.length < widget.maxSelection) {
-                          _selected.add(asset);
-                        }
-                      });
-                    },
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        AssetThumbnail(
-                          mediaStoreId: asset.id,
-                          size: 200,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        if (isSelected)
-                          Positioned(
-                            top: 4,
-                            right: 4,
-                            child: CircleAvatar(
-                              radius: 11,
-                              backgroundColor: scheme.primary,
-                              child: Text(
-                                '${selectedIndex + 1}',
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-            ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _PickerGridCell extends StatelessWidget {
+  const _PickerGridCell({
+    required this.asset,
+    required this.selectedNumber,
+    required this.onTapImage,
+    required this.onTapCheckbox,
+  });
+
+  final AssetEntity asset;
+  final int? selectedNumber;
+  final VoidCallback onTapImage;
+  final VoidCallback onTapCheckbox;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final isSelected = selectedNumber != null;
+
+    return GestureDetector(
+      onTap: onTapImage,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          AssetThumbnail(
+            mediaStoreId: asset.id,
+            size: 240,
+          ),
+          if (isSelected)
+            ColoredBox(color: Colors.black.withValues(alpha: 0.28)),
+          Positioned(
+            top: 0,
+            right: 0,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onTapCheckbox,
+              child: Padding(
+                padding: const EdgeInsets.all(6),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 140),
+                  width: 24,
+                  height: 24,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: isSelected
+                        ? scheme.primary
+                        : Colors.black.withValues(alpha: 0.36),
+                    border: Border.all(
+                      color: isSelected
+                          ? scheme.primary
+                          : Colors.white.withValues(alpha: 0.9),
+                      width: 1.8,
+                    ),
+                  ),
+                  child: isSelected
+                      ? Text(
+                          '$selectedNumber',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: scheme.onPrimary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        )
+                      : null,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PickerPreviewPage extends StatefulWidget {
+  const _PickerPreviewPage({
+    required this.assets,
+    required this.initialIndex,
+    required this.selected,
+    required this.maxSelection,
+    required this.onToggle,
+  });
+
+  final List<AssetEntity> assets;
+  final int initialIndex;
+  final List<AssetEntity> selected;
+  final int maxSelection;
+  final ValueChanged<AssetEntity> onToggle;
+
+  @override
+  State<_PickerPreviewPage> createState() => _PickerPreviewPageState();
+}
+
+class _PickerPreviewPageState extends State<_PickerPreviewPage> {
+  late final PageController _controller =
+      PageController(initialPage: widget.initialIndex);
+  late int _currentIndex = widget.initialIndex;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final currentAsset = widget.assets[_currentIndex];
+    final selIdx = widget.selected.indexWhere((e) => e.id == currentAsset.id);
+    final isSelected = selIdx != -1;
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          PageView.builder(
+            controller: _controller,
+            itemCount: widget.assets.length,
+            onPageChanged: (idx) => setState(() => _currentIndex = idx),
+            itemBuilder: (context, idx) {
+              return InteractiveViewer(
+                minScale: 1.0,
+                maxScale: 4.0,
+                child: Center(
+                  child: AssetThumbnail(
+                    mediaStoreId: widget.assets[idx].id,
+                    size: 1280,
+                    fit: BoxFit.contain,
+                  ),
+                ),
+              );
+            },
+          ),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                child: Row(
+                  children: [
+                    IconButton(
+                      onPressed: () => Navigator.of(context).pop(false),
+                      icon: const Icon(
+                        Icons.arrow_back_rounded,
+                        color: Colors.white,
+                      ),
+                    ),
+                    Text(
+                      '${_currentIndex + 1}/${widget.assets.length}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const Spacer(),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(99),
+                      onTap: () {
+                        widget.onToggle(currentAsset);
+                        setState(() {});
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 24,
+                              height: 24,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: isSelected
+                                    ? scheme.primary
+                                    : Colors.black.withValues(alpha: 0.4),
+                                border: Border.all(
+                                  color: isSelected
+                                      ? scheme.primary
+                                      : Colors.white,
+                                  width: 1.8,
+                                ),
+                              ),
+                              child: isSelected
+                                  ? Text(
+                                      '${selIdx + 1}',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: scheme.onPrimary,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    )
+                                  : null,
+                            ),
+                            const SizedBox(width: 6),
+                            const Text(
+                              '选择',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 13.5,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    FilledButton(
+                      onPressed: widget.selected.isEmpty
+                          ? null
+                          : () => Navigator.of(context).pop(true),
+                      child: Text(
+                        '确定 (${widget.selected.length}/${widget.maxSelection})',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
