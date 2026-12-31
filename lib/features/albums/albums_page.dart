@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/constants/system_categories.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/search_query_parser.dart';
 import '../../data/models/domain_models.dart';
 import '../../shared/widgets/asset_thumbnail.dart';
 import '../../shared/widgets/liquid_glass.dart';
@@ -30,25 +31,97 @@ class AlbumsPage extends ConsumerStatefulWidget {
 class _AlbumsPageState extends ConsumerState<AlbumsPage>
     with AutomaticKeepAliveClientMixin {
   final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocus = FocusNode();
   Timer? _debounce;
   String _query = '';
   bool _searching = false;
+  bool _searchFocused = false;
   List<PhotoWithClassification> _searchHits = const [];
+  List<String> _topTags = const [];
+  String? _quickDim; // 'week' | 'month' | 'ocr' | 'screenshot' | 'gif' | 'portrait' | 'landscape'
 
   @override
   bool get wantKeepAlive => true;
 
   @override
+  void initState() {
+    super.initState();
+    _searchFocus.addListener(_handleSearchFocus);
+    _loadTopTags();
+  }
+
+  void _handleSearchFocus() {
+    if (_searchFocused != _searchFocus.hasFocus) {
+      setState(() => _searchFocused = _searchFocus.hasFocus);
+      if (_searchFocus.hasFocus) _loadTopTags();
+    }
+  }
+
+  Future<void> _loadTopTags() async {
+    try {
+      final tags = await ref.read(appDatabaseProvider).getTopTags(limit: 10);
+      if (mounted) setState(() => _topTags = tags);
+    } catch (_) {
+      // 忽略测试初始化阶段查询异常
+    }
+  }
+
+  @override
   void dispose() {
     _debounce?.cancel();
+    _searchFocus.removeListener(_handleSearchFocus);
+    _searchFocus.dispose();
     _searchController.dispose();
     super.dispose();
   }
 
-  void _onSearchChanged(String value) {
+  PhotoSearchFilter _buildActiveFilter(String rawText) {
+    var filter = SearchQueryParser.parse(rawText);
+    final now = DateTime.now();
+    switch (_quickDim) {
+      case 'week':
+        final start = DateTime(now.year, now.month, now.day)
+            .subtract(const Duration(days: 6));
+        final end = DateTime(now.year, now.month, now.day, 23, 59, 59, 999);
+        filter = filter.copyWith(
+          startTimeMs: start.millisecondsSinceEpoch,
+          endTimeMs: end.millisecondsSinceEpoch,
+        );
+        break;
+      case 'month':
+        final start = DateTime(now.year, now.month, 1);
+        final end = DateTime(now.year, now.month + 1, 0, 23, 59, 59, 999);
+        filter = filter.copyWith(
+          startTimeMs: start.millisecondsSinceEpoch,
+          endTimeMs: end.millisecondsSinceEpoch,
+        );
+        break;
+      case 'ocr':
+        filter = filter.copyWith(hasOcrOnly: true);
+        break;
+      case 'screenshot':
+        filter = filter.copyWith(mediaKind: 'screenshot');
+        break;
+      case 'gif':
+        filter = filter.copyWith(mediaKind: 'gif');
+        break;
+      case 'portrait':
+        filter = filter.copyWith(orientation: 'portrait');
+        break;
+      case 'landscape':
+        filter = filter.copyWith(orientation: 'landscape');
+        break;
+    }
+    return filter;
+  }
+
+  bool get _isSearchMode => _query.isNotEmpty || _quickDim != null;
+
+  void _onSearchChanged(String value, {bool saveHistory = false}) {
     _debounce?.cancel();
     final trimmed = value.trim();
-    if (trimmed.isEmpty) {
+    final filter = _buildActiveFilter(trimmed);
+    if (!filter.hasAnyCriteria) {
       setState(() {
         _query = '';
         _searching = false;
@@ -60,14 +133,45 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
       _query = trimmed;
       _searching = true;
     });
+    if (saveHistory && trimmed.isNotEmpty) {
+      ref.read(settingsProvider.notifier).addSearchHistory(trimmed);
+    }
     _debounce = Timer(const Duration(milliseconds: 220), () async {
-      final hits = await ref.read(appDatabaseProvider).searchPhotos(trimmed);
-      if (!mounted || _query != trimmed) return;
+      final hits =
+          await ref.read(appDatabaseProvider).searchPhotosAdvanced(filter);
+      if (!mounted) return;
       setState(() {
         _searchHits = hits;
         _searching = false;
       });
     });
+  }
+
+  Future<void> _openAllPhotos() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => const CategoryPhotosPage(
+          categoryId: SystemCategories.allPhotos,
+          categoryName: SystemCategories.allPhotosName,
+          categoryColor: Color(SystemCategories.uncategorizedColor),
+          isSystem: true,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    ref.read(dataRevisionProvider.notifier).state++;
+  }
+
+  Future<void> _togglePinFromCard(CategorySummary summary) async {
+    final next = !summary.category.pinned;
+    await ref
+        .read(appDatabaseProvider)
+        .setCategoryPinned(summary.category.id, next);
+    ref.read(dataRevisionProvider.notifier).state++;
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(next ? '已置顶「${summary.category.name}」' : '已取消置顶')),
+    );
   }
 
   Future<void> _openCategory(CategorySummary summary) async {
@@ -91,15 +195,23 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
     ref.read(dataRevisionProvider.notifier).state++;
   }
 
-  Future<void> _openPhotoDetail(PhotoWithClassification photo) async {
+  Future<void> _openPhotoDetail(
+    List<PhotoWithClassification> list,
+    int index,
+  ) async {
+    final photo = list[index];
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => PhotoDetailPage(photoId: photo.photoId),
+        builder: (_) => PhotoDetailPage(
+          photoId: photo.photoId,
+          initialPhotos: list,
+          initialIndex: index,
+        ),
       ),
     );
     if (!mounted) return;
     ref.read(dataRevisionProvider.notifier).state++;
-    if (_query.isNotEmpty) _onSearchChanged(_query);
+    if (_isSearchMode) _onSearchChanged(_query);
   }
 
   @override
@@ -226,6 +338,14 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                     ),
                     const SizedBox(height: 14),
                     _buildSearchCapsule(context),
+                    if (_searchFocused || _isSearchMode) ...[
+                      const SizedBox(height: 10),
+                      _buildSearchDimensionChips(context),
+                    ],
+                    if (_searchFocused && !_isSearchMode) ...[
+                      const SizedBox(height: 8),
+                      _buildSearchSuggestions(context),
+                    ],
                     if (showBanner) ...[
                       const SizedBox(height: 12),
                       _PipelineBanner(
@@ -247,7 +367,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                 ),
               ),
             ),
-            if (_query.isNotEmpty)
+            if (_isSearchMode)
               _buildSearchResults(context)
             else
               summariesAsync.when(
@@ -256,6 +376,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                 data: (summaries) => _buildHomeContent(
                   context,
                   summaries,
+                  totalPhotos: stats?.totalPhotos ?? 0,
                   hasApiKey: hasApiKey,
                   hasPending: (stats?.pendingCount ?? 0) > 0,
                 ),
@@ -302,10 +423,12 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
             Expanded(
               child: TextField(
                 controller: _searchController,
+                focusNode: _searchFocus,
                 onChanged: _onSearchChanged,
+                onSubmitted: (v) => _onSearchChanged(v, saveHistory: true),
                 textInputAction: TextInputAction.search,
                 decoration: const InputDecoration(
-                  hintText: '搜文字、标签、标题或画面描述',
+                  hintText: '搜文字、标签，或「上周 发票」「截图 猫」',
                   border: InputBorder.none,
                   enabledBorder: InputBorder.none,
                   focusedBorder: InputBorder.none,
@@ -315,18 +438,126 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                 ),
               ),
             ),
-            if (_query.isNotEmpty)
+            if (_isSearchMode)
               IconButton(
                 tooltip: '清空搜索',
                 visualDensity: VisualDensity.compact,
                 onPressed: () {
                   _searchController.clear();
+                  setState(() => _quickDim = null);
                   _onSearchChanged('');
                 },
                 icon: const Icon(Icons.close_rounded, size: 18),
               ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildSearchDimensionChips(BuildContext context) {
+    const dims = <(String, String)>[
+      ('week', '近7天'),
+      ('month', '本月'),
+      ('ocr', '含文字'),
+      ('screenshot', '截图'),
+      ('gif', 'GIF'),
+      ('portrait', '竖屏'),
+      ('landscape', '横屏'),
+    ];
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          for (final (key, label) in dims) ...[
+            ChoiceChip(
+              visualDensity: VisualDensity.compact,
+              label: Text(label),
+              selected: _quickDim == key,
+              onSelected: (selected) {
+                setState(() => _quickDim = selected ? key : null);
+                _onSearchChanged(_searchController.text);
+              },
+            ),
+            const SizedBox(width: 6),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSearchSuggestions(BuildContext context) {
+    final history = ref.watch(settingsProvider.select((s) => s.searchHistory));
+    if (history.isEmpty && _topTags.isEmpty) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    return GlassSurfaceCard(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (history.isNotEmpty) ...[
+            Row(
+              children: [
+                Text(
+                  '最近搜索',
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+                const Spacer(),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  onPressed: () =>
+                      ref.read(settingsProvider.notifier).clearSearchHistory(),
+                  child: const Text('清空'),
+                ),
+              ],
+            ),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final term in history)
+                  ActionChip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text(term),
+                    onPressed: () {
+                      _searchController.text = term;
+                      _onSearchChanged(term, saveHistory: true);
+                    },
+                  ),
+              ],
+            ),
+          ],
+          if (_topTags.isNotEmpty) ...[
+            if (history.isNotEmpty) const SizedBox(height: 10),
+            Text(
+              '高频标签',
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: scheme.onSurfaceVariant,
+                  ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final tag in _topTags)
+                  ActionChip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text('#$tag'),
+                    onPressed: () {
+                      _searchController.text = tag;
+                      _onSearchChanged(tag, saveHistory: true);
+                    },
+                  ),
+              ],
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -363,7 +594,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
           );
           return GlassSurfaceCard(
             padding: const EdgeInsets.all(10),
-            onTap: () => _openPhotoDetail(item),
+            onTap: () => _openPhotoDetail(_searchHits, index),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -453,6 +684,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
   Widget _buildHomeContent(
     BuildContext context,
     List<CategorySummary> summaries, {
+    required int totalPhotos,
     required bool hasApiKey,
     required bool hasPending,
   }) {
@@ -481,8 +713,64 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                   .read(classificationPipelineProvider.notifier)
                   .scanAndPrepare(),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 14),
           ],
+          GlassSurfaceCard(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            onTap: _openAllPhotos,
+            child: Row(
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: Theme.of(context)
+                        .colorScheme
+                        .primary
+                        .withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: Icon(
+                    Icons.photo_library_outlined,
+                    size: 19,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '全部照片',
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                      ),
+                      Text(
+                        '按时间最新置顶 · 支持筛选、排序与快速拖动',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant,
+                            ),
+                      ),
+                    ],
+                  ),
+                ),
+                Text(
+                  '$totalPhotos',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+                const Icon(Icons.chevron_right_rounded, size: 18),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
           Row(
             children: [
               Expanded(
@@ -525,6 +813,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
               itemBuilder: (context, index) => _GalleryCategoryCard(
                 summary: customList[index],
                 onTap: () => _openCategory(customList[index]),
+                onLongPress: () => _togglePinFromCard(customList[index]),
               ),
             ),
           const SizedBox(height: 20),
@@ -764,10 +1053,12 @@ class _GalleryCategoryCard extends StatelessWidget {
   const _GalleryCategoryCard({
     required this.summary,
     required this.onTap,
+    this.onLongPress,
   });
 
   final CategorySummary summary;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -793,6 +1084,7 @@ class _GalleryCategoryCard extends StatelessWidget {
           type: MaterialType.transparency,
           child: InkWell(
             onTap: onTap,
+            onLongPress: onLongPress,
             child: Stack(
               fit: StackFit.expand,
               children: [
@@ -814,6 +1106,23 @@ class _GalleryCategoryCard extends StatelessWidget {
                       Icons.folder_special_outlined,
                       size: 38,
                       color: color.withValues(alpha: 0.85),
+                    ),
+                  ),
+                if (summary.category.pinned)
+                  Positioned(
+                    top: 8,
+                    right: 8,
+                    child: Container(
+                      padding: const EdgeInsets.all(5),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.56),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.push_pin_rounded,
+                        size: 12,
+                        color: Colors.white,
+                      ),
                     ),
                   ),
                 if (!summary.category.enabled)

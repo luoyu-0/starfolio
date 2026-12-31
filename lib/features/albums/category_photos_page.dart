@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:photo_manager/photo_manager.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../app/providers.dart';
@@ -14,6 +15,15 @@ import '../../shared/widgets/section_card.dart';
 import '../pipeline/classification_pipeline.dart';
 import '../rules/gallery_picker_dialog.dart';
 import 'photo_detail_page.dart';
+
+enum _PhotoQuickFilter { all, hasOcr, screenshot, gif, portrait, landscape }
+
+class _MonthGroup {
+  const _MonthGroup({required this.label, required this.photos});
+
+  final String label;
+  final List<PhotoWithClassification> photos;
+}
 
 class CategoryPhotosPage extends ConsumerStatefulWidget {
   const CategoryPhotosPage({
@@ -34,20 +44,116 @@ class CategoryPhotosPage extends ConsumerStatefulWidget {
 }
 
 class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
+  final ScrollController _scrollController = ScrollController();
   List<PhotoWithClassification>? _photos;
   String? _error;
   bool _loading = true;
   bool _organizing = false;
+  bool _isPinned = false;
+  PhotoSortOrder _sortOrder = PhotoSortOrder.newestFirst;
+  _PhotoQuickFilter _quickFilter = _PhotoQuickFilter.all;
   final Set<String> _selectedIds = {};
+
+  // 右侧 Fast Scroller 状态
+  double _scrollFraction = 0.0;
+  bool _draggingScroller = false;
+  String _scrollerLabel = '';
 
   bool get _selectionMode => _selectedIds.isNotEmpty;
   bool get _isUncategorized =>
       widget.categoryId == SystemCategories.uncategorized;
+  bool get _isAllPhotos => widget.categoryId == SystemCategories.allPhotos;
+  bool get _isCustomCategory => !widget.isSystem && !_isAllPhotos;
+  bool get _useMonthGrouping =>
+      _sortOrder == PhotoSortOrder.newestFirst ||
+      _sortOrder == PhotoSortOrder.oldestFirst;
 
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_onScroll);
     _loadPhotos();
+  }
+
+  @override
+  void dispose() {
+    _scrollController.removeListener(_onScroll);
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (_draggingScroller || !_scrollController.hasClients) return;
+    final max = _scrollController.position.maxScrollExtent;
+    if (max <= 0) return;
+    final frac = (_scrollController.position.pixels / max).clamp(0.0, 1.0);
+    if ((frac - _scrollFraction).abs() > 0.01) {
+      setState(() => _scrollFraction = frac);
+    }
+  }
+
+  List<PhotoWithClassification> get _displayPhotos {
+    final raw = _photos ?? const <PhotoWithClassification>[];
+    final filtered = raw.where((p) {
+      switch (_quickFilter) {
+        case _PhotoQuickFilter.all:
+          return true;
+        case _PhotoQuickFilter.hasOcr:
+          return p.ocrText.trim().isNotEmpty;
+        case _PhotoQuickFilter.screenshot:
+          final lowerPath = p.relativePath.toLowerCase();
+          final lowerName = p.displayName.toLowerCase();
+          return lowerPath.contains('screenshot') ||
+              lowerName.contains('screenshot') ||
+              lowerPath.contains('截图') ||
+              lowerPath.contains('截屏');
+        case _PhotoQuickFilter.gif:
+          return p.mimeType.toLowerCase().contains('gif') ||
+              p.displayName.toLowerCase().endsWith('.gif');
+        case _PhotoQuickFilter.portrait:
+          return p.width > 0 && p.height > p.width;
+        case _PhotoQuickFilter.landscape:
+          return p.height > 0 && p.width > p.height;
+      }
+    }).toList();
+
+    filtered.sort((a, b) {
+      final tA = (a.dateTaken ?? a.dateModified).millisecondsSinceEpoch;
+      final tB = (b.dateTaken ?? b.dateModified).millisecondsSinceEpoch;
+      switch (_sortOrder) {
+        case PhotoSortOrder.newestFirst:
+          final cmp = tB.compareTo(tA);
+          return cmp != 0
+              ? cmp
+              : b.dateModified.compareTo(a.dateModified);
+        case PhotoSortOrder.oldestFirst:
+          final cmp = tA.compareTo(tB);
+          return cmp != 0
+              ? cmp
+              : a.dateModified.compareTo(b.dateModified);
+        case PhotoSortOrder.largestFirst:
+          final cmp = b.fileSize.compareTo(a.fileSize);
+          return cmp != 0 ? cmp : tB.compareTo(tA);
+        case PhotoSortOrder.confidenceDesc:
+          final cA = a.confidence ?? -1.0;
+          final cB = b.confidence ?? -1.0;
+          final cmp = cB.compareTo(cA);
+          return cmp != 0 ? cmp : tB.compareTo(tA);
+      }
+    });
+    return filtered;
+  }
+
+  List<_MonthGroup> _groupByMonth(List<PhotoWithClassification> items) {
+    final map = <String, List<PhotoWithClassification>>{};
+    for (final p in items) {
+      final dt = p.dateTaken ?? p.dateModified;
+      final key = '${dt.year}年${dt.month}月';
+      map.putIfAbsent(key, () => <PhotoWithClassification>[]).add(p);
+    }
+    return map.entries
+        .map((e) => _MonthGroup(label: e.key, photos: e.value))
+        .toList(growable: false);
   }
 
   Future<void> _loadPhotos() async {
@@ -56,12 +162,24 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
       _error = null;
     });
     try {
-      final list = await ref
-          .read(appDatabaseProvider)
-          .getPhotosByCategory(widget.categoryId);
+      final db = ref.read(appDatabaseProvider);
+      final list = _isAllPhotos
+          ? await db.getAllIndexedPhotos()
+          : await db.getPhotosByCategory(widget.categoryId);
+      bool pinned = _isPinned;
+      if (_isCustomCategory) {
+        final cats = await db.getAllCategories(includeSystem: false);
+        for (final c in cats) {
+          if (c.id == widget.categoryId) {
+            pinned = c.pinned;
+            break;
+          }
+        }
+      }
       if (!mounted) return;
       setState(() {
         _photos = list;
+        _isPinned = pinned;
         _loading = false;
         _selectedIds.removeWhere((id) => !list.any((p) => p.photoId == id));
       });
@@ -74,15 +192,102 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
     }
   }
 
-  Future<void> _openDetail(PhotoWithClassification photo) async {
+  Future<void> _openDetail(
+    List<PhotoWithClassification> displayList,
+    int index,
+  ) async {
+    final photo = displayList[index];
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => PhotoDetailPage(photoId: photo.photoId),
+        builder: (_) => PhotoDetailPage(
+          photoId: photo.photoId,
+          initialPhotos: displayList,
+          initialIndex: index,
+        ),
       ),
     );
     if (!mounted) return;
     ref.read(dataRevisionProvider.notifier).state++;
     await _loadPhotos();
+  }
+
+  Future<void> _togglePinCategory() async {
+    if (!_isCustomCategory) return;
+    final next = !_isPinned;
+    await ref.read(appDatabaseProvider).setCategoryPinned(widget.categoryId, next);
+    ref.read(dataRevisionProvider.notifier).state++;
+    if (!mounted) return;
+    setState(() => _isPinned = next);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(next ? '已置顶该相册' : '已取消置顶')),
+    );
+  }
+
+  Future<void> _pickCategoryCover() async {
+    final list = _photos ?? const [];
+    if (list.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('当前相册暂无照片可设为封面')),
+      );
+      return;
+    }
+    final picked = await showModalBottomSheet<PhotoWithClassification>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.sizeOf(ctx).height * 0.62,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '选择「${widget.categoryName}」封面图',
+                    style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: GridView.builder(
+                  padding: const EdgeInsets.all(8),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 4,
+                    crossAxisSpacing: 4,
+                    mainAxisSpacing: 4,
+                  ),
+                  itemCount: list.length,
+                  itemBuilder: (_, idx) {
+                    final item = list[idx];
+                    return InkWell(
+                      onTap: () => Navigator.of(ctx).pop(item),
+                      child: AssetThumbnail(
+                        mediaStoreId: item.mediaStoreId,
+                        size: 200,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    await ref
+        .read(appDatabaseProvider)
+        .setCategoryCover(widget.categoryId, picked.mediaStoreId);
+    ref.read(dataRevisionProvider.notifier).state++;
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('已更新相册封面')),
+    );
   }
 
   /// 支持用户手动从设备相册选择照片移入当前相册（标记人工覆盖，不被重跑覆盖）。
@@ -330,6 +535,75 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
     }
   }
 
+  Future<void> _batchDeleteSelected() async {
+    final allPhotos = _photos ?? const [];
+    final targets = allPhotos
+        .where((p) => _selectedIds.contains(p.photoId))
+        .toList(growable: false);
+    if (targets.isEmpty) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('删除所选 ${targets.length} 张照片？'),
+        content: const Text('将调用系统相册确认删除原图，此操作不可撤销。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('确认删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    try {
+      final deletedMediaIds = await PhotoManager.editor
+          .deleteWithIds(targets.map((e) => e.mediaStoreId).toList());
+      if (deletedMediaIds.isEmpty || !mounted) return;
+      final deletedPhotoIds = targets
+          .where((p) => deletedMediaIds.contains(p.mediaStoreId))
+          .map((p) => p.photoId)
+          .toList();
+      await ref.read(appDatabaseProvider).deletePhotoRecords(deletedPhotoIds);
+      ref.read(dataRevisionProvider.notifier).state++;
+      setState(() => _selectedIds.clear());
+      await _loadPhotos();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已删除 ${deletedPhotoIds.length} 张照片')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('删除失败：$e')),
+      );
+    }
+  }
+
+  void _onScrollerDrag(double fraction, List<PhotoWithClassification> items) {
+    final clamped = fraction.clamp(0.0, 1.0);
+    String label = '';
+    if (items.isNotEmpty) {
+      final idx = (clamped * (items.length - 1)).round().clamp(0, items.length - 1);
+      final dt = items[idx].dateTaken ?? items[idx].dateModified;
+      label = '${dt.year}年${dt.month}月';
+    }
+    setState(() {
+      _draggingScroller = true;
+      _scrollFraction = clamped;
+      _scrollerLabel = label;
+    });
+    if (_scrollController.hasClients) {
+      final max = _scrollController.position.maxScrollExtent;
+      _scrollController.jumpTo(clamped * max);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
@@ -338,6 +612,11 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
         : width >= 720
             ? 4
             : 3;
+    final displayList = _displayPhotos;
+    final monthGroups =
+        _useMonthGrouping ? _groupByMonth(displayList) : const <_MonthGroup>[];
+    final allSelected = displayList.isNotEmpty &&
+        displayList.every((p) => _selectedIds.contains(p.photoId));
 
     return LiquidGlassBackground(
       child: Scaffold(
@@ -356,38 +635,83 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
                 : widget.categoryName,
           ),
           actions: [
-            if (!_selectionMode && !widget.isSystem)
-              TextButton.icon(
-                onPressed: _manualAddPhotos,
-                icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
-                label: const Text('添加'),
-              ),
-            if (!_selectionMode && _isUncategorized)
-              TextButton.icon(
-                onPressed: () {
-                  ref
-                      .read(classificationPipelineProvider.notifier)
-                      .startOrResumeClassification();
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('已开始从「待归类」调用百炼 API 自动分类')),
-                  );
-                },
-                icon: const Icon(Icons.auto_awesome_outlined, size: 18),
-                label: const Text('AI 分类'),
-              ),
-            if (_selectionMode && !widget.isSystem)
-              TextButton(
-                onPressed: _organizing ? null : _batchPhysicalOrganize,
-                child: Text(_organizing ? '整理中…' : '物理整理'),
-              ),
             if (_selectionMode)
-              Padding(
-                padding: const EdgeInsets.only(right: 10),
-                child: FilledButton(
-                  onPressed: _batchMoveCategory,
-                  child: const Text('改分类'),
+              TextButton(
+                onPressed: () {
+                  setState(() {
+                    if (allSelected) {
+                      _selectedIds.clear();
+                    } else {
+                      _selectedIds.addAll(displayList.map((e) => e.photoId));
+                    }
+                  });
+                },
+                child: Text(allSelected ? '取消全选' : '全选'),
+              )
+            else ...[
+              if (_isCustomCategory)
+                TextButton.icon(
+                  onPressed: _manualAddPhotos,
+                  icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
+                  label: const Text('添加'),
                 ),
+              if (_isUncategorized)
+                TextButton.icon(
+                  onPressed: () {
+                    ref
+                        .read(classificationPipelineProvider.notifier)
+                        .startOrResumeClassification();
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('已开始从「待归类」调用百炼 API 自动分类'),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.auto_awesome_outlined, size: 18),
+                  label: const Text('AI 分类'),
+                ),
+              PopupMenuButton<PhotoSortOrder>(
+                tooltip: '排序',
+                icon: const Icon(Icons.sort_rounded),
+                onSelected: (order) => setState(() => _sortOrder = order),
+                itemBuilder: (_) => const [
+                  PopupMenuItem(
+                    value: PhotoSortOrder.newestFirst,
+                    child: Text('时间最新优先'),
+                  ),
+                  PopupMenuItem(
+                    value: PhotoSortOrder.oldestFirst,
+                    child: Text('时间最早优先'),
+                  ),
+                  PopupMenuItem(
+                    value: PhotoSortOrder.largestFirst,
+                    child: Text('文件最大优先'),
+                  ),
+                  PopupMenuItem(
+                    value: PhotoSortOrder.confidenceDesc,
+                    child: Text('AI 把握度优先'),
+                  ),
+                ],
               ),
+              if (_isCustomCategory)
+                PopupMenuButton<String>(
+                  tooltip: '更多',
+                  onSelected: (v) {
+                    if (v == 'pin') _togglePinCategory();
+                    if (v == 'cover') _pickCategoryCover();
+                  },
+                  itemBuilder: (_) => [
+                    PopupMenuItem(
+                      value: 'pin',
+                      child: Text(_isPinned ? '取消置顶' : '置顶相册'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'cover',
+                      child: Text('设置自定义封面'),
+                    ),
+                  ],
+                ),
+            ],
           ],
         ),
         body: SafeArea(
@@ -408,85 +732,378 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
                       ? EmptyStateView(
                           icon: Icons.photo_outlined,
                           title: '此相簿暂无照片',
-                          message: widget.isSystem
-                              ? '扫描新图或完成整理后，对应照片会显示在这里。'
-                              : '可以等待 AI 自动归类，或点右上角「添加」手动移入照片。',
-                          action: widget.isSystem
-                              ? null
-                              : FilledButton.icon(
+                          message: _isCustomCategory
+                              ? '可以等待 AI 自动归类，或点右上角「添加」手动移入照片。'
+                              : '扫描新图或完成整理后，对应照片会显示在这里。',
+                          action: _isCustomCategory
+                              ? FilledButton.icon(
                                   onPressed: _manualAddPhotos,
                                   icon: const Icon(
                                     Icons.add_photo_alternate_outlined,
                                     size: 18,
                                   ),
                                   label: const Text('手动添加照片'),
-                                ),
+                                )
+                              : null,
                         )
-                      : Column(
+                      : Stack(
                           children: [
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                              child: Align(
-                                alignment: Alignment.centerLeft,
-                                child: Text(
-                                  '共 ${_photos!.length} 张 · 长按可多选改分类或物理整理原文件',
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .labelSmall
-                                      ?.copyWith(
-                                        color: Theme.of(context)
-                                            .colorScheme
-                                            .onSurfaceVariant,
+                            CustomScrollView(
+                              controller: _scrollController,
+                              slivers: [
+                                SliverToBoxAdapter(
+                                  child: SingleChildScrollView(
+                                    scrollDirection: Axis.horizontal,
+                                    padding:
+                                        const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                                    child: Row(
+                                      children: [
+                                        for (final (f, label) in const [
+                                          (_PhotoQuickFilter.all, '全部'),
+                                          (_PhotoQuickFilter.hasOcr, '含文字'),
+                                          (_PhotoQuickFilter.screenshot, '截图'),
+                                          (_PhotoQuickFilter.gif, 'GIF'),
+                                          (_PhotoQuickFilter.portrait, '竖屏'),
+                                          (_PhotoQuickFilter.landscape, '横屏'),
+                                        ]) ...[
+                                          ChoiceChip(
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            label: Text(label),
+                                            selected: _quickFilter == f,
+                                            onSelected: (_) => setState(
+                                              () => _quickFilter = f,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 6),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                if (displayList.isEmpty)
+                                  const SliverFillRemaining(
+                                    hasScrollBody: false,
+                                    child: EmptyStateView(
+                                      icon: Icons.filter_list_off_rounded,
+                                      title: '当前筛选无匹配照片',
+                                      message: '切换筛选条件或点击「全部」查看。',
+                                    ),
+                                  )
+                                else if (_useMonthGrouping) ...[
+                                  for (final group in monthGroups) ...[
+                                    SliverToBoxAdapter(
+                                      child: Padding(
+                                        padding: const EdgeInsets.fromLTRB(
+                                          14,
+                                          12,
+                                          12,
+                                          6,
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            Text(
+                                              group.label,
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .titleSmall
+                                                  ?.copyWith(
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                            ),
+                                            const SizedBox(width: 6),
+                                            Text(
+                                              '${group.photos.length}',
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .labelSmall
+                                                  ?.copyWith(
+                                                    color: Theme.of(context)
+                                                        .colorScheme
+                                                        .onSurfaceVariant,
+                                                  ),
+                                            ),
+                                            const Spacer(),
+                                            if (_selectionMode)
+                                              TextButton(
+                                                style: TextButton.styleFrom(
+                                                  visualDensity:
+                                                      VisualDensity.compact,
+                                                ),
+                                                onPressed: () {
+                                                  setState(() {
+                                                    final allInGroup = group
+                                                        .photos
+                                                        .every((p) =>
+                                                            _selectedIds
+                                                                .contains(
+                                                                    p.photoId));
+                                                    for (final p
+                                                        in group.photos) {
+                                                      if (allInGroup) {
+                                                        _selectedIds
+                                                            .remove(p.photoId);
+                                                      } else {
+                                                        _selectedIds
+                                                            .add(p.photoId);
+                                                      }
+                                                    }
+                                                  });
+                                                },
+                                                child: const Text('全选本月'),
+                                              ),
+                                          ],
+                                        ),
                                       ),
+                                    ),
+                                    SliverPadding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                      ),
+                                      sliver: _buildGridSliver(
+                                        items: group.photos,
+                                        fullDisplayList: displayList,
+                                        crossAxisCount: crossAxisCount,
+                                      ),
+                                    ),
+                                  ],
+                                ] else
+                                  SliverPadding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                    ),
+                                    sliver: _buildGridSliver(
+                                      items: displayList,
+                                      fullDisplayList: displayList,
+                                      crossAxisCount: crossAxisCount,
+                                    ),
+                                  ),
+                                SliverToBoxAdapter(
+                                  child: SizedBox(
+                                    height: _selectionMode ? 96 : 28,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (displayList.length > 24 && !_selectionMode)
+                              Positioned(
+                                top: 64,
+                                bottom: 20,
+                                right: 2,
+                                child: _TimelineFastScroller(
+                                  fraction: _scrollFraction,
+                                  dragging: _draggingScroller,
+                                  label: _scrollerLabel,
+                                  onDrag: (f) =>
+                                      _onScrollerDrag(f, displayList),
+                                  onDragEnd: () => setState(
+                                    () => _draggingScroller = false,
+                                  ),
                                 ),
                               ),
-                            ),
-                            Expanded(
-                              child: GridView.builder(
-                                padding:
-                                    const EdgeInsets.fromLTRB(12, 4, 12, 24),
-                                gridDelegate:
-                                    SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: crossAxisCount,
-                                  crossAxisSpacing: 8,
-                                  mainAxisSpacing: 8,
-                                  childAspectRatio: 0.84,
+                            if (_selectionMode)
+                              Positioned(
+                                left: 16,
+                                right: 16,
+                                bottom: 14,
+                                child: LiquidGlassSurface(
+                                  borderRadius: BorderRadius.circular(24),
+                                  blurSigma: 14,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 8,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: TextButton.icon(
+                                          onPressed: _batchMoveCategory,
+                                          icon: const Icon(
+                                            Icons.drive_file_move_outline,
+                                            size: 18,
+                                          ),
+                                          label: const Text('改分类'),
+                                        ),
+                                      ),
+                                      Expanded(
+                                        child: TextButton.icon(
+                                          onPressed: _organizing
+                                              ? null
+                                              : _batchPhysicalOrganize,
+                                          icon: const Icon(
+                                            Icons.folder_copy_outlined,
+                                            size: 18,
+                                          ),
+                                          label: Text(
+                                            _organizing ? '整理中' : '物理整理',
+                                          ),
+                                        ),
+                                      ),
+                                      Expanded(
+                                        child: TextButton.icon(
+                                          style: TextButton.styleFrom(
+                                            foregroundColor: Theme.of(context)
+                                                .colorScheme
+                                                .error,
+                                          ),
+                                          onPressed: _batchDeleteSelected,
+                                          icon: const Icon(
+                                            Icons.delete_outline_rounded,
+                                            size: 18,
+                                          ),
+                                          label: const Text('删除'),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                                itemCount: _photos!.length,
-                                itemBuilder: (context, index) {
-                                  final item = _photos![index];
-                                  final selected =
-                                      _selectedIds.contains(item.photoId);
-                                  return _PhotoGridTile(
-                                    photo: item,
-                                    selected: selected,
-                                    selectionMode: _selectionMode,
-                                    onTap: () {
-                                      if (_selectionMode) {
-                                        setState(() {
-                                          if (selected) {
-                                            _selectedIds.remove(item.photoId);
-                                          } else {
-                                            _selectedIds.add(item.photoId);
-                                          }
-                                        });
-                                      } else {
-                                        _openDetail(item);
-                                      }
-                                    },
-                                    onLongPress: () {
-                                      setState(() {
-                                        _selectedIds.add(item.photoId);
-                                      });
-                                    },
-                                  );
-                                },
                               ),
-                            ),
                           ],
                         ),
         ),
       ),
+    );
+  }
+
+  Widget _buildGridSliver({
+    required List<PhotoWithClassification> items,
+    required List<PhotoWithClassification> fullDisplayList,
+    required int crossAxisCount,
+  }) {
+    return SliverGrid.builder(
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: crossAxisCount,
+        crossAxisSpacing: 6,
+        mainAxisSpacing: 6,
+        childAspectRatio: 0.84,
+      ),
+      itemCount: items.length,
+      itemBuilder: (context, index) {
+        final item = items[index];
+        final selected = _selectedIds.contains(item.photoId);
+        return _PhotoGridTile(
+          photo: item,
+          selected: selected,
+          selectionMode: _selectionMode,
+          onTap: () {
+            if (_selectionMode) {
+              setState(() {
+                if (selected) {
+                  _selectedIds.remove(item.photoId);
+                } else {
+                  _selectedIds.add(item.photoId);
+                }
+              });
+            } else {
+              final globalIdx = fullDisplayList
+                  .indexWhere((e) => e.photoId == item.photoId);
+              _openDetail(fullDisplayList, globalIdx >= 0 ? globalIdx : 0);
+            }
+          },
+          onLongPress: () {
+            setState(() => _selectedIds.add(item.photoId));
+          },
+        );
+      },
+    );
+  }
+}
+
+class _TimelineFastScroller extends StatelessWidget {
+  const _TimelineFastScroller({
+    required this.fraction,
+    required this.dragging,
+    required this.label,
+    required this.onDrag,
+    required this.onDragEnd,
+  });
+
+  final double fraction;
+  final bool dragging;
+  final String label;
+  final ValueChanged<double> onDrag;
+  final VoidCallback onDragEnd;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final trackH = (constraints.maxHeight - 36).clamp(1.0, 2000.0);
+        final topOffset = (fraction * trackH).clamp(0.0, trackH);
+        return GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onVerticalDragStart: (d) =>
+              onDrag((d.localPosition.dy / trackH).clamp(0.0, 1.0)),
+          onVerticalDragUpdate: (d) =>
+              onDrag((d.localPosition.dy / trackH).clamp(0.0, 1.0)),
+          onVerticalDragEnd: (_) => onDragEnd(),
+          onVerticalDragCancel: onDragEnd,
+          child: SizedBox(
+            width: dragging ? 132 : 28,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                if (dragging && label.isNotEmpty)
+                  Positioned(
+                    right: 34,
+                    top: topOffset + 2,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: scheme.inverseSurface,
+                        borderRadius: BorderRadius.circular(99),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.2),
+                            blurRadius: 10,
+                          ),
+                        ],
+                      ),
+                      child: Text(
+                        label,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: scheme.onInverseSurface,
+                        ),
+                      ),
+                    ),
+                  ),
+                Positioned(
+                  right: 2,
+                  top: topOffset,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 120),
+                    width: dragging ? 22 : 14,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: dragging
+                          ? scheme.primary
+                          : scheme.onSurface.withValues(alpha: 0.26),
+                      borderRadius: BorderRadius.circular(99),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.65),
+                        width: 1,
+                      ),
+                    ),
+                    child: dragging
+                        ? const Icon(
+                            Icons.unfold_more_rounded,
+                            size: 14,
+                            color: Colors.white,
+                          )
+                        : null,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -533,9 +1150,12 @@ class _PhotoGridTile extends StatelessWidget {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      AssetThumbnail(
-                        mediaStoreId: photo.mediaStoreId,
-                        size: 280,
+                      Hero(
+                        tag: 'photo_${photo.photoId}',
+                        child: AssetThumbnail(
+                          mediaStoreId: photo.mediaStoreId,
+                          size: 280,
+                        ),
                       ),
                       if (photo.privacyFlag)
                         Positioned(

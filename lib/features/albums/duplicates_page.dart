@@ -36,6 +36,55 @@ class _DuplicatesPageState extends ConsumerState<DuplicatesPage> {
   int get _totalSelectedCount => _selectedToDelete.values
       .fold<int>(0, (sum, set) => sum + set.length);
 
+  int _totalSelectedBytes(List<DuplicateGroup> groups) {
+    var total = 0;
+    for (final group in groups) {
+      final picked = _selectedToDelete[group.groupId] ?? const <String>{};
+      for (final photo in group.photos) {
+        if (picked.contains(photo.photoId)) {
+          total += photo.fileSize;
+        }
+      }
+    }
+    return total;
+  }
+
+  static String _formatBytes(int bytes) {
+    if (bytes <= 0) return '0 KB';
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(0)} KB';
+    }
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  Future<void> _openCompare(DuplicateGroup group, int initialIndex) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => _DuplicateComparePage(
+          group: group,
+          initialIndex: initialIndex,
+          selectedDeleteIds:
+              _selectedToDelete.putIfAbsent(group.groupId, () => <String>{}),
+          onToggle: (photoId) {
+            setState(() {
+              final set = _selectedToDelete.putIfAbsent(
+                group.groupId,
+                () => <String>{},
+              );
+              if (set.contains(photoId)) {
+                set.remove(photoId);
+              } else {
+                set.add(photoId);
+              }
+            });
+          },
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
   Future<void> _rescan() async {
     setState(() => _rescanning = true);
     try {
@@ -169,6 +218,7 @@ class _DuplicatesPageState extends ConsumerState<DuplicatesPage> {
               }
               _ensureDefaultSelection(groups);
               final selectedTotal = _totalSelectedCount;
+              final reclaimBytes = _totalSelectedBytes(groups);
               return Stack(
                 children: [
                   ListView.separated(
@@ -184,6 +234,7 @@ class _DuplicatesPageState extends ConsumerState<DuplicatesPage> {
                         group: group,
                         recommendedKeepId: keepId,
                         selectedDeleteIds: picked,
+                        onCompare: (idx) => _openCompare(group, idx),
                         onTogglePhoto: (photoId) {
                           setState(() {
                             final set = _selectedToDelete.putIfAbsent(
@@ -216,7 +267,7 @@ class _DuplicatesPageState extends ConsumerState<DuplicatesPage> {
                           Expanded(
                             child: Text(
                               selectedTotal > 0
-                                  ? '已选 $selectedTotal 张待清理副本'
+                                  ? '已选 $selectedTotal 张 · 预计释放 ${_formatBytes(reclaimBytes)}'
                                   : '点选你想删除的照片副本',
                               style: Theme.of(context)
                                   .textTheme
@@ -251,6 +302,7 @@ class _DuplicateGroupCard extends StatelessWidget {
     required this.group,
     required this.recommendedKeepId,
     required this.selectedDeleteIds,
+    required this.onCompare,
     required this.onTogglePhoto,
     required this.onIgnore,
   });
@@ -258,6 +310,7 @@ class _DuplicateGroupCard extends StatelessWidget {
   final DuplicateGroup group;
   final String recommendedKeepId;
   final Set<String> selectedDeleteIds;
+  final ValueChanged<int> onCompare;
   final ValueChanged<String> onTogglePhoto;
   final VoidCallback onIgnore;
 
@@ -318,6 +371,7 @@ class _DuplicateGroupCard extends StatelessWidget {
                 final isKeepHint = photo.photoId == recommendedKeepId;
                 return GestureDetector(
                   onTap: () => onTogglePhoto(photo.photoId),
+                  onLongPress: () => onCompare(index),
                   child: SizedBox(
                     width: 116,
                     child: Column(
@@ -342,6 +396,27 @@ class _DuplicateGroupCard extends StatelessWidget {
                                   AssetThumbnail(
                                     mediaStoreId: photo.mediaStoreId,
                                     size: 240,
+                                  ),
+                                  Positioned(
+                                    top: 6,
+                                    left: 6,
+                                    child: GestureDetector(
+                                      behavior: HitTestBehavior.opaque,
+                                      onTap: () => onCompare(index),
+                                      child: Container(
+                                        padding: const EdgeInsets.all(4),
+                                        decoration: BoxDecoration(
+                                          color: Colors.black
+                                              .withValues(alpha: 0.48),
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: const Icon(
+                                          Icons.zoom_in_rounded,
+                                          size: 13,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
                                   ),
                                   Positioned(
                                     top: 6,
@@ -414,5 +489,158 @@ class _DuplicateGroupCard extends StatelessWidget {
       return '${(bytes / 1024).toStringAsFixed(0)} KB';
     }
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+}
+
+class _DuplicateComparePage extends StatefulWidget {
+  const _DuplicateComparePage({
+    required this.group,
+    required this.initialIndex,
+    required this.selectedDeleteIds,
+    required this.onToggle,
+  });
+
+  final DuplicateGroup group;
+  final int initialIndex;
+  final Set<String> selectedDeleteIds;
+  final ValueChanged<String> onToggle;
+
+  @override
+  State<_DuplicateComparePage> createState() => _DuplicateComparePageState();
+}
+
+class _DuplicateComparePageState extends State<_DuplicateComparePage> {
+  late final PageController _pageController =
+      PageController(initialPage: widget.initialIndex);
+  late int _currentIndex = widget.initialIndex;
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  String _formatSize(int bytes) {
+    if (bytes <= 0) return '未知';
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(0)} KB';
+    }
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final photo = widget.group.photos[_currentIndex];
+    final isMarkedDelete = widget.selectedDeleteIds.contains(photo.photoId);
+    final isKeepHint = photo.photoId == widget.group.recommendedKeepPhotoId;
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          PageView.builder(
+            controller: _pageController,
+            itemCount: widget.group.photos.length,
+            onPageChanged: (idx) => setState(() => _currentIndex = idx),
+            itemBuilder: (context, idx) {
+              return InteractiveViewer(
+                minScale: 1.0,
+                maxScale: 5.0,
+                child: Center(
+                  child: AssetThumbnail(
+                    mediaStoreId: widget.group.photos[idx].mediaStoreId,
+                    size: 1440,
+                    fit: BoxFit.contain,
+                  ),
+                ),
+              );
+            },
+          ),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(6, 4, 16, 8),
+                child: Row(
+                  children: [
+                    IconButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: const Icon(
+                        Icons.close_rounded,
+                        color: Colors.white,
+                      ),
+                    ),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '清晰度对比 (${_currentIndex + 1}/${widget.group.photos.length})',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            '${photo.width > 0 ? '${photo.width}×${photo.height}' : '未知分辨率'} · ${_formatSize(photo.fileSize)}'
+                            '${isKeepHint ? ' · 建议保留' : ''}',
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.8),
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            left: 16,
+            right: 16,
+            bottom: 0,
+            child: SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor:
+                            isMarkedDelete ? scheme.error : const Color(0xFF169963),
+                      ),
+                      onPressed: () {
+                        widget.onToggle(photo.photoId);
+                        setState(() {});
+                      },
+                      icon: Icon(
+                        isMarkedDelete
+                            ? Icons.delete_outline_rounded
+                            : Icons.check_circle_outline_rounded,
+                        size: 18,
+                      ),
+                      label: Text(
+                        isMarkedDelete ? '已标记删除（点此保留）' : '已保留（点此删除）',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
