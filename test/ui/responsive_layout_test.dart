@@ -18,6 +18,7 @@ import 'package:starfolio/features/pipeline/classification_pipeline.dart';
 import 'package:starfolio/features/rules/rule_editor_page.dart';
 import 'package:starfolio/features/rules/rules_page.dart';
 import 'package:starfolio/features/settings/move_ledger_page.dart';
+import 'package:starfolio/features/settings/settings_page.dart';
 import 'package:starfolio/features/settings/usage_stats_page.dart';
 
 class _FakeScanningPipeline extends ClassificationPipelineNotifier {
@@ -552,15 +553,26 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 首页常态不展示快捷标签与高频标签
+    // 首页常态不展示快捷标签与高频标签，搜索框占位符简短不截断
+    expect(find.text('搜标题、文字、标签或时间'), findsOneWidget);
     expect(find.text('近7天'), findsNothing);
     expect(find.text('高频标签'), findsNothing);
 
-    // 聚焦搜索框后在下拉区展示快捷标签与高频标签
+    // 聚焦搜索框后在下拉区多行展示全部快捷标签与高频标签
     await tester.tap(find.byType(TextField).first);
     await tester.pumpAndSettle();
-    expect(find.text('近7天'), findsOneWidget);
-    expect(find.text('含文字'), findsOneWidget);
+    for (final chipLabel in const [
+      '近7天',
+      '本月',
+      '含文字',
+      '截图',
+      'GIF',
+      '竖屏',
+      '横屏',
+    ]) {
+      expect(find.text(chipLabel), findsOneWidget);
+    }
+    expect(find.text('支持组合搜索，如「上周 发票」「截图 猫」'), findsOneWidget);
     expect(find.text('高频标签'), findsOneWidget);
 
     // 切到「规则」页校验透明 proxyDecorator
@@ -571,12 +583,35 @@ void main() {
     );
     expect(reorderable.proxyDecorator, isNotNull);
 
-    // 切到「设置」页校验单次预算上限已移除
+    // 切到「设置」页校验单次预算上限已移除且命名占位符完整展示可点选
     await tester.tap(find.text('设置').last);
     await tester.pumpAndSettle();
-    await tester.ensureVisible(
-      find.text('进阶识别与开发者工具（阈值 / 并发 / 日志）'),
-    );
+    final settingsList = find
+        .descendant(
+          of: find.byType(SettingsPage),
+          matching: find.byType(ListView),
+        )
+        .first;
+    await tester.drag(settingsList, const Offset(0, -420));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('自定义'));
+    await tester.pumpAndSettle();
+    for (final token in const [
+      '{YYYYMMDD}',
+      '{YYYY}',
+      '{MM}',
+      '{DD}',
+      '{分类}',
+      '{AI标题}',
+    ]) {
+      expect(find.text(token), findsOneWidget);
+    }
+    await tester.drag(settingsList, const Offset(0, -140));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('{AI标题}'));
+    await tester.pumpAndSettle();
+    await tester.drag(settingsList, const Offset(0, -420));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('进阶识别与开发者工具（阈值 / 并发 / 日志）'));
     await tester.pumpAndSettle();
     expect(find.textContaining('单次预算保护上限'), findsNothing);

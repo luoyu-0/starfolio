@@ -767,7 +767,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                 onSubmitted: (v) => _onSearchChanged(v, saveHistory: true),
                 textInputAction: TextInputAction.search,
                 decoration: const InputDecoration(
-                  hintText: '搜文字、标签，或「上周 发票」「截图 猫」',
+                  hintText: '搜标题、文字、标签或时间',
                   border: InputBorder.none,
                   enabledBorder: InputBorder.none,
                   focusedBorder: InputBorder.none,
@@ -794,7 +794,10 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
     );
   }
 
-  Widget _buildSearchDimensionChips(BuildContext context) {
+  Widget _buildSearchDimensionChips(
+    BuildContext context, {
+    bool wrap = false,
+  }) {
     const dims = <(String, String)>[
       ('week', '近7天'),
       ('month', '本月'),
@@ -804,23 +807,38 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
       ('portrait', '竖屏'),
       ('landscape', '横屏'),
     ];
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: [
-          for (final (key, label) in dims) ...[
-            ChoiceChip(
-              visualDensity: VisualDensity.compact,
-              label: Text(label),
-              selected: _quickDim == key,
-              onSelected: (selected) {
-                setState(() => _quickDim = selected ? key : null);
-                _onSearchChanged(_searchController.text);
-              },
-            ),
-            const SizedBox(width: 6),
+    final chips = [
+      for (final (key, label) in dims)
+        ChoiceChip(
+          visualDensity: VisualDensity.compact,
+          label: Text(label),
+          selected: _quickDim == key,
+          onSelected: (selected) {
+            setState(() => _quickDim = selected ? key : null);
+            _onSearchChanged(_searchController.text);
+          },
+        ),
+    ];
+    if (wrap) {
+      return Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: chips,
+      );
+    }
+    // 拦截横向滚动通知，防止冒泡至外层 CustomScrollView 触发 onDrag 收起键盘。
+    return NotificationListener<ScrollNotification>(
+      onNotification: (_) => true,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            for (final chip in chips) ...[
+              chip,
+              const SizedBox(width: 6),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -833,7 +851,14 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _buildSearchDimensionChips(context),
+          _buildSearchDimensionChips(context, wrap: true),
+          const SizedBox(height: 8),
+          Text(
+            '支持组合搜索，如「上周 发票」「截图 猫」',
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+          ),
           if (history.isNotEmpty || _topTags.isNotEmpty) ...[
             const Divider(height: 18),
             if (history.isNotEmpty) ...[

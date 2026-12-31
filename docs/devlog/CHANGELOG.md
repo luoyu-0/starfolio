@@ -18,6 +18,9 @@
 - **规则编辑页精简与 MT 管理器「定位所在位置」直达**：
   - `RuleEditorPage` 移除底部重复的「保存分类规则」按钮，仅保留右上角「保存」。
   - `FileOpsHandler.openFolder`、`NativeFileOpsService`、`MediaScanService`、`PhotoDetailPage` 与 `SettingsPage` 协同透传 `mediaStoreId`/`mimeType`，优先调用 MT 管理器显式组件 `OpenFileActivity`（支持 `bin.mt.plus` 与 `bin.mt.plus.canary`）定位文件所在目录；未安装或失败时无缝回退标准目录 Intent（`<queries>` 同步补充包名）。
+- **搜索下拉防收键盘与占位符完整展示**：
+  - `AlbumsPage` 下拉卡片内的快捷维度改用 `Wrap` 多行平铺（免横滑彻底杜绝冒泡至父 `CustomScrollView(onDrag)` 误收键盘）；结果态横向条包裹 `NotificationListener<ScrollNotification>` 阻断冒泡；搜索框 `hintText` 精简为「搜标题、文字、标签或时间」，组合示例移入下拉区提示行。
+  - `SettingsPage` 自定义命名模板移除单行截断 `helperText`，下方改为可自动换行的 6 个占位符微胶囊（`{YYYYMMDD}`、`{YYYY}`、`{MM}`、`{DD}`、`{分类}`、`{AI标题}`），支持点击直接插入光标位置。
 
 ## 2026-12-31（第九轮）— 全仓审计 P0/P1 根治、底栏红屏/键盘卡顿修复与相册内页精修
 

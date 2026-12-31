@@ -77,7 +77,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
     _baseUrlController.text = s.baseUrl;
     _templateController.text = s.namingTemplate;
     final isPreset = _namingPresets.any((e) => e.$2 == s.namingTemplate);
-    _customTemplateOpen = !isPreset;
+    if (!_customTemplateOpen) {
+      _customTemplateOpen = !isPreset;
+    }
     // 仅在异步配置水合完成后锁定，避免默认值抢先锁死覆写用户已保存配置。
     if (ref.read(settingsProvider.notifier).isHydrated) {
       _syncedFromSettings = true;
@@ -774,8 +776,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                             decoration: const InputDecoration(
                               labelText: '自定义命名模板',
                               hintText: '{YYYYMMDD}_{分类}_{AI标题}',
-                              helperText:
-                                  '支持：{YYYYMMDD} {YYYY} {MM} {DD} {分类} {AI标题}',
                               isDense: true,
                             ),
                             onChanged: (v) {
@@ -785,6 +785,65 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                                 );
                               }
                             },
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            '点击插入占位符：',
+                            style: Theme.of(context)
+                                .textTheme
+                                .labelSmall
+                                ?.copyWith(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant,
+                                ),
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              for (final token in const [
+                                '{YYYYMMDD}',
+                                '{YYYY}',
+                                '{MM}',
+                                '{DD}',
+                                '{分类}',
+                                '{AI标题}',
+                              ])
+                                ActionChip(
+                                  visualDensity: VisualDensity.compact,
+                                  materialTapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                  label: Text(
+                                    token,
+                                    style: const TextStyle(fontSize: 11.5),
+                                  ),
+                                  onPressed: () {
+                                    final value = _templateController.value;
+                                    final text = value.text;
+                                    final sel = value.selection;
+                                    final start =
+                                        sel.isValid ? sel.start : text.length;
+                                    final end =
+                                        sel.isValid ? sel.end : text.length;
+                                    final nextText =
+                                        text.replaceRange(start, end, token);
+                                    _templateController.value =
+                                        TextEditingValue(
+                                      text: nextText,
+                                      selection: TextSelection.collapsed(
+                                        offset: start + token.length,
+                                      ),
+                                    );
+                                    notifier.update(
+                                      settings.copyWith(
+                                        namingTemplate: nextText.trim(),
+                                      ),
+                                    );
+                                  },
+                                ),
+                            ],
                           ),
                         ],
                         const SizedBox(height: 8),
