@@ -33,8 +33,18 @@ abstract final class AppDefaults {
   };
   static const double defaultConfidenceThreshold = 0.65;
   static const double autoPhysicalConfidenceThreshold = 0.85;
+  static const double defaultReferenceVerifySkipThreshold = 0.90;
+  static const double minReferenceVerifySkipThreshold = 0.60;
+  static const double maxReferenceVerifySkipThreshold = 1.00;
   static const double referenceVerifyMinConfidence = 0.50;
   static const double referenceVerifyMaxConfidence = 0.80;
+  static const List<String> presetModelIds = [
+    'qwen3.5-flash',
+    'qwen3.8-flash',
+    'qwen3-vl-plus',
+    'qwen3.7-plus',
+    'qwen4-max',
+  ];
   static const int nearDuplicateMaxHamming = 5;
   static const int defaultConcurrency = 3;
   static const int minConcurrency = 1;

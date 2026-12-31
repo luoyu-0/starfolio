@@ -45,8 +45,14 @@ void starfolioWorkmanagerDispatcher() {
       );
       if (pending.isEmpty) return true;
 
-      final ruleSetHash = PromptBuilder.computeRuleSetHash(enabledRules);
-      final systemPrompt = PromptBuilder.buildSystemPrompt(enabledRules);
+      final ruleSetHash = PromptBuilder.computeRuleSetHash(
+        enabledRules,
+        characterGlossary: settings.characterGlossary,
+      );
+      final systemPrompt = PromptBuilder.buildSystemPrompt(
+        enabledRules,
+        characterGlossary: settings.characterGlossary,
+      );
       final validIds = enabledRules.map((r) => r.id).toSet();
       final api = BailianApiClient();
       const compressor = ImageCompressor();

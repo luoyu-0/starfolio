@@ -6,6 +6,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/constants/system_categories.dart';
+import '../models/domain_models.dart';
 
 class AppSettings {
   const AppSettings({
@@ -14,6 +15,8 @@ class AppSettings {
     this.primaryModel = AppDefaults.defaultPrimaryModel,
     this.secondaryModel = AppDefaults.defaultSecondaryModel,
     this.confidenceThreshold = AppDefaults.defaultConfidenceThreshold,
+    this.referenceVerifyMaxConfidence =
+        AppDefaults.defaultReferenceVerifySkipThreshold,
     this.concurrency = AppDefaults.defaultConcurrency,
     this.budgetLimitCny = AppDefaults.defaultBudgetLimitCny,
     this.namingTemplate = AppDefaults.defaultNamingTemplate,
@@ -34,6 +37,8 @@ class AppSettings {
     this.backgroundIntervalHours = 6,
     this.searchHistory = const [],
     this.aiDiagnosticLogEnabled = false,
+    this.characterGlossary = const [],
+    this.modelUsageStats = const {},
   });
 
   final String baseUrl;
@@ -41,6 +46,7 @@ class AppSettings {
   final String primaryModel;
   final String secondaryModel;
   final double confidenceThreshold;
+  final double referenceVerifyMaxConfidence;
   final int concurrency;
   final double budgetLimitCny;
   final String namingTemplate;
@@ -61,6 +67,8 @@ class AppSettings {
   final int backgroundIntervalHours;
   final List<String> searchHistory;
   final bool aiDiagnosticLogEnabled;
+  final List<CharacterProfile> characterGlossary;
+  final Map<String, ModelUsageStat> modelUsageStats;
 
   bool get hasApiKey => apiKey.trim().isNotEmpty;
 
@@ -91,6 +99,7 @@ class AppSettings {
     String? primaryModel,
     String? secondaryModel,
     double? confidenceThreshold,
+    double? referenceVerifyMaxConfidence,
     int? concurrency,
     double? budgetLimitCny,
     String? namingTemplate,
@@ -111,6 +120,8 @@ class AppSettings {
     int? backgroundIntervalHours,
     List<String>? searchHistory,
     bool? aiDiagnosticLogEnabled,
+    List<CharacterProfile>? characterGlossary,
+    Map<String, ModelUsageStat>? modelUsageStats,
   }) {
     return AppSettings(
       baseUrl: baseUrl ?? this.baseUrl,
@@ -118,6 +129,8 @@ class AppSettings {
       primaryModel: primaryModel ?? this.primaryModel,
       secondaryModel: secondaryModel ?? this.secondaryModel,
       confidenceThreshold: confidenceThreshold ?? this.confidenceThreshold,
+      referenceVerifyMaxConfidence:
+          referenceVerifyMaxConfidence ?? this.referenceVerifyMaxConfidence,
       concurrency: concurrency ?? this.concurrency,
       budgetLimitCny: budgetLimitCny ?? this.budgetLimitCny,
       namingTemplate: namingTemplate ?? this.namingTemplate,
@@ -144,6 +157,8 @@ class AppSettings {
       searchHistory: searchHistory ?? this.searchHistory,
       aiDiagnosticLogEnabled:
           aiDiagnosticLogEnabled ?? this.aiDiagnosticLogEnabled,
+      characterGlossary: characterGlossary ?? this.characterGlossary,
+      modelUsageStats: modelUsageStats ?? this.modelUsageStats,
     );
   }
 }
@@ -162,6 +177,8 @@ class SettingsRepository {
   static const _kPrimaryModel = 'primary_model';
   static const _kSecondaryModel = 'secondary_model';
   static const _kConfidenceThreshold = 'confidence_threshold';
+  static const _kReferenceVerifyMaxConfidence =
+      'reference_verify_max_confidence';
   static const _kConcurrency = 'concurrency';
   static const _kBudgetLimit = 'budget_limit_cny';
   static const _kNamingTemplate = 'naming_template';
@@ -182,6 +199,8 @@ class SettingsRepository {
   static const _kBgIntervalHours = 'background_interval_hours';
   static const _kSearchHistory = 'search_history';
   static const _kAiDiagnosticLogEnabled = 'ai_diagnostic_log_enabled';
+  static const _kCharacterGlossary = 'character_glossary';
+  static const _kModelUsageStats = 'model_usage_stats';
 
   Future<SharedPreferences> _ensurePrefs() async {
     return _prefs ??= await SharedPreferences.getInstance();
@@ -227,6 +246,13 @@ class SettingsRepository {
       secondaryModel: secondaryModel,
       confidenceThreshold: prefs.getDouble(_kConfidenceThreshold) ??
           AppDefaults.defaultConfidenceThreshold,
+      referenceVerifyMaxConfidence:
+          (prefs.getDouble(_kReferenceVerifyMaxConfidence) ??
+                  AppDefaults.defaultReferenceVerifySkipThreshold)
+              .clamp(
+        AppDefaults.minReferenceVerifySkipThreshold,
+        AppDefaults.maxReferenceVerifySkipThreshold,
+      ),
       concurrency: (prefs.getInt(_kConcurrency) ?? AppDefaults.defaultConcurrency)
           .clamp(AppDefaults.minConcurrency, AppDefaults.maxConcurrency),
       budgetLimitCny:
@@ -254,6 +280,10 @@ class SettingsRepository {
       searchHistory: _decodeStringList(prefs.getString(_kSearchHistory)),
       aiDiagnosticLogEnabled:
           prefs.getBool(_kAiDiagnosticLogEnabled) ?? false,
+      characterGlossary:
+          _decodeCharacterGlossary(prefs.getString(_kCharacterGlossary)),
+      modelUsageStats:
+          _decodeModelUsageStats(prefs.getString(_kModelUsageStats)),
     );
   }
 
@@ -264,6 +294,10 @@ class SettingsRepository {
     await prefs.setString(_kPrimaryModel, settings.primaryModel.trim());
     await prefs.setString(_kSecondaryModel, settings.secondaryModel.trim());
     await prefs.setDouble(_kConfidenceThreshold, settings.confidenceThreshold);
+    await prefs.setDouble(
+      _kReferenceVerifyMaxConfidence,
+      settings.referenceVerifyMaxConfidence,
+    );
     await prefs.setInt(_kConcurrency, settings.concurrency);
     await prefs.setDouble(_kBudgetLimit, settings.budgetLimitCny);
     await prefs.setString(_kNamingTemplate, settings.namingTemplate.trim());
@@ -290,6 +324,54 @@ class SettingsRepository {
       _kAiDiagnosticLogEnabled,
       settings.aiDiagnosticLogEnabled,
     );
+    await prefs.setString(
+      _kCharacterGlossary,
+      jsonEncode(
+        settings.characterGlossary.map((e) => e.toJson()).toList(growable: false),
+      ),
+    );
+    await prefs.setString(
+      _kModelUsageStats,
+      jsonEncode(
+        settings.modelUsageStats.values
+            .map((e) => e.toJson())
+            .toList(growable: false),
+      ),
+    );
+  }
+
+  List<CharacterProfile> _decodeCharacterGlossary(String? raw) {
+    if (raw == null || raw.isEmpty) return const [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return decoded
+            .map(CharacterProfile.fromJson)
+            .whereType<CharacterProfile>()
+            .toList(growable: false);
+      }
+    } catch (_) {
+      return const [];
+    }
+    return const [];
+  }
+
+  Map<String, ModelUsageStat> _decodeModelUsageStats(String? raw) {
+    if (raw == null || raw.isEmpty) return const {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        final map = <String, ModelUsageStat>{};
+        for (final item in decoded) {
+          final parsed = ModelUsageStat.fromJson(item);
+          if (parsed != null) map[parsed.model] = parsed;
+        }
+        return map;
+      }
+    } catch (_) {
+      return const {};
+    }
+    return const {};
   }
 
   List<String> _decodeStringList(String? raw) {
@@ -348,16 +430,29 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
     String? model,
     double? overrideCostCny,
   }) async {
+    final effectiveModel = (model ?? state.primaryModel).trim().isEmpty
+        ? AppDefaults.defaultPrimaryModel
+        : (model ?? state.primaryModel).trim();
     final deltaCost = overrideCostCny ??
         AppSettings.estimateCostCny(
           promptTokens: promptTokens,
           completionTokens: completionTokens,
-          model: model ?? state.primaryModel,
+          model: effectiveModel,
         );
+    final updatedStats = Map<String, ModelUsageStat>.from(state.modelUsageStats);
+    final prev = updatedStats[effectiveModel];
+    updatedStats[effectiveModel] = ModelUsageStat(
+      model: effectiveModel,
+      calls: (prev?.calls ?? 0) + 1,
+      promptTokens: (prev?.promptTokens ?? 0) + promptTokens,
+      completionTokens: (prev?.completionTokens ?? 0) + completionTokens,
+      estimatedCostCny: (prev?.estimatedCostCny ?? 0.0) + deltaCost,
+    );
     final next = state.copyWith(
       totalPromptTokens: state.totalPromptTokens + promptTokens,
       totalCompletionTokens: state.totalCompletionTokens + completionTokens,
       estimatedCostCny: state.estimatedCostCny + deltaCost,
+      modelUsageStats: updatedStats,
     );
     state = next;
     await _repository.save(next);
@@ -369,8 +464,35 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
         totalPromptTokens: 0,
         totalCompletionTokens: 0,
         estimatedCostCny: 0.0,
+        modelUsageStats: const {},
       ),
     );
+  }
+
+  Future<void> upsertCharacterProfile(CharacterProfile profile) async {
+    final trimmedName = profile.name.trim();
+    if (trimmedName.isEmpty) return;
+    final normalized = profile.copyWith(
+      name: trimmedName,
+      work: profile.work.trim(),
+      traits: profile.traits.trim(),
+      updatedAt: DateTime.now(),
+    );
+    final list = List<CharacterProfile>.from(state.characterGlossary);
+    final idx = list.indexWhere((e) => e.id == normalized.id);
+    if (idx >= 0) {
+      list[idx] = normalized;
+    } else {
+      list.insert(0, normalized);
+    }
+    await update(state.copyWith(characterGlossary: list));
+  }
+
+  Future<void> deleteCharacterProfile(String id) async {
+    final next = state.characterGlossary
+        .where((e) => e.id != id)
+        .toList(growable: false);
+    await update(state.copyWith(characterGlossary: next));
   }
 
   Future<void> addSearchHistory(String rawQuery) async {

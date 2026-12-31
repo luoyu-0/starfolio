@@ -89,7 +89,13 @@ final categorySummariesProvider =
 
 final currentRuleSetHashProvider = FutureProvider<String>((ref) async {
   final rules = await ref.watch(customCategoriesProvider.future);
-  return PromptBuilder.computeRuleSetHash(rules);
+  final glossary = ref.watch(settingsProvider).characterGlossary;
+  return PromptBuilder.computeRuleSetHash(rules, characterGlossary: glossary);
+});
+
+final dbModelUsageProvider = FutureProvider<List<ModelUsageStat>>((ref) async {
+  ref.watch(dataRevisionProvider);
+  return ref.watch(appDatabaseProvider).getModelUsageBreakdown();
 });
 
 final libraryStatsProvider = FutureProvider<LibraryStats>((ref) async {

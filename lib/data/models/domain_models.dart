@@ -392,3 +392,103 @@ class PhotoSearchFilter {
     );
   }
 }
+
+/// 常驻角色命名词典条目（用于边缘角色与原创 OC 的精准跨换装命名）。
+class CharacterProfile {
+  const CharacterProfile({
+    required this.id,
+    required this.name,
+    this.work = '',
+    this.traits = '',
+    required this.updatedAt,
+  });
+
+  final String id;
+  final String name;
+  final String work;
+  final String traits;
+  final DateTime updatedAt;
+
+  CharacterProfile copyWith({
+    String? id,
+    String? name,
+    String? work,
+    String? traits,
+    DateTime? updatedAt,
+  }) {
+    return CharacterProfile(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      work: work ?? this.work,
+      traits: traits ?? this.traits,
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name.trim(),
+        'work': work.trim(),
+        'traits': traits.trim(),
+        'updated_at': updatedAt.millisecondsSinceEpoch,
+      };
+
+  static CharacterProfile? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final id = raw['id']?.toString().trim() ?? '';
+    final name = raw['name']?.toString().trim() ?? '';
+    if (id.isEmpty || name.isEmpty) return null;
+    final work = raw['work']?.toString().trim() ?? '';
+    final traits = raw['traits']?.toString().trim() ?? '';
+    final updatedMs = (raw['updated_at'] as num?)?.toInt() ?? 0;
+    return CharacterProfile(
+      id: id,
+      name: name,
+      work: work,
+      traits: traits,
+      updatedAt: updatedMs > 0
+          ? DateTime.fromMillisecondsSinceEpoch(updatedMs)
+          : DateTime.now(),
+    );
+  }
+}
+
+/// 分模型 Token 与费用消耗统计项。
+class ModelUsageStat {
+  const ModelUsageStat({
+    required this.model,
+    required this.calls,
+    required this.promptTokens,
+    required this.completionTokens,
+    required this.estimatedCostCny,
+  });
+
+  final String model;
+  final int calls;
+  final int promptTokens;
+  final int completionTokens;
+  final double estimatedCostCny;
+
+  int get totalTokens => promptTokens + completionTokens;
+
+  Map<String, dynamic> toJson() => {
+        'model': model,
+        'calls': calls,
+        'prompt_tokens': promptTokens,
+        'completion_tokens': completionTokens,
+        'estimated_cost_cny': estimatedCostCny,
+      };
+
+  static ModelUsageStat? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final model = raw['model']?.toString().trim() ?? '';
+    if (model.isEmpty) return null;
+    return ModelUsageStat(
+      model: model,
+      calls: (raw['calls'] as num?)?.toInt() ?? 0,
+      promptTokens: (raw['prompt_tokens'] as num?)?.toInt() ?? 0,
+      completionTokens: (raw['completion_tokens'] as num?)?.toInt() ?? 0,
+      estimatedCostCny: (raw['estimated_cost_cny'] as num?)?.toDouble() ?? 0.0,
+    );
+  }
+}

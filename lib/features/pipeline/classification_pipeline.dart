@@ -299,8 +299,14 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
     final cancelToken = CancelToken();
     _cancelToken = cancelToken;
 
-    final ruleSetHash = PromptBuilder.computeRuleSetHash(enabledRules);
-    final systemPrompt = PromptBuilder.buildSystemPrompt(enabledRules);
+    final ruleSetHash = PromptBuilder.computeRuleSetHash(
+      enabledRules,
+      characterGlossary: settings.characterGlossary,
+    );
+    final systemPrompt = PromptBuilder.buildSystemPrompt(
+      enabledRules,
+      characterGlossary: settings.characterGlossary,
+    );
     final ruleMap = {for (final r in enabledRules) r.id: r};
     final validEnabledIds = ruleMap.keys.toSet();
     final canAutoPhysical = settings.autoPhysicalOrganize &&
@@ -741,6 +747,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
       parsed: parsed,
       enabledRules: enabledRules,
       ocrCompactLength: ocrCompactLen,
+      maxVerifyConfidence: settings.referenceVerifyMaxConfidence,
     );
 
     var wasVerified = false;
@@ -939,8 +946,14 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
     }
     final ruleMap = {for (final r in enabledRules) r.id: r};
     final validEnabledIds = ruleMap.keys.toSet();
-    final ruleSetHash = PromptBuilder.computeRuleSetHash(enabledRules);
-    final systemPrompt = PromptBuilder.buildSystemPrompt(enabledRules);
+    final ruleSetHash = PromptBuilder.computeRuleSetHash(
+      enabledRules,
+      characterGlossary: settings.characterGlossary,
+    );
+    final systemPrompt = PromptBuilder.buildSystemPrompt(
+      enabledRules,
+      characterGlossary: settings.characterGlossary,
+    );
     final results = <DryRunResult>[];
 
     for (final asset in samples) {
@@ -1132,6 +1145,96 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
         stage: 'extract_anchor',
         model: anchorModel,
         photoName: categoryName,
+        imageMaxSide: AppDefaults.verifyMaxSidePx,
+        latencyMs: sw.elapsedMilliseconds,
+        error: '$e',
+      );
+      rethrow;
+    }
+  }
+
+  /// 从单张相册资源提取角色信息（作品不确定返回「未知」，核心外貌特征弱化服饰）。
+  Future<({String name, String work, String traits})>
+      extractCharacterFromAsset(
+    AssetEntity asset, {
+    String? hintName,
+  }) async {
+    final settings = _settings;
+    if (!settings.hasApiKey) {
+      throw BailianApiException('请先在「设置」填入 API Key');
+    }
+    final thumb = await asset.thumbnailDataWithSize(
+      const ThumbnailSize(
+        AppDefaults.verifyMaxSidePx,
+        AppDefaults.verifyMaxSidePx,
+      ),
+      format: ThumbnailFormat.jpeg,
+      quality: AppDefaults.jpegQuality,
+    );
+    final Uint8List bytes;
+    if (thumb != null && thumb.isNotEmpty) {
+      bytes = thumb;
+    } else {
+      final file = await asset.file;
+      if (file == null || !await file.exists()) {
+        throw BailianApiException('无法读取该图片文件');
+      }
+      bytes = await _compressor.compressFile(
+        file,
+        maxSide: AppDefaults.verifyMaxSidePx,
+      );
+    }
+
+    final model = settings.secondaryModel.trim().isNotEmpty
+        ? settings.secondaryModel
+        : settings.primaryModel;
+    final sw = Stopwatch()..start();
+    try {
+      final extracted = await _api.extractCharacterProfileFromImage(
+        baseUrl: settings.baseUrl,
+        apiKey: settings.apiKey,
+        model: model,
+        imageBytes: bytes,
+        hintName: hintName,
+      );
+      sw.stop();
+      final cost = AppSettings.estimateCostCny(
+        promptTokens: extracted.promptTokens,
+        completionTokens: extracted.completionTokens,
+        model: extracted.modelName,
+      );
+      await _ref.read(settingsProvider.notifier).addTokenUsage(
+            promptTokens: extracted.promptTokens,
+            completionTokens: extracted.completionTokens,
+            model: extracted.modelName,
+            overrideCostCny: cost,
+          );
+      await _traceLogger.logAiCall(
+        enabled: settings.aiDiagnosticLogEnabled,
+        stage: 'extract_character',
+        model: extracted.modelName,
+        photoName: asset.title ?? asset.id,
+        imageBytes: bytes.length,
+        imageMaxSide: AppDefaults.verifyMaxSidePx,
+        userPrompt: hintName ?? '',
+        rawResponse: extracted.rawContent,
+        promptTokens: extracted.promptTokens,
+        completionTokens: extracted.completionTokens,
+        estimatedCostCny: cost,
+        latencyMs: sw.elapsedMilliseconds,
+      );
+      return (
+        name: extracted.name,
+        work: extracted.work,
+        traits: extracted.traits,
+      );
+    } catch (e) {
+      sw.stop();
+      await _traceLogger.logAiCall(
+        enabled: settings.aiDiagnosticLogEnabled,
+        stage: 'extract_character',
+        model: model,
+        photoName: asset.title ?? asset.id,
         imageMaxSide: AppDefaults.verifyMaxSidePx,
         latencyMs: sw.elapsedMilliseconds,
         error: '$e',

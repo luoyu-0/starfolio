@@ -237,6 +237,106 @@ class BailianApiClient {
     return result.content.trim();
   }
 
+  /// 从单张角色参考图快速提取角色名（可选）、所属作品（不确定填「未知」）及弱化服饰的核心外貌特征。
+  Future<
+      ({
+        String name,
+        String work,
+        String traits,
+        int promptTokens,
+        int completionTokens,
+        String modelName,
+        String rawContent,
+      })> extractCharacterProfileFromImage({
+    required String baseUrl,
+    required String apiKey,
+    required String model,
+    required Uint8List imageBytes,
+    String? hintName,
+    CancelToken? cancelToken,
+  }) async {
+    final trimmedModel = model.trim();
+    final dataUrl = 'data:image/jpeg;base64,${base64Encode(imageBytes)}';
+    final hintClause = (hintName != null && hintName.trim().isNotEmpty)
+        ? '参考线索（当前图片标题，仅作辅助，可能不准确）：${hintName.trim()}。\n'
+        : '';
+
+    final result = await _postWithCompatFallback(
+      url: _endpoint(baseUrl),
+      apiKey: apiKey,
+      body: {
+        'model': trimmedModel,
+        'temperature': 0.15,
+        'response_format': {'type': 'json_object'},
+        if (_shouldDisableThinking(baseUrl, trimmedModel))
+          'enable_thinking': false,
+        'messages': [
+          {
+            'role': 'system',
+            'content': '你是精准的动漫、游戏及原创角色特征提取助手，严格输出单个 JSON 对象。',
+          },
+          {
+            'role': 'user',
+            'content': [
+              {
+                'type': 'image_url',
+                'image_url': {'url': dataUrl},
+              },
+              {
+                'type': 'text',
+                'text': '$hintClause请识别图中主要角色并输出严格 JSON：\n'
+                    '{"name":"角色名（不确定可留空）","work":"作品简称（若无法确定或疑似原创OC/二创，请明确填写\\"未知\\"）","traits":"40~100字核心外貌特征"}\n'
+                    '要求：\n'
+                    '1. name 仅在确信时填具体角色名，不要编造；\n'
+                    '2. work 不确定时必须明确写"未知"；\n'
+                    '3. traits 重点提炼跨换装仍稳定的核心身份特征（发色与渐变、发型、瞳色/异色瞳、兽耳/角/光环/标志发饰、体型轮廓），尽量弱化或省略衣服、背景等易替换特征，避免换装后无法认出；\n'
+                    '4. 禁止输出 Markdown 代码块或任何额外解释。',
+              },
+            ],
+          },
+        ],
+      },
+      fallbackModel: trimmedModel,
+      cancelToken: cancelToken,
+    );
+
+    String name = '';
+    String work = '未知';
+    String traits = '';
+    try {
+      var trimmed = result.content.trim();
+      if (trimmed.startsWith('```')) {
+        trimmed = trimmed
+            .replaceFirst(RegExp(r'^```(?:json)?\s*', caseSensitive: false), '')
+            .replaceFirst(RegExp(r'\s*```$'), '')
+            .trim();
+      }
+      final start = trimmed.indexOf('{');
+      final end = trimmed.lastIndexOf('}');
+      if (start != -1 && end > start) {
+        final decoded = jsonDecode(trimmed.substring(start, end + 1));
+        if (decoded is Map<String, dynamic>) {
+          name = (decoded['name']?.toString() ?? '').trim();
+          final rawWork = (decoded['work']?.toString() ?? '').trim();
+          work = rawWork.isEmpty ? '未知' : rawWork;
+          traits = (decoded['traits']?.toString() ?? '').trim();
+        }
+      }
+    } catch (_) {
+      traits = result.content.trim();
+    }
+
+    return (
+      name: name,
+      work: work,
+      traits: traits,
+      promptTokens: result.promptTokens,
+      completionTokens: result.completionTokens,
+      modelName: result.modelName,
+      rawContent: result.content,
+    );
+  }
+
   /// 双向参考样图复判：携带首轮初判摘要与反确认偏误护栏，对比候选分类样图做出终审判定（M2）。
   Future<AiCompletionResult> verifyWithReferenceImages({
     required String baseUrl,

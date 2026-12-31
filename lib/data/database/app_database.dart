@@ -6,6 +6,7 @@ import 'package:drift_flutter/drift_flutter.dart';
 import '../../core/constants/system_categories.dart';
 import '../../core/utils/perceptual_hash.dart';
 import '../models/domain_models.dart';
+import '../repositories/settings_repository.dart';
 import 'tables.dart';
 
 part 'app_database.g.dart';
@@ -1379,6 +1380,43 @@ class AppDatabase extends _$AppDatabase {
       totalCompletionTokens:
           row.readNullable<int>('total_completion_tokens') ?? 0,
     );
+  }
+
+  /// 按模型聚合数据库中已落库的分类 Token 消耗（只读查询，兼容升级前历史记录）。
+  Future<List<ModelUsageStat>> getModelUsageBreakdown() async {
+    final rows = await customSelect(
+      '''
+      SELECT
+        model_name,
+        COUNT(*) AS calls,
+        COALESCE(SUM(prompt_tokens), 0) AS total_prompt,
+        COALESCE(SUM(completion_tokens), 0) AS total_completion
+      FROM classifications
+      WHERE model_name != ''
+        AND model_name != 'manual'
+        AND model_name != 'local-privacy-guard'
+        AND (prompt_tokens > 0 OR completion_tokens > 0)
+      GROUP BY model_name
+      ORDER BY (total_prompt + total_completion) DESC
+      ''',
+    ).get();
+
+    return rows.map((r) {
+      final model = r.read<String>('model_name');
+      final prompt = r.read<int>('total_prompt');
+      final completion = r.read<int>('total_completion');
+      return ModelUsageStat(
+        model: model,
+        calls: r.read<int>('calls'),
+        promptTokens: prompt,
+        completionTokens: completion,
+        estimatedCostCny: AppSettings.estimateCostCny(
+          promptTokens: prompt,
+          completionTokens: completion,
+          model: model,
+        ),
+      );
+    }).toList(growable: false);
   }
 
   Future<bool> hasAnyClassifiedPhotos() async {

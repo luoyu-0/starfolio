@@ -65,7 +65,8 @@ abstract final class PromptBuilder {
   }
 
   /// 计算双向参考样图二次复判计划：
-  /// 1. 防误闯：首轮命中配有参考样图的分类时，无论置信度高低均强制复核；
+  /// 0. 省流上限：若首轮已确定归类且 `confidence >= maxVerifyConfidence`（`< 1.0`），跳过复判；
+  /// 1. 防误闯：首轮命中配有参考样图的分类时，在上限以内强制复核；
   /// 2. 次选召回：次候选分类配有参考样图时触发复核；
   /// 3. 防漏网：非高密度文字图落入「待归类」或优先级更低的通用大类时，带上前序参考样图类对比找回。
   static ({bool shouldVerify, String reason, List<String> candidateIds})
@@ -73,7 +74,19 @@ abstract final class PromptBuilder {
     required ParsedAiClassification parsed,
     required List<CategoryRuleModel> enabledRules,
     required int ocrCompactLength,
+    double maxVerifyConfidence =
+        AppDefaults.defaultReferenceVerifySkipThreshold,
   }) {
+    if (maxVerifyConfidence < 1.0 &&
+        parsed.categoryId != SystemCategories.uncategorized &&
+        parsed.confidence >= maxVerifyConfidence) {
+      return (
+        shouldVerify: false,
+        reason: 'confidence_above_verify_cap',
+        candidateIds: const [],
+      );
+    }
+
     final activeRules = enabledRules
         .where((r) => r.enabled && !r.isSystem)
         .toList(growable: false)
@@ -151,8 +164,11 @@ abstract final class PromptBuilder {
     return (shouldVerify: false, reason: '', candidateIds: const []);
   }
 
-  /// 计算当前启用自定义规则集的稳定哈希（SHA-256 前 16 位 hex）。
-  static String computeRuleSetHash(List<CategoryRuleModel> rules) {
+  /// 计算当前启用自定义规则集与常驻角色词典的稳定哈希（SHA-256 前 16 位 hex）。
+  static String computeRuleSetHash(
+    List<CategoryRuleModel> rules, {
+    List<CharacterProfile> characterGlossary = const [],
+  }) {
     final active = rules
         .where((r) => r.enabled && !r.isSystem)
         .toList(growable: false)
@@ -161,25 +177,40 @@ abstract final class PromptBuilder {
         return cmp != 0 ? cmp : a.id.compareTo(b.id);
       });
 
-    final payload = active
-        .map(
-          (r) => {
-            'id': r.id,
-            'name': r.name.trim(),
-            'description': r.description.trim(),
-            'negative_hint': r.negativeHint.trim(),
-            'visual_anchor_summary': r.visualAnchorSummary.trim(),
-            'priority': r.priority,
-          },
-        )
-        .toList(growable: false);
+    final payload = <String, dynamic>{
+      'rules': active
+          .map(
+            (r) => {
+              'id': r.id,
+              'name': r.name.trim(),
+              'description': r.description.trim(),
+              'negative_hint': r.negativeHint.trim(),
+              'visual_anchor_summary': r.visualAnchorSummary.trim(),
+              'priority': r.priority,
+            },
+          )
+          .toList(growable: false),
+      if (characterGlossary.isNotEmpty)
+        'characters': characterGlossary
+            .map(
+              (c) => {
+                'name': c.name.trim(),
+                'work': c.work.trim(),
+                'traits': c.traits.trim(),
+              },
+            )
+            .toList(growable: false),
+    };
 
     final digest = sha256.convert(utf8.encode(jsonEncode(payload)));
     return digest.toString().substring(0, 16);
   }
 
-  /// 生成固定前缀的 System Prompt，按 priority 升序拼入启用规则以最大化百炼上下文缓存命中。
-  static String buildSystemPrompt(List<CategoryRuleModel> rules) {
+  /// 生成固定前缀的 System Prompt，按 priority 升序拼入启用规则与常驻角色词典以最大化百炼上下文缓存命中。
+  static String buildSystemPrompt(
+    List<CategoryRuleModel> rules, {
+    List<CharacterProfile> characterGlossary = const [],
+  }) {
     final active = rules
         .where((r) => r.enabled && !r.isSystem)
         .toList(growable: false)
@@ -220,6 +251,27 @@ abstract final class PromptBuilder {
           '${rule.negativeHint.trim().isNotEmpty ? ' | 排除边界="${rule.negativeHint.trim()}"' : ''}'
           '${rule.visualAnchorSummary.trim().isNotEmpty ? ' | 视觉锚点="${rule.visualAnchorSummary.trim()}"' : ''}'
           '${rule.referenceImages.isNotEmpty ? ' | 含参考样图=是（跨换装/背景仍以核心身份特征为准，非同一主体勿强归此类）' : ''}',
+        );
+      }
+    }
+
+    final validCharacters = characterGlossary
+        .where((c) => c.name.trim().isNotEmpty)
+        .toList(growable: false);
+    if (validCharacters.isNotEmpty) {
+      buffer
+        ..writeln()
+        ..writeln('常驻角色参考词典（命名辅助）：')
+        ..writeln('- 判定是否匹配词典角色时，优先对比发色/发型/瞳色（含异色瞳）/耳型/角/光环/标志发饰等不易更换的核心身份特征；服装、背景与画风等可替换性较强的特征权重应适当降低，避免角色换装后认不出。')
+        ..writeln('- 仅当核心特征高度吻合时优先使用对应角色名命名与打标，严禁牵强套用；若作品为空或为「未知」，标题只写角色名，不要带「未知」字样。');
+      for (final c in validCharacters) {
+        final work = c.work.trim();
+        final traits = c.traits.trim();
+        final showWork = work.isNotEmpty && work != '未知';
+        buffer.writeln(
+          '- 角色="${c.name.trim()}"'
+          '${showWork ? ' | 作品="$work"' : ''}'
+          '${traits.isNotEmpty ? ' | 核心外貌="$traits"' : ''}',
         );
       }
     }
