@@ -37,6 +37,8 @@ class AppSettings {
     this.backgroundIntervalHours = 6,
     this.searchHistory = const [],
     this.aiDiagnosticLogEnabled = false,
+    this.excludeAppResourceDirs = true,
+    this.scanUserDirsOnly = true,
     this.characterGlossary = const [],
     this.modelUsageStats = const {},
   });
@@ -67,6 +69,8 @@ class AppSettings {
   final int backgroundIntervalHours;
   final List<String> searchHistory;
   final bool aiDiagnosticLogEnabled;
+  final bool excludeAppResourceDirs;
+  final bool scanUserDirsOnly;
   final List<CharacterProfile> characterGlossary;
   final Map<String, ModelUsageStat> modelUsageStats;
 
@@ -120,6 +124,8 @@ class AppSettings {
     int? backgroundIntervalHours,
     List<String>? searchHistory,
     bool? aiDiagnosticLogEnabled,
+    bool? excludeAppResourceDirs,
+    bool? scanUserDirsOnly,
     List<CharacterProfile>? characterGlossary,
     Map<String, ModelUsageStat>? modelUsageStats,
   }) {
@@ -157,6 +163,9 @@ class AppSettings {
       searchHistory: searchHistory ?? this.searchHistory,
       aiDiagnosticLogEnabled:
           aiDiagnosticLogEnabled ?? this.aiDiagnosticLogEnabled,
+      excludeAppResourceDirs:
+          excludeAppResourceDirs ?? this.excludeAppResourceDirs,
+      scanUserDirsOnly: scanUserDirsOnly ?? this.scanUserDirsOnly,
       characterGlossary: characterGlossary ?? this.characterGlossary,
       modelUsageStats: modelUsageStats ?? this.modelUsageStats,
     );
@@ -199,6 +208,8 @@ class SettingsRepository {
   static const _kBgIntervalHours = 'background_interval_hours';
   static const _kSearchHistory = 'search_history';
   static const _kAiDiagnosticLogEnabled = 'ai_diagnostic_log_enabled';
+  static const _kExcludeAppResourceDirs = 'exclude_app_resource_dirs';
+  static const _kScanUserDirsOnly = 'scan_user_dirs_only';
   static const _kCharacterGlossary = 'character_glossary';
   static const _kModelUsageStats = 'model_usage_stats';
 
@@ -280,6 +291,9 @@ class SettingsRepository {
       searchHistory: _decodeStringList(prefs.getString(_kSearchHistory)),
       aiDiagnosticLogEnabled:
           prefs.getBool(_kAiDiagnosticLogEnabled) ?? false,
+      excludeAppResourceDirs:
+          prefs.getBool(_kExcludeAppResourceDirs) ?? true,
+      scanUserDirsOnly: prefs.getBool(_kScanUserDirsOnly) ?? true,
       characterGlossary:
           _decodeCharacterGlossary(prefs.getString(_kCharacterGlossary)),
       modelUsageStats:
@@ -323,6 +337,14 @@ class SettingsRepository {
     await prefs.setBool(
       _kAiDiagnosticLogEnabled,
       settings.aiDiagnosticLogEnabled,
+    );
+    await prefs.setBool(
+      _kExcludeAppResourceDirs,
+      settings.excludeAppResourceDirs,
+    );
+    await prefs.setBool(
+      _kScanUserDirsOnly,
+      settings.scanUserDirsOnly,
     );
     await prefs.setString(
       _kCharacterGlossary,

@@ -5,6 +5,7 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/constants/system_categories.dart';
+import '../../core/utils/media_path_guard.dart';
 import '../../core/utils/naming_formatter.dart';
 import '../database/app_database.dart';
 import '../models/domain_models.dart';
@@ -15,6 +16,7 @@ class PhysicalOrganizeSummary {
     required this.batchId,
     required this.succeeded,
     required this.skippedCamera,
+    this.skippedAppResource = 0,
     required this.failed,
     this.errors = const [],
   });
@@ -22,6 +24,7 @@ class PhysicalOrganizeSummary {
   final String batchId;
   final int succeeded;
   final int skippedCamera;
+  final int skippedAppResource;
   final int failed;
   final List<String> errors;
 }
@@ -54,6 +57,7 @@ class PhysicalOrganizerService {
     final storageRoot = await _nativeOps.getExternalStorageRoot();
     final requests = <FileOpRequest>[];
     var skippedCamera = 0;
+    var skippedAppResource = 0;
     final errors = <String>[];
 
     for (final photo in photos) {
@@ -65,6 +69,11 @@ class PhysicalOrganizerService {
       }
       if (srcPath.isEmpty || !File(srcPath).existsSync()) {
         errors.add('${photo.displayName}：原文件不存在');
+        continue;
+      }
+
+      if (MediaPathGuard.isAppOrCacheResourcePath(photo.relativePath, srcPath)) {
+        skippedAppResource++;
         continue;
       }
 
@@ -113,6 +122,7 @@ class PhysicalOrganizerService {
         batchId: batchId,
         succeeded: 0,
         skippedCamera: skippedCamera,
+        skippedAppResource: skippedAppResource,
         failed: errors.length,
         errors: errors,
       );
@@ -160,6 +170,7 @@ class PhysicalOrganizerService {
       batchId: batchId,
       succeeded: succeeded,
       skippedCamera: skippedCamera,
+      skippedAppResource: skippedAppResource,
       failed: errors.length,
       errors: errors,
     );

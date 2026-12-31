@@ -211,6 +211,45 @@ class DuplicateGroup {
 
   bool get isExact => kind == 'exact';
 
+  /// 组内最新时间（优先 `dateTaken`，缺省 `dateModified`），用于默认时间降序展示。
+  DateTime get latestPhotoTime {
+    var latest = DateTime.fromMillisecondsSinceEpoch(0);
+    for (final p in photos) {
+      final dt = p.dateTaken ?? p.dateModified;
+      if (dt.isAfter(latest)) latest = dt;
+    }
+    return latest;
+  }
+
+  /// 是否包含截图或高文字信息图片（重要且误删成本高，优先置顶提示核对）。
+  bool get hasScreenshotOrText {
+    for (final p in photos) {
+      final lowerPath = p.relativePath.toLowerCase();
+      final lowerName = p.displayName.toLowerCase();
+      if (lowerPath.contains('screenshot') ||
+          lowerName.contains('screenshot') ||
+          lowerPath.contains('截图') ||
+          lowerPath.contains('截屏') ||
+          lowerName.contains('截图') ||
+          lowerName.contains('截屏')) {
+        return true;
+      }
+      final ocrCompactLen =
+          p.ocrText.replaceAll(RegExp(r'\s+'), '').runes.length;
+      if (ocrCompactLen >= 12) return true;
+      final catName = p.categoryName ?? '';
+      if (catName.contains('截图') ||
+          catName.contains('资料') ||
+          catName.contains('笔记') ||
+          catName.contains('文档') ||
+          catName.contains('票据') ||
+          catName.contains('账单')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /// 推荐保留分辨率最高、文件最大且最早拍摄的一张，其余作为默认待清理副本。
   String get recommendedKeepPhotoId {
     final sorted = List<PhotoWithClassification>.from(photos)

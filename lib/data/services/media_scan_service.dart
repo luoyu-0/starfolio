@@ -9,6 +9,7 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/constants/system_categories.dart';
+import '../../core/utils/media_path_guard.dart';
 import '../../core/utils/perceptual_hash.dart';
 import '../database/app_database.dart';
 
@@ -81,6 +82,8 @@ class MediaScanService {
 
   Future<MediaScanSummary> incrementalScan({
     required Set<String> excludedAlbumNames,
+    bool excludeAppResources = true,
+    bool onlyUserPhotoDirs = true,
     bool computeDuplicateHashes = true,
     void Function()? onPageSynced,
   }) async {
@@ -127,10 +130,15 @@ class MediaScanService {
         activeIds.add(asset.id);
         final relativePath = asset.relativePath ?? '';
         final albumName = _extractAlbumName(relativePath);
-        final isExcluded = normalizedExcluded.contains(albumName.toLowerCase()) ||
-            normalizedExcluded.contains(relativePath.trim().toLowerCase());
-
         final existing = existingIndex[asset.id];
+        final isExcluded = MediaPathGuard.shouldExcludeFromScan(
+          relativePath: relativePath,
+          contentUri: existing?.contentUri ?? '',
+          excludeAppResources: excludeAppResources,
+          onlyUserPhotoDirs: onlyUserPhotoDirs,
+          manualExcludedAlbums: normalizedExcluded,
+          albumName: albumName,
+        );
         final dateModifiedMs = asset.modifiedDateTime.millisecondsSinceEpoch;
         final dateTakenMs = asset.createDateTime.millisecondsSinceEpoch;
         final displayName = asset.title?.trim().isNotEmpty == true

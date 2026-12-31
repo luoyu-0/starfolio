@@ -630,6 +630,14 @@ class AppDatabase extends _$AppDatabase {
     }
 
     result.sort((a, b) {
+      // 1. 含截图/文字的重复组优先置顶，便于核对重要信息
+      if (a.hasScreenshotOrText != b.hasScreenshotOrText) {
+        return a.hasScreenshotOrText ? -1 : 1;
+      }
+      // 2. 按组内最新时间降序排列
+      final timeCmp = b.latestPhotoTime.compareTo(a.latestPhotoTime);
+      if (timeCmp != 0) return timeCmp;
+      // 3. 完全相同优先、组内张数降序
       if (a.isExact != b.isExact) return a.isExact ? -1 : 1;
       return b.photos.length.compareTo(a.photos.length);
     });

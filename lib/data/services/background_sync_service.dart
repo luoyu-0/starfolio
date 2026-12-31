@@ -30,6 +30,8 @@ void starfolioWorkmanagerDispatcher() {
       final scanner = MediaScanService(db);
       await scanner.incrementalScan(
         excludedAlbumNames: settings.excludedAlbums.toSet(),
+        excludeAppResources: settings.excludeAppResourceDirs,
+        onlyUserPhotoDirs: settings.scanUserDirsOnly,
         computeDuplicateHashes: true,
       );
 

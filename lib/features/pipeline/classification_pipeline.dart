@@ -199,6 +199,8 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
 
       final summary = await _scanner.incrementalScan(
         excludedAlbumNames: _settings.excludedAlbums.toSet(),
+        excludeAppResources: _settings.excludeAppResourceDirs,
+        onlyUserPhotoDirs: _settings.scanUserDirsOnly,
         computeDuplicateHashes: true,
         onPageSynced: () {
           if (gen == _generation) _bumpDataRevision();
