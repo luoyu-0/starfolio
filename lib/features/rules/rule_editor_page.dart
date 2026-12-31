@@ -505,12 +505,6 @@ class _RuleEditorPageState extends ConsumerState<RuleEditorPage> {
                           ],
                         ),
                       ),
-                      const SizedBox(height: 18),
-                      FilledButton.icon(
-                        onPressed: _saving ? null : _save,
-                        icon: const Icon(Icons.check_rounded),
-                        label: Text(_saving ? '保存中…' : '保存分类规则'),
-                      ),
                       const KeyboardInsetSpacer(extra: 28),
                     ],
                   ),

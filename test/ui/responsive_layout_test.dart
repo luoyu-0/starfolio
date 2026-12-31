@@ -450,7 +450,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('新建分类规则'), findsOneWidget);
-    expect(find.text('保存分类规则'), findsOneWidget);
+    expect(find.text('保存分类规则'), findsNothing);
+    expect(find.text('保存'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await tester.tap(find.text('保存').first);
