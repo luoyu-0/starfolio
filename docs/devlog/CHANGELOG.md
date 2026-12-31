@@ -14,6 +14,7 @@
   - `PhotoDetailPage` 移除顶栏右上角与底部/抽屉重复的「记入角色词典」和「详情」按钮。
   - 全链路移除「单次预算保护上限」（`SettingsPage`、`ClassificationPipelineNotifier`、`BackgroundSyncService`、`SettingsRepository`、`AppDefaults`、`AlbumsPage`）。
 - **选图器双视图**：`GalleryPickerPage` 新增「文件夹 / 虚拟相册」双视图统一样式切换（支持 `全部照片`、自定义分类及系统兜底分类），分页按 `AssetEntity.fromId` 懒加载并支持跨视图混选。
+- **详情抽屉 Tag 轻透微胶囊重设计**：`_PhotoMetaSheet` 移除方角深灰边框，改用呼应分类色 `catColor` 的全圆角微胶囊（浅色 8% / 深色 16% 底色 + 0.8px 细描边 + 柔和 `#` 前缀），保持原有紧凑尺寸。
 
 ## 2026-12-31（第九轮）— 全仓审计 P0/P1 根治、底栏红屏/键盘卡顿修复与相册内页精修
 

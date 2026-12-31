@@ -1038,38 +1038,63 @@ class _PhotoMetaSheet extends StatelessWidget {
             ],
             if (photo.tags.isNotEmpty) ...[
               const SizedBox(height: 10),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final tag in photo.tags)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Theme.of(context)
-                            .colorScheme
-                            .surfaceContainerHighest
-                            .withValues(alpha: 0.65),
-                        borderRadius: BorderRadius.circular(7),
-                        border: Border.all(
-                          color: Theme.of(context)
-                              .colorScheme
-                              .outline
-                              .withValues(alpha: 0.45),
-                        ),
-                      ),
-                      child: Text(
-                        tag,
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w500,
+              Builder(
+                builder: (context) {
+                  final scheme = Theme.of(context).colorScheme;
+                  final isDark =
+                      Theme.of(context).brightness == Brightness.dark;
+                  return Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final tag in photo.tags)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 3.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: catColor.withValues(
+                              alpha: isDark ? 0.16 : 0.08,
                             ),
-                      ),
-                    ),
-                ],
+                            borderRadius: BorderRadius.circular(99),
+                            border: Border.all(
+                              color: catColor.withValues(
+                                alpha: isDark ? 0.28 : 0.16,
+                              ),
+                              width: 0.8,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                '#',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: catColor.withValues(
+                                    alpha: isDark ? 0.85 : 0.72,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 2),
+                              Text(
+                                tag,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w500,
+                                  color: scheme.onSurface.withValues(
+                                    alpha: 0.88,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  );
+                },
               ),
             ],
             const Divider(height: 24),

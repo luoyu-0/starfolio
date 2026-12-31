@@ -14,7 +14,7 @@
 - **可调复判上限（0.90）、常驻角色词典（看图提取）、用量对比图与底部遮挡修复**：已完成。
 - **路径三层防护、去重截图置顶、滑选多选、仿原生菜单、液态水滴底栏与设置页分层重组**：已完成。
 - **全仓审计 P0/P1 根治 + 7 项真机体验精修（图 1~6 + 键盘视频）**：已完成。
-- **第 10 轮真机体验精修（9 项反馈 + `openFolder` 根因修复）**：**已完成代码与测试，待真机覆盖装包验证**。
+- **第 10 轮真机体验精修（9 项反馈 + `openFolder` 根因修复 + 详情 Tag 重设计）**：**已完成代码与测试，待真机覆盖装包验证**。
 
 ## 本轮完成清单
 
@@ -22,14 +22,14 @@
 - [x] 排除相册弹窗拆分交互：左侧点相册名/路径直接调默认文件管理器查看（`MediaScanService.fetchAlbums` 补 `relativePath`），右侧独立复选框勾选排除
 - [x] 首页搜索下拉化：快捷维度（「近7天」「含文字」等）与「最近搜索 / 高频标签」收拢至搜索框聚焦下拉卡片，键盘收起自动失焦收拢
 - [x] 修复「重复与相似」卡片头部窄屏溢出（`Wrap` + `Expanded` + 紧凑「忽略此组」）；收紧 `CategoryPhotosPage` 右侧滑条热区至滑块本体（日期气泡 `IgnorePointer`）
-- [x] `RulesPage` 拖拽 `proxyDecorator` 改用完全透明 `Material` 去除方角白底遮挡；`PhotoDetailPage` 顶部栏去除与底部/抽屉重复的「记入角色词典」「详情」按钮
+- [x] `RulesPage` 拖拽 `proxyDecorator` 改用完全透明 `Material` 去除方角白底遮挡；`PhotoDetailPage` 顶部栏去除与底部/抽屉重复的「记入角色词典」「详情」按钮，并将详情抽屉 Tag 重设计为呼应分类色的轻透微胶囊（带柔和 `#` 前缀）
 - [x] 全链路移除「单次预算保护上限」；选图器升级支持「文件夹视图 / 虚拟相册视图」双视图统一样式切换与跨视图混选
 
 ## 最新验证基线
 
 - `flutter analyze`：`No issues found!`（4.1s）
 - `flutter test --no-pub`：70/70 全部通过（新增 `DuplicatesPage` 窄屏防溢出、`AlbumsPage` 搜索下拉、`RulesPage` 透明拖拽代理、`SettingsPage` 去预算上限与 `PhotoDetailPage` 顶栏精简校验）
-- APK 构建：`build/app/outputs/flutter-apk/app-debug.apk` 成功（41.1s），已覆盖安装并冷启真机 `2710407a`
+- APK 构建：`build/app/outputs/flutter-apk/app-debug.apk` 成功（33.1s），已覆盖安装并冷启真机 `2710407a`
 
 ## 下一步建议
 
