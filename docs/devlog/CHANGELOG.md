@@ -2,6 +2,22 @@
 
 > 按日期倒序记录每轮迭代的核心变更、验证结果与 Commit 索引。
 
+## 2026-12-31（第九轮）— 全仓审计 P0/P1 根治、底栏红屏/键盘卡顿修复与相册内页精修
+
+- **全仓 Code Review P0 根治（ADR-014）**：
+  - `FileOpsHandler.kt` 改用 `Executors.newSingleThreadExecutor()` 串行执行文件事务、`createNewFile()` 原子占位、`canonicalPath` 越界校验，并在 `scanFile` 后通过 `CountDownLatch` 解析回传 `newMediaStoreId`；`PhysicalOrganizerService` 与 `AppDatabase.updatePhotoLocationAfterPhysicalOp` 同步更新 `photos.mediaStoreId`，消除物理整理后裂图与丢分类风险。
+  - `AppDatabase` 新增 `requeuePhotoForAi(photoId)` 并接入 `PhotoDetailPage._requeueForAi()`，修复「重新 AI 分类」始终未回到 `pending` 的失效问题。
+  - `AndroidManifest.xml` 补全目录查看 `<queries>` 声明并移除 `Uri.fromFile` 候选，保障 Android 11+ `openFolder` 正常调用文件管理器。
+- **P1/P2 稳定性与性能加固**：
+  - `PrivacyGuard` 兼容 OCR 带空格/短横线分隔身份证号；`OcrService` 新增 `recognizeFileStrict`，开启隐私拦截时异常走 fail-closed。
+  - `SettingsNotifier` 增设串行写锁 `_writeChain` 与 `saveUsageOnly`（避免每张图重写 Android Keystore）；`SettingsPage` 等 `isHydrated` 后锁定输入并改为预算防抖实时保存。
+  - `ClassificationPipelineNotifier` 首轮/复判分开按实际模型累加用量、`extractVisualAnchor` 计费、`dispose()` 取消在途令牌、`runDryRun` 支持 `CancelToken`；`AiTraceLogger` 增加异步写串行锁。
+  - `BackgroundSyncService` 补充 `WidgetsFlutterBinding.ensureInitialized()` 并更新 `modelUsageStats`；`AssetThumbnail` 大图跳过字节缓存并按 24MB 预算控容；`RuleEditorPage` 保留 `pinned`/`coverMediaStoreId` 并加 `cacheWidth: 200`；`RulesPage` 补传 `characterGlossary`。
+- **真机体验与红屏修复**：
+  - `AppShell` 绑定稳定 `GlobalKey`、底栏严格校验 `positions.length == 1` 根治 `_positions.length == 1` 红屏；移除 `SafeArea` 改用恒定 `MediaQuery.viewPaddingOf(context).bottom` 消除键盘弹起/收回时的底栏移位与卡顿；恢复原版通透浅蓝 `g.navActiveBg` 并去掉导航栏水波纹。
+  - `CategoryPhotosPage` 拆分独立 `_inSelectionMode`（取消最后一张不退出多选）、移除选中卡片描边、改用 `ValueNotifier` 驱动自动淡入淡出右侧日期滑条（时间排序下显示年月日）、增加上下羽化渐变边界并将自定义分类「添加」移至右下角悬浮圆形加号按钮。
+  - `AlbumsPage` 精简「待归类」「重复与相似」重复副标题并修复搜索异步竞态 `_searchSeq`；`PhotoDetailPage` 缩放 slide 增加 `ValueKey`。
+
 ## 2026-12-31（第八轮）— 路径三层防护、去重截图置顶、滑选多选、仿原生菜单与液态水滴底栏
 
 - **三层应用/游戏资源防护（ADR-013）**：新增 `MediaPathGuard`，默认开启「仅扫描常用用户目录」白名单与「自动排除应用缓存与资源」；物理整理层新增强制拦截，杜绝误动其他应用或游戏资源。

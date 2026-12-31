@@ -269,8 +269,41 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('添加'), findsOneWidget);
     expect(find.text('手动添加照片'), findsOneWidget);
+
+    // 往自定义分类塞入 1 张图，核验右下角悬浮圆加号与详情页「所在文件夹」
+    final nowMs = DateTime(2026, 12, 31).millisecondsSinceEpoch;
+    await db.upsertScannedPhotoAsUncategorized(
+      photoId: 'p_fab_test',
+      photoCompanion: PhotosCompanion.insert(
+        id: 'p_fab_test',
+        mediaStoreId: 'ms_fab_test',
+        displayName: 'fab.jpg',
+        dateModified: nowMs,
+        updatedAt: nowMs,
+      ),
+    );
+    await db.manualOverrideCategory(
+      photoIds: ['p_fab_test'],
+      categoryId: 'custom_1',
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const CategoryPhotosPage(
+            key: ValueKey('custom_with_photo'),
+            categoryId: 'custom_1',
+            categoryName: '截图资料',
+            categoryColor: Color(0xFF3B5BFF),
+            isSystem: false,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(FloatingActionButton), findsOneWidget);
 
     // 待归类页含「AI 分类」入口
     await tester.pumpWidget(
@@ -312,6 +345,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('照片详情与 AI 信息'), findsOneWidget);
     expect(find.text('重新 AI 分类'), findsOneWidget);
+    expect(find.text('所在文件夹'), findsOneWidget);
+    expect(find.text('记入角色词典'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

@@ -112,3 +112,13 @@
   - **表情与动作零入典**：在提取与分类双端 Prompt 中明文禁止将表情/情绪、姿势、服装、背景作为角色匹配依据。
   - **零新增依赖原生与动效升级**：Kotlin `FileOpsHandler` 增加 `openFolder`（`DocumentsContract` 多级兼容降级）；`AppShell` 实现 `PageController` 驱动的液态水滴拉伸指示器与首帧后数据预热。
 - **状态**：已采纳并由 `media_path_guard_test.dart`、`database_fts_test.dart`、`responsive_layout_test.dart` 守护。
+
+## ADR-014：全仓审计 P0 根治、底栏恒定 `viewPadding` 定位与原生级滑条/多选态
+
+- **背景**：真机深度体验与 `/code-reviewer` 全仓模式 D 审计发现 3 项 P0 缺陷（物理整理/撤销未同步新 `mediaStoreId`、并发物理整理同名文件竞态误删、「重新 AI 分类」未置回 `pending`）及多项 P1/体验问题（`ScrollController` `_positions.length == 1` 红屏、键盘弹收底栏随 `SafeArea` 移位掉帧、导航滑块过浓遮字、取消最后一张退出多选、隐私身份证带空格漏检等）。
+- **决策**：
+  - **原生串行 + ID 同步**：`FileOpsHandler.kt` 统一使用单线程 `Executor` + `createNewFile()` 原子占位 + `canonicalPath` 边界校验，并同步解析回传 `newMediaStoreId`。
+  - **底栏恒定位置与原版通透感**：`AppShell` 底栏放弃随键盘归零的 `SafeArea`，直接按 `MediaQuery.viewPaddingOf(context).bottom` 固定定位；滑块恢复原版 `g.navActiveBg` 通透质感并去除点击波纹，严格校验 `controller.positions.length == 1`。
+  - **相册内页独立多选态与局部刷新滑条**：`_inSelectionMode` 与 `_selectedIds.isNotEmpty` 解耦；右侧日期滑条改用 `ValueNotifier` 局部刷新并自动淡入淡隐；增加上下羽化渐变边界与自定义分类右下角悬浮圆加号。
+  - **隐私 fail-closed 与轻量落盘**：身份证正则兼容空格/短横线分隔；开启隐私拦截时 OCR 失败保守跳过；Token 统计走 `saveUsageOnly` 串行队列避免高频写 Keystore。
+- **状态**：已采纳并由 `privacy_guard_test.dart`、`database_fts_test.dart`、`responsive_layout_test.dart` 守护。

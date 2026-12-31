@@ -151,6 +151,47 @@ void main() {
     expect(groups[2].photos.first.dateModified.millisecondsSinceEpoch, tOld);
   });
 
+  test('requeuePhotoForAi resets status to pending and updates mediaStoreId',
+      () async {
+    final now = DateTime(2026, 12, 31).millisecondsSinceEpoch;
+    await db.upsertScannedPhotoAsUncategorized(
+      photoId: 'rq1',
+      photoCompanion: PhotosCompanion.insert(
+        id: 'rq1',
+        mediaStoreId: 'old_media_id',
+        displayName: 'cat.jpg',
+        dateModified: now,
+        updatedAt: now,
+      ),
+    );
+    await db.saveClassificationResult(
+      photoId: 'rq1',
+      categoryId: SystemCategories.uncategorized,
+      confidence: 0.9,
+      suggestedName: '猫猫',
+      reason: '测试',
+      tags: ['猫'],
+      ruleSetHash: 'h1',
+      modelName: 'qwen3.8-flash',
+    );
+    expect(await db.getUncategorizedPendingPhotos(), isEmpty);
+
+    await db.requeuePhotoForAi('rq1');
+    final pending = await db.getUncategorizedPendingPhotos();
+    expect(pending.map((p) => p.id), contains('rq1'));
+
+    await db.updatePhotoLocationAfterPhysicalOp(
+      photoId: 'rq1',
+      newPath: '/storage/emulated/0/Pictures/Sorted/猫猫/new_cat.jpg',
+      newRelativePath: 'Pictures/Sorted/猫猫',
+      newDisplayName: 'new_cat.jpg',
+      newMediaStoreId: 'new_media_id_999',
+    );
+    final updated = await db.getPhotoDetail('rq1');
+    expect(updated?.mediaStoreId, 'new_media_id_999');
+    expect(updated?.displayName, 'new_cat.jpg');
+  });
+
   test('move ledger inserts and marks reverted', () async {
     final now = DateTime(2026, 12, 31).millisecondsSinceEpoch;
     await db.upsertScannedPhotoAsUncategorized(

@@ -10,6 +10,16 @@ void main() {
       expect(res.reasons, contains('疑似身份证号'));
     });
 
+    test('detects spaced or hyphenated Chinese ID card number from OCR', () {
+      final spaced = PrivacyGuard.inspect('公民身份号码 110105 19491231 002X');
+      expect(spaced.isSensitive, isTrue);
+      expect(spaced.reasons, contains('疑似身份证号'));
+
+      final hyphen = PrivacyGuard.inspect('ID: 110105-19491231-002x');
+      expect(hyphen.isSensitive, isTrue);
+      expect(hyphen.reasons, contains('疑似身份证号'));
+    });
+
     test('ignores invalid checksum 18-digit number', () {
       final res = PrivacyGuard.inspect('订单编号 110105194912310021 已完成');
       expect(res.isSensitive, isFalse);
