@@ -172,6 +172,11 @@ class SettingsRepository {
     return _prefs ??= await SharedPreferences.getInstance();
   }
 
+  static bool _isBailianEndpoint(String baseUrl) {
+    final normalized = baseUrl.trim().toLowerCase();
+    return normalized.isEmpty || normalized.contains('aliyuncs.com');
+  }
+
   Future<AppSettings> load() async {
     final prefs = await _ensurePrefs();
     String apiKey = '';
@@ -180,13 +185,31 @@ class SettingsRepository {
     } catch (_) {
       apiKey = '';
     }
+    final baseUrl = prefs.getString(_kBaseUrl) ?? AppDefaults.defaultBaseUrl;
+    var primaryModel =
+        prefs.getString(_kPrimaryModel) ?? AppDefaults.defaultPrimaryModel;
+    var secondaryModel =
+        prefs.getString(_kSecondaryModel) ?? AppDefaults.defaultSecondaryModel;
+
+    // 仅在阿里云百炼域名下自动迁移已停服下线的旧模型，避免覆盖安装后继续触发 404。
+    if (_isBailianEndpoint(baseUrl)) {
+      if (AppDefaults.retiredBailianModels
+          .contains(primaryModel.trim().toLowerCase())) {
+        primaryModel = AppDefaults.defaultPrimaryModel;
+        await prefs.setString(_kPrimaryModel, primaryModel);
+      }
+      if (AppDefaults.retiredBailianModels
+          .contains(secondaryModel.trim().toLowerCase())) {
+        secondaryModel = AppDefaults.defaultSecondaryModel;
+        await prefs.setString(_kSecondaryModel, secondaryModel);
+      }
+    }
+
     return AppSettings(
-      baseUrl: prefs.getString(_kBaseUrl) ?? AppDefaults.defaultBaseUrl,
+      baseUrl: baseUrl,
       apiKey: apiKey,
-      primaryModel:
-          prefs.getString(_kPrimaryModel) ?? AppDefaults.defaultPrimaryModel,
-      secondaryModel: prefs.getString(_kSecondaryModel) ??
-          AppDefaults.defaultSecondaryModel,
+      primaryModel: primaryModel,
+      secondaryModel: secondaryModel,
       confidenceThreshold: prefs.getDouble(_kConfidenceThreshold) ??
           AppDefaults.defaultConfidenceThreshold,
       concurrency: (prefs.getInt(_kConcurrency) ?? AppDefaults.defaultConcurrency)

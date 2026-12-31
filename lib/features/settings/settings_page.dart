@@ -25,16 +25,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
   ];
 
   static const _primaryModelPresets = <(String, String)>[
-    ('qwen3-vl-flash', '推荐 · 极速高性价比'),
-    ('qwen3-vl-plus', '高精度均衡'),
-    ('qwen-vl-max', '旗舰视觉理解'),
-    ('qwen-vl-plus', '经典兼容版本'),
+    ('qwen3.5-flash', '推荐 · 极速低价原生多模态（¥0.2/百万输入）'),
+    ('qwen3.8-flash', '新一代高速多模态 · 1M 上下文'),
+    ('qwen3-vl-plus', '专精视觉理解与空间感知'),
+    ('qwen3.7-plus', '均衡高精度多模态'),
+    ('qwen4-max', '旗舰多模态 · 复杂推理'),
   ];
 
   static const _secondaryModelPresets = <(String, String)>[
-    ('qwen3-vl-plus', '推荐 · 样图对比复判'),
-    ('qwen-vl-max', '旗舰复判精度'),
-    ('qwen3-vl-flash', '极速省流复判'),
+    ('qwen3-vl-plus', '推荐 · 样图对比专精复判'),
+    ('qwen3.7-plus', '均衡高精度多模态复判'),
+    ('qwen4-max', '旗舰视觉复判精度'),
+    ('qwen3.8-flash', '新一代高速复判'),
+    ('qwen3.5-flash', '极速低价省流复判'),
   ];
 
   final _apiKeyController = TextEditingController();
@@ -104,57 +107,27 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
     });
   }
 
-  /// 图2需求：统一液态玻璃风格的模型选择弹窗（预设下拉 + 自定义输入）。
+  /// 统一液态玻璃风格的模型选择弹窗（推荐预设 + 动态拉取远端模型 + 自定义输入）。
   Future<void> _pickModel({
     required String title,
     required String currentValue,
     required List<(String, String)> presets,
     required ValueChanged<String> onSelected,
   }) async {
+    final baseUrl = _baseUrlController.text.trim().isEmpty
+        ? AppDefaults.defaultBaseUrl
+        : _baseUrlController.text.trim();
+    final apiKey = _apiKeyController.text.trim();
     final choice = await showModalBottomSheet<String>(
       context: context,
+      isScrollControlled: true,
       showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          children: [
-            Text(
-              title,
-              style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-            ),
-            const SizedBox(height: 8),
-            for (final (modelId, subtitle) in presets)
-              ListTile(
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                title: Text(
-                  modelId,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
-                subtitle: Text(subtitle),
-                trailing: modelId == currentValue
-                    ? Icon(
-                        Icons.check_rounded,
-                        color: Theme.of(ctx).colorScheme.primary,
-                      )
-                    : null,
-                onTap: () => Navigator.of(ctx).pop(modelId),
-              ),
-            const Divider(height: 16),
-            ListTile(
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-              ),
-              leading: const Icon(Icons.edit_outlined),
-              title: const Text('自定义模型名称…'),
-              onTap: () => Navigator.of(ctx).pop('__CUSTOM__'),
-            ),
-          ],
-        ),
+      builder: (_) => _ModelPickerSheet(
+        title: title,
+        currentValue: currentValue,
+        presets: presets,
+        baseUrl: baseUrl,
+        apiKey: apiKey,
       ),
     );
     if (choice == null || !mounted) return;
@@ -1012,6 +985,223 @@ class _ModelSelectTile extends StatelessWidget {
   }
 }
 
+class _ModelPickerSheet extends ConsumerStatefulWidget {
+  const _ModelPickerSheet({
+    required this.title,
+    required this.currentValue,
+    required this.presets,
+    required this.baseUrl,
+    required this.apiKey,
+  });
+
+  final String title;
+  final String currentValue;
+  final List<(String, String)> presets;
+  final String baseUrl;
+  final String apiKey;
+
+  @override
+  ConsumerState<_ModelPickerSheet> createState() => _ModelPickerSheetState();
+}
+
+class _ModelPickerSheetState extends ConsumerState<_ModelPickerSheet> {
+  bool _loadingRemote = false;
+  bool _onlyMultimodal = true;
+  String? _remoteError;
+  List<String>? _remoteModels;
+
+  static bool _isLikelyMultimodal(String modelId) {
+    final lower = modelId.toLowerCase();
+    return lower.contains('vl') ||
+        lower.contains('omni') ||
+        lower.contains('qwen3.5') ||
+        lower.contains('qwen3.6') ||
+        lower.contains('qwen3.7') ||
+        lower.contains('qwen3.8') ||
+        lower.contains('qwen4') ||
+        lower.contains('kimi') ||
+        lower.contains('vision');
+  }
+
+  Future<void> _fetchRemoteModels() async {
+    if (widget.apiKey.trim().isEmpty) {
+      setState(() => _remoteError = '请先填写 API Key 再拉取可用模型');
+      return;
+    }
+    setState(() {
+      _loadingRemote = true;
+      _remoteError = null;
+    });
+    try {
+      final models =
+          await ref.read(bailianApiClientProvider).fetchAvailableModels(
+                baseUrl: widget.baseUrl,
+                apiKey: widget.apiKey,
+              );
+      if (!mounted) return;
+      final prioritized = List<String>.from(models)
+        ..sort((a, b) {
+          final aMm = _isLikelyMultimodal(a) ? 0 : 1;
+          final bMm = _isLikelyMultimodal(b) ? 0 : 1;
+          if (aMm != bMm) return aMm.compareTo(bMm);
+          final aQwen = a.toLowerCase().contains('qwen') ? 0 : 1;
+          final bQwen = b.toLowerCase().contains('qwen') ? 0 : 1;
+          if (aQwen != bQwen) return aQwen.compareTo(bQwen);
+          return a.compareTo(b);
+        });
+      setState(() {
+        _remoteModels = prioritized;
+        _loadingRemote = false;
+        if (prioritized.isEmpty) {
+          _remoteError = '接口返回了空的模型列表';
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _remoteError = '$e';
+        _loadingRemote = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final maxHeight = MediaQuery.sizeOf(context).height * 0.78;
+    final presetIds = widget.presets.map((e) => e.$1).toSet();
+    final remoteItems = (_remoteModels ?? const <String>[])
+        .where((id) => !presetIds.contains(id))
+        .where((id) => !_onlyMultimodal || _isLikelyMultimodal(id))
+        .toList(growable: false);
+
+    return SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          children: [
+            Text(
+              widget.title,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+            ),
+            const SizedBox(height: 8),
+            for (final (modelId, subtitle) in widget.presets)
+              ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                title: Text(
+                  modelId,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text(subtitle),
+                trailing: modelId == widget.currentValue
+                    ? Icon(
+                        Icons.check_rounded,
+                        color: Theme.of(context).colorScheme.primary,
+                      )
+                    : null,
+                onTap: () => Navigator.of(context).pop(modelId),
+              ),
+            const Divider(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _loadingRemote ? null : _fetchRemoteModels,
+                    icon: _loadingRemote
+                        ? const SizedBox(
+                            width: 15,
+                            height: 15,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.sync_rounded, size: 18),
+                    label: Text(
+                      _loadingRemote ? '拉取中…' : '从当前接口拉取可用模型',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (_remoteError != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _remoteError!,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+              ),
+            ],
+            if (_remoteModels != null && _remoteModels!.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  ChoiceChip(
+                    label: const Text('仅看多模态'),
+                    selected: _onlyMultimodal,
+                    onSelected: (_) => setState(() => _onlyMultimodal = true),
+                  ),
+                  ChoiceChip(
+                    label: Text('全部（${_remoteModels!.length}）'),
+                    selected: !_onlyMultimodal,
+                    onSelected: (_) => setState(() => _onlyMultimodal = false),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              if (remoteItems.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                    '当前筛选下无额外远端模型，可切换「全部」查看。',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                  ),
+                )
+              else
+                for (final modelId in remoteItems)
+                  ListTile(
+                    dense: true,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    title: Text(
+                      modelId,
+                      style: const TextStyle(fontWeight: FontWeight.w500),
+                    ),
+                    trailing: modelId == widget.currentValue
+                        ? Icon(
+                            Icons.check_rounded,
+                            color: Theme.of(context).colorScheme.primary,
+                          )
+                        : null,
+                    onTap: () => Navigator.of(context).pop(modelId),
+                  ),
+            ],
+            const Divider(height: 16),
+            ListTile(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+              leading: const Icon(Icons.edit_outlined),
+              title: const Text('自定义模型名称…'),
+              onTap: () => Navigator.of(context).pop('__CUSTOM__'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _CustomModelDialog extends StatefulWidget {
   const _CustomModelDialog({
     required this.title,
@@ -1044,7 +1234,7 @@ class _CustomModelDialogState extends State<_CustomModelDialog> {
         autofocus: true,
         decoration: const InputDecoration(
           labelText: '模型名称',
-          hintText: '如 qwen3-vl-flash',
+          hintText: '如 qwen3.5-flash',
         ),
       ),
       actions: [

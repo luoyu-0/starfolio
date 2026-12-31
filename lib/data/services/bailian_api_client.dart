@@ -61,7 +61,90 @@ class BailianApiClient {
     return '$trimmed/chat/completions';
   }
 
-  /// 调用视觉模型执行单图分类与命名（支持 response_format 自动降级与指数退避抗 429）。
+  String _modelsEndpoint(String baseUrl) {
+    var trimmed = baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (trimmed.endsWith('/chat/completions')) {
+      trimmed = trimmed.substring(
+        0,
+        trimmed.length - '/chat/completions'.length,
+      );
+    }
+    if (trimmed.endsWith('/models')) return trimmed;
+    return '$trimmed/models';
+  }
+
+  bool _shouldDisableThinking(String baseUrl, String model) {
+    final host = baseUrl.trim().toLowerCase();
+    final name = model.trim().toLowerCase();
+    return host.contains('aliyuncs.com') && name.startsWith('qwen');
+  }
+
+  /// 调用 `/models` 接口动态拉取当前账号/网关可用的模型 ID 列表。
+  Future<List<String>> fetchAvailableModels({
+    required String baseUrl,
+    required String apiKey,
+    CancelToken? cancelToken,
+  }) async {
+    final key = apiKey.trim();
+    if (key.isEmpty) {
+      throw BailianApiException('请先填写 API Key');
+    }
+    if (baseUrl.trim().isEmpty) {
+      throw BailianApiException('请先填写 Base URL');
+    }
+
+    try {
+      final response = await _dio.get<Map<String, dynamic>>(
+        _modelsEndpoint(baseUrl),
+        cancelToken: cancelToken,
+        options: Options(
+          headers: {
+            'Authorization': 'Bearer $key',
+            'Content-Type': 'application/json',
+          },
+          validateStatus: (status) => status != null && status < 600,
+        ),
+      );
+
+      final status = response.statusCode ?? 0;
+      final data = response.data;
+      if (status < 200 || status >= 300 || data == null) {
+        final errorMsg = _extractErrorMessage(data) ?? '服务端异常';
+        throw BailianApiException(errorMsg, statusCode: status);
+      }
+
+      final ids = <String>{};
+      final openAiList = data['data'];
+      if (openAiList is List) {
+        for (final item in openAiList) {
+          if (item is Map && item['id'] is String) {
+            final id = (item['id'] as String).trim();
+            if (id.isNotEmpty) ids.add(id);
+          }
+        }
+      }
+      final output = data['output'];
+      if (output is Map && output['models'] is List) {
+        for (final item in output['models'] as List) {
+          if (item is Map && item['model'] is String) {
+            final id = (item['model'] as String).trim();
+            if (id.isNotEmpty) ids.add(id);
+          }
+        }
+      }
+
+      final sorted = ids.toList()..sort();
+      return sorted;
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e)) rethrow;
+      throw BailianApiException(
+        e.message ?? '拉取模型列表失败',
+        statusCode: e.response?.statusCode,
+      );
+    }
+  }
+
+  /// 调用视觉模型执行单图分类与命名（支持 response_format / enable_thinking 精确降级与指数退避抗 429）。
   Future<AiCompletionResult> classifyImage({
     required String baseUrl,
     required String apiKey,
@@ -71,11 +154,14 @@ class BailianApiClient {
     required Uint8List imageBytes,
     CancelToken? cancelToken,
   }) async {
+    final trimmedModel = model.trim();
     final dataUrl = 'data:image/jpeg;base64,${base64Encode(imageBytes)}';
     final body = <String, dynamic>{
-      'model': model.trim(),
+      'model': trimmedModel,
       'temperature': 0.1,
       'response_format': {'type': 'json_object'},
+      if (_shouldDisableThinking(baseUrl, trimmedModel))
+        'enable_thinking': false,
       'messages': [
         {'role': 'system', 'content': systemPrompt},
         {
@@ -91,30 +177,13 @@ class BailianApiClient {
       ],
     };
 
-    try {
-      return await _postWithRetry(
-        url: _endpoint(baseUrl),
-        apiKey: apiKey,
-        body: body,
-        fallbackModel: model.trim(),
-        cancelToken: cancelToken,
-      );
-    } on BailianApiException catch (e) {
-      // 部分兼容端点不支持 response_format，自动移除该参数降级重试一次。
-      if (e.statusCode == 400 &&
-          e.message.toLowerCase().contains('response_format')) {
-        final fallbackBody = Map<String, dynamic>.from(body)
-          ..remove('response_format');
-        return _postWithRetry(
-          url: _endpoint(baseUrl),
-          apiKey: apiKey,
-          body: fallbackBody,
-          fallbackModel: model.trim(),
-          cancelToken: cancelToken,
-        );
-      }
-      rethrow;
-    }
+    return _postWithCompatFallback(
+      url: _endpoint(baseUrl),
+      apiKey: apiKey,
+      body: body,
+      fallbackModel: trimmedModel,
+      cancelToken: cancelToken,
+    );
   }
 
   /// 根据 1~3 张参考样图一次性提炼高密度视觉锚点文本。
@@ -130,6 +199,7 @@ class BailianApiClient {
     if (referenceImages.isEmpty) {
       throw BailianApiException('请先添加至少 1 张参考样图');
     }
+    final trimmedModel = model.trim();
     final userContent = <Map<String, dynamic>>[
       for (final bytes in referenceImages)
         {
@@ -144,12 +214,14 @@ class BailianApiClient {
       },
     ];
 
-    final result = await _postWithRetry(
+    final result = await _postWithCompatFallback(
       url: _endpoint(baseUrl),
       apiKey: apiKey,
       body: {
-        'model': model.trim(),
+        'model': trimmedModel,
         'temperature': 0.2,
+        if (_shouldDisableThinking(baseUrl, trimmedModel))
+          'enable_thinking': false,
         'messages': [
           {
             'role': 'system',
@@ -158,7 +230,7 @@ class BailianApiClient {
           {'role': 'user', 'content': userContent},
         ],
       },
-      fallbackModel: model.trim(),
+      fallbackModel: trimmedModel,
       cancelToken: cancelToken,
     );
     return result.content.trim();
@@ -176,6 +248,7 @@ class BailianApiClient {
         candidates,
     CancelToken? cancelToken,
   }) async {
+    final trimmedModel = model.trim();
     final userContent = <Map<String, dynamic>>[];
     for (final candidate in candidates) {
       if (candidate.images.isEmpty) continue;
@@ -205,38 +278,24 @@ class BailianApiClient {
     userContent.add({'type': 'text', 'text': userPromptText});
 
     final body = <String, dynamic>{
-      'model': model.trim(),
+      'model': trimmedModel,
       'temperature': 0.05,
       'response_format': {'type': 'json_object'},
+      if (_shouldDisableThinking(baseUrl, trimmedModel))
+        'enable_thinking': false,
       'messages': [
         {'role': 'system', 'content': systemPrompt},
         {'role': 'user', 'content': userContent},
       ],
     };
 
-    try {
-      return await _postWithRetry(
-        url: _endpoint(baseUrl),
-        apiKey: apiKey,
-        body: body,
-        fallbackModel: model.trim(),
-        cancelToken: cancelToken,
-      );
-    } on BailianApiException catch (e) {
-      if (e.statusCode == 400 &&
-          e.message.toLowerCase().contains('response_format')) {
-        final fallbackBody = Map<String, dynamic>.from(body)
-          ..remove('response_format');
-        return _postWithRetry(
-          url: _endpoint(baseUrl),
-          apiKey: apiKey,
-          body: fallbackBody,
-          fallbackModel: model.trim(),
-          cancelToken: cancelToken,
-        );
-      }
-      rethrow;
-    }
+    return _postWithCompatFallback(
+      url: _endpoint(baseUrl),
+      apiKey: apiKey,
+      body: body,
+      fallbackModel: trimmedModel,
+      cancelToken: cancelToken,
+    );
   }
 
   /// 测试百炼 API 配置连通性。
@@ -245,6 +304,7 @@ class BailianApiClient {
     required String apiKey,
     required String model,
   }) async {
+    final trimmedModel = model.trim();
     if (apiKey.trim().isEmpty) {
       return const ConnectionTestResult(ok: false, message: '请先填写 API Key');
     }
@@ -253,17 +313,19 @@ class BailianApiClient {
     }
     final sw = Stopwatch()..start();
     try {
-      final result = await _postWithRetry(
+      final result = await _postWithCompatFallback(
         url: _endpoint(baseUrl),
         apiKey: apiKey,
         body: {
-          'model': model.trim(),
-          'max_tokens': 16,
+          'model': trimmedModel,
+          'max_tokens': 32,
+          if (_shouldDisableThinking(baseUrl, trimmedModel))
+            'enable_thinking': false,
           'messages': [
             {'role': 'user', 'content': '请仅回复 OK'},
           ],
         },
-        fallbackModel: model.trim(),
+        fallbackModel: trimmedModel,
         maxRetries: 0,
       );
       sw.stop();
@@ -275,10 +337,13 @@ class BailianApiClient {
       );
     } on BailianApiException catch (e) {
       sw.stop();
+      final message = e.statusCode == 404
+          ? '模型「$trimmedModel」不存在或已下线，请切换可用模型（$e）'
+          : e.toString();
       return ConnectionTestResult(
         ok: false,
         latencyMs: sw.elapsedMilliseconds,
-        message: e.toString(),
+        message: message,
       );
     } catch (e) {
       sw.stop();
@@ -288,6 +353,48 @@ class BailianApiClient {
         message: '请求失败：$e',
       );
     }
+  }
+
+  /// 精确兼容降级：仅在 HTTP 400 且错误文本明确指向 response_format 或 enable_thinking 时剥离并重试。
+  Future<AiCompletionResult> _postWithCompatFallback({
+    required String url,
+    required String apiKey,
+    required Map<String, dynamic> body,
+    required String fallbackModel,
+    CancelToken? cancelToken,
+    int maxRetries = 3,
+  }) async {
+    var currentBody = Map<String, dynamic>.from(body);
+    for (var compatAttempt = 0; compatAttempt <= 2; compatAttempt++) {
+      try {
+        return await _postWithRetry(
+          url: url,
+          apiKey: apiKey,
+          body: currentBody,
+          fallbackModel: fallbackModel,
+          cancelToken: cancelToken,
+          maxRetries: maxRetries,
+        );
+      } on BailianApiException catch (e) {
+        if (e.statusCode != 400 || compatAttempt == 2) rethrow;
+        final lowerMsg = e.message.toLowerCase();
+        var stripped = false;
+        if (currentBody.containsKey('response_format') &&
+            lowerMsg.contains('response_format')) {
+          currentBody = Map<String, dynamic>.from(currentBody)
+            ..remove('response_format');
+          stripped = true;
+        }
+        if (currentBody.containsKey('enable_thinking') &&
+            lowerMsg.contains('enable_thinking')) {
+          currentBody = Map<String, dynamic>.from(currentBody)
+            ..remove('enable_thinking');
+          stripped = true;
+        }
+        if (!stripped) rethrow;
+      }
+    }
+    throw BailianApiException('超过最大重试次数');
   }
 
   Future<AiCompletionResult> _postWithRetry({
@@ -322,7 +429,14 @@ class BailianApiClient {
           }
           final first = choices.first;
           final message = first is Map ? first['message'] : null;
-          final content = _extractContent(message is Map ? message['content'] : null);
+          var content =
+              _extractContent(message is Map ? message['content'] : null);
+          if (content.trim().isEmpty && message is Map) {
+            final reasoning = message['reasoning_content'];
+            if (reasoning is String && reasoning.trim().isNotEmpty) {
+              content = reasoning;
+            }
+          }
           final usage = data['usage'];
           final promptTokens = usage is Map
               ? ((usage['prompt_tokens'] as num?)?.toInt() ?? 0)

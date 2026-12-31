@@ -20,8 +20,15 @@ abstract final class AppDefaults {
   static const String appName = '星匣相册';
   static const String defaultBaseUrl =
       'https://dashscope.aliyuncs.com/compatible-mode/v1';
-  static const String defaultPrimaryModel = 'qwen3-vl-flash';
+  static const String defaultPrimaryModel = 'qwen3.5-flash';
   static const String defaultSecondaryModel = 'qwen3-vl-plus';
+  static const Set<String> retiredBailianModels = {
+    'qwen3-vl-flash',
+    'qwen-vl-plus',
+    'qwen-vl-max',
+    'qwen-vl-plus-latest',
+    'qwen-vl-max-latest',
+  };
   static const double defaultConfidenceThreshold = 0.65;
   static const double autoPhysicalConfidenceThreshold = 0.85;
   static const double referenceVerifyMinConfidence = 0.50;
@@ -36,7 +43,7 @@ abstract final class AppDefaults {
 
   /// 估算单价（元 / 百万 Tokens），仅用于界面预算预估与展示，实际费用以平台账单为准。
   static const double flashInputPricePerMillionCny = 0.2;
-  static const double flashOutputPricePerMillionCny = 1.6;
+  static const double flashOutputPricePerMillionCny = 2.0;
   static const int estimatedPromptTokensPerImage = 650;
   static const int estimatedCompletionTokensPerImage = 120;
 
