@@ -18,7 +18,6 @@ class AppSettings {
     this.referenceVerifyMaxConfidence =
         AppDefaults.defaultReferenceVerifySkipThreshold,
     this.concurrency = AppDefaults.defaultConcurrency,
-    this.budgetLimitCny = AppDefaults.defaultBudgetLimitCny,
     this.namingTemplate = AppDefaults.defaultNamingTemplate,
     this.privacyFilterEnabled = true,
     this.customSensitiveKeywords = const [],
@@ -50,7 +49,6 @@ class AppSettings {
   final double confidenceThreshold;
   final double referenceVerifyMaxConfidence;
   final int concurrency;
-  final double budgetLimitCny;
   final String namingTemplate;
   final bool privacyFilterEnabled;
   final List<String> customSensitiveKeywords;
@@ -105,7 +103,6 @@ class AppSettings {
     double? confidenceThreshold,
     double? referenceVerifyMaxConfidence,
     int? concurrency,
-    double? budgetLimitCny,
     String? namingTemplate,
     bool? privacyFilterEnabled,
     List<String>? customSensitiveKeywords,
@@ -138,7 +135,6 @@ class AppSettings {
       referenceVerifyMaxConfidence:
           referenceVerifyMaxConfidence ?? this.referenceVerifyMaxConfidence,
       concurrency: concurrency ?? this.concurrency,
-      budgetLimitCny: budgetLimitCny ?? this.budgetLimitCny,
       namingTemplate: namingTemplate ?? this.namingTemplate,
       privacyFilterEnabled: privacyFilterEnabled ?? this.privacyFilterEnabled,
       customSensitiveKeywords:
@@ -189,7 +185,6 @@ class SettingsRepository {
   static const _kReferenceVerifyMaxConfidence =
       'reference_verify_max_confidence';
   static const _kConcurrency = 'concurrency';
-  static const _kBudgetLimit = 'budget_limit_cny';
   static const _kNamingTemplate = 'naming_template';
   static const _kPrivacyEnabled = 'privacy_filter_enabled';
   static const _kCustomKeywords = 'custom_sensitive_keywords';
@@ -266,8 +261,6 @@ class SettingsRepository {
       ),
       concurrency: (prefs.getInt(_kConcurrency) ?? AppDefaults.defaultConcurrency)
           .clamp(AppDefaults.minConcurrency, AppDefaults.maxConcurrency),
-      budgetLimitCny:
-          prefs.getDouble(_kBudgetLimit) ?? AppDefaults.defaultBudgetLimitCny,
       namingTemplate: prefs.getString(_kNamingTemplate) ??
           AppDefaults.defaultNamingTemplate,
       privacyFilterEnabled: prefs.getBool(_kPrivacyEnabled) ?? true,
@@ -313,7 +306,6 @@ class SettingsRepository {
       settings.referenceVerifyMaxConfidence,
     );
     await prefs.setInt(_kConcurrency, settings.concurrency);
-    await prefs.setDouble(_kBudgetLimit, settings.budgetLimitCny);
     await prefs.setString(_kNamingTemplate, settings.namingTemplate.trim());
     await prefs.setBool(_kPrivacyEnabled, settings.privacyFilterEnabled);
     await prefs.setString(

@@ -29,7 +29,6 @@ enum PipelinePhase {
   readyToConfirm,
   running,
   paused,
-  budgetExceeded,
   completed,
   error,
 }
@@ -340,11 +339,10 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
     final workerCount = settings.concurrency
         .clamp(AppDefaults.minConcurrency, AppDefaults.maxConcurrency);
     var nextIndex = 0;
-    var budgetHit = false;
 
     Future<void> runWorker() async {
       while (true) {
-        if (gen != _generation || cancelToken.isCancelled || budgetHit) {
+        if (gen != _generation || cancelToken.isCancelled) {
           return;
         }
         final currentIndex = nextIndex++;
@@ -472,13 +470,6 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
           );
           if (gen != _generation || cancelToken.isCancelled) return;
 
-          if (settings.budgetLimitCny > 0 &&
-              state.sessionEstimatedCostCny >= settings.budgetLimitCny) {
-            budgetHit = true;
-            cancelToken.cancel('达到单次预算上限');
-            return;
-          }
-
           final outcome = await _classifyAndMaybeVerify(
             settings: settings,
             asset: asset,
@@ -563,13 +554,6 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
             sessionEstimatedCostCny: state.sessionEstimatedCostCny + deltaCost,
           );
           _bumpDataRevision();
-
-          if (settings.budgetLimitCny > 0 &&
-              state.sessionEstimatedCostCny >= settings.budgetLimitCny) {
-            budgetHit = true;
-            cancelToken.cancel('达到单次预算上限');
-            return;
-          }
         } on DioException catch (e) {
           if (CancelToken.isCancel(e)) return;
           await _db.markPhotoSkippedError(
@@ -606,14 +590,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
     _cancelToken = null;
     _bumpDataRevision(immediate: true);
 
-    if (budgetHit) {
-      state = state.copyWith(
-        phase: PipelinePhase.budgetExceeded,
-        currentFileName: '',
-        statusMessage: '已触达单次预算保护上限（¥${settings.budgetLimitCny.toStringAsFixed(2)}），'
-            '已完成 ${state.processedCount}/${state.totalPending} 张。',
-      );
-    } else if (cancelToken.isCancelled) {
+    if (cancelToken.isCancelled) {
       state = state.copyWith(
         phase: PipelinePhase.paused,
         currentFileName: '',

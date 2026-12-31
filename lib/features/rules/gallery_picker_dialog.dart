@@ -1,18 +1,33 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:photo_manager/photo_manager.dart';
 
+import '../../app/providers.dart';
+import '../../core/constants/system_categories.dart';
+import '../../data/database/app_database.dart';
 import '../../shared/widgets/asset_thumbnail.dart';
 
+enum _PickerSourceMode { folder, virtualAlbum }
+
 /// QQ 风格全屏相册选图器：
-/// - 顶部居中「最近照片 ⌄」相册下拉切换（含封面与数量）；
+/// - 支持「文件夹视图」（系统目录）与「虚拟相册视图」（应用内自定义/系统分类）双视图切换；
+/// - 顶部居中「最近照片 ⌄」相册下拉切换（含封面与数量），样式双视图完全统一；
 /// - 默认全部照片严格按最新时间置顶排序；
 /// - 右上角编号勾选圈，点图片或左下角「预览」全屏左右滑动预览并勾选；
-/// - 支持 3000+ 大相册滚动分页懒加载。
+/// - 支持 3000+ 大相册滚动分页懒加载与跨视图混选。
 Future<List<AssetEntity>> showGalleryAssetPicker({
   required BuildContext context,
   required int maxSelection,
   String title = '选择图片',
 }) async {
+  AppDatabase? db;
+  try {
+    db = ProviderScope.containerOf(context, listen: false)
+        .read(appDatabaseProvider);
+  } catch (_) {
+    db = null;
+  }
+
   final permission = await PhotoManager.requestPermissionExtend(
     requestOption: const PermissionRequestOption(
       androidPermission: AndroidPermission(
@@ -76,6 +91,44 @@ Future<List<AssetEntity>> showGalleryAssetPicker({
     page: 0,
     size: 120,
   );
+
+  // 读取本应用已索引的虚拟相册列表（如调用上下文不在 ProviderScope 内则安全回退为空）。
+  final resolvedDb = db;
+  final virtualAlbums = <_VirtualAlbumInfo>[];
+  if (resolvedDb != null) {
+    try {
+      final allIndexed = await resolvedDb.getAllIndexedPhotos();
+      if (allIndexed.isNotEmpty) {
+        virtualAlbums.add(
+          _VirtualAlbumInfo(
+            id: SystemCategories.allPhotos,
+            name: SystemCategories.allPhotosName,
+            count: allIndexed.length,
+            coverId: allIndexed.first.mediaStoreId,
+            isSystem: true,
+          ),
+        );
+      }
+      final summaries = await resolvedDb.getCategorySummaries(
+        includeSystem: true,
+      );
+      for (final s in summaries) {
+        if (s.photoCount <= 0) continue;
+        virtualAlbums.add(
+          _VirtualAlbumInfo(
+            id: s.category.id,
+            name: s.category.name,
+            count: s.photoCount,
+            coverId: s.coverMediaStoreId,
+            isSystem: s.category.isSystem,
+          ),
+        );
+      }
+    } catch (_) {
+      virtualAlbums.clear();
+    }
+  }
+
   if (!context.mounted) return const [];
 
   final picked = await Navigator.of(context).push<List<AssetEntity>>(
@@ -84,6 +137,8 @@ Future<List<AssetEntity>> showGalleryAssetPicker({
       builder: (_) => _GalleryPickerPage(
         title: title,
         albums: albumInfos,
+        virtualAlbums: virtualAlbums,
+        database: db,
         initialAlbum: initialAlbum,
         initialAssets: firstPage,
         maxSelection: maxSelection,
@@ -91,6 +146,22 @@ Future<List<AssetEntity>> showGalleryAssetPicker({
     ),
   );
   return picked ?? const [];
+}
+
+class _VirtualAlbumInfo {
+  const _VirtualAlbumInfo({
+    required this.id,
+    required this.name,
+    required this.count,
+    required this.coverId,
+    required this.isSystem,
+  });
+
+  final String id;
+  final String name;
+  final int count;
+  final String? coverId;
+  final bool isSystem;
 }
 
 class _PickerAlbumInfo {
@@ -113,6 +184,8 @@ class _GalleryPickerPage extends StatefulWidget {
   const _GalleryPickerPage({
     required this.title,
     required this.albums,
+    required this.virtualAlbums,
+    required this.database,
     required this.initialAlbum,
     required this.initialAssets,
     required this.maxSelection,
@@ -120,6 +193,8 @@ class _GalleryPickerPage extends StatefulWidget {
 
   final String title;
   final List<_PickerAlbumInfo> albums;
+  final List<_VirtualAlbumInfo> virtualAlbums;
+  final AppDatabase? database;
   final _PickerAlbumInfo initialAlbum;
   final List<AssetEntity> initialAssets;
   final int maxSelection;
@@ -133,13 +208,25 @@ class _GalleryPickerPageState extends State<_GalleryPickerPage> {
   final List<AssetEntity> _selected = [];
   final ScrollController _scrollController = ScrollController();
 
+  _PickerSourceMode _sourceMode = _PickerSourceMode.folder;
   late _PickerAlbumInfo _currentAlbum = widget.initialAlbum;
+  _VirtualAlbumInfo? _currentVirtualAlbum;
+  List<String> _virtualMediaIds = const [];
   late List<AssetEntity> _assets = List.from(widget.initialAssets);
   int _nextPage = 1;
   bool _loadingAlbum = false;
   bool _loadingMore = false;
   bool _albumDropdownOpen = false;
   int _loadToken = 0;
+
+  bool get _hasVirtualAlbums =>
+      widget.database != null && widget.virtualAlbums.isNotEmpty;
+
+  String get _activeAlbumName =>
+      _sourceMode == _PickerSourceMode.virtualAlbum &&
+              _currentVirtualAlbum != null
+          ? _currentVirtualAlbum!.name
+          : _currentAlbum.name;
 
   @override
   void initState() {
@@ -154,7 +241,10 @@ class _GalleryPickerPageState extends State<_GalleryPickerPage> {
   }
 
   void _onScroll() {
-    if (_loadingMore || _loadingAlbum || _assets.length >= _currentAlbum.count) {
+    if (_loadingMore || _loadingAlbum) return;
+    if (_sourceMode == _PickerSourceMode.virtualAlbum) {
+      if (_nextPage * _pageSize >= _virtualMediaIds.length) return;
+    } else if (_assets.length >= _currentAlbum.count) {
       return;
     }
     if (_scrollController.position.pixels >=
@@ -163,12 +253,40 @@ class _GalleryPickerPageState extends State<_GalleryPickerPage> {
     }
   }
 
+  Future<List<AssetEntity>> _resolveMediaIdsPage(List<String> ids) async {
+    final resolved = <AssetEntity>[];
+    for (final id in ids) {
+      try {
+        final asset = await AssetEntity.fromId(id);
+        if (asset != null) resolved.add(asset);
+      } catch (_) {
+        // 忽略已移除资源
+      }
+    }
+    return resolved;
+  }
+
+  Future<void> _switchSourceMode(_PickerSourceMode mode) async {
+    if (_sourceMode == mode) return;
+    if (mode == _PickerSourceMode.virtualAlbum && !_hasVirtualAlbums) {
+      return;
+    }
+    setState(() {
+      _sourceMode = mode;
+      _albumDropdownOpen = true;
+    });
+  }
+
   Future<void> _switchAlbum(_PickerAlbumInfo album) async {
-    final isSame = album.entity.id == _currentAlbum.entity.id;
+    final isSame = _sourceMode == _PickerSourceMode.folder &&
+        album.entity.id == _currentAlbum.entity.id;
     setState(() {
       _albumDropdownOpen = false;
+      _sourceMode = _PickerSourceMode.folder;
+      _currentVirtualAlbum = null;
       if (!isSame) {
         _currentAlbum = album;
+        _virtualMediaIds = const [];
         _loadingAlbum = true;
         _assets = const [];
         _nextPage = 0;
@@ -197,19 +315,86 @@ class _GalleryPickerPageState extends State<_GalleryPickerPage> {
     }
   }
 
+  Future<void> _switchVirtualAlbum(_VirtualAlbumInfo album) async {
+    final db = widget.database;
+    if (db == null) return;
+    final isSame = _sourceMode == _PickerSourceMode.virtualAlbum &&
+        _currentVirtualAlbum?.id == album.id;
+    setState(() {
+      _albumDropdownOpen = false;
+      _sourceMode = _PickerSourceMode.virtualAlbum;
+      if (!isSame) {
+        _currentVirtualAlbum = album;
+        _virtualMediaIds = const [];
+        _loadingAlbum = true;
+        _assets = const [];
+        _nextPage = 0;
+      }
+    });
+    if (isSame) return;
+
+    final token = ++_loadToken;
+    try {
+      List<String> mediaIds;
+      if (album.id == SystemCategories.allPhotos) {
+        final list = await db.getAllIndexedPhotos();
+        mediaIds = list.map((e) => e.mediaStoreId).toList(growable: false);
+      } else if (album.id == SystemCategories.duplicates) {
+        final groups = await db.getDuplicateGroups();
+        final seen = <String>{};
+        mediaIds = [
+          for (final g in groups)
+            for (final p in g.photos)
+              if (seen.add(p.mediaStoreId)) p.mediaStoreId,
+        ];
+      } else {
+        final list = await db.getPhotosByCategory(album.id);
+        mediaIds = list.map((e) => e.mediaStoreId).toList(growable: false);
+      }
+      final firstSlice = mediaIds.take(_pageSize).toList(growable: false);
+      final firstAssets = await _resolveMediaIdsPage(firstSlice);
+      if (!mounted || token != _loadToken) return;
+      setState(() {
+        _virtualMediaIds = mediaIds;
+        _assets = firstAssets;
+        _nextPage = 1;
+        _loadingAlbum = false;
+      });
+      if (_scrollController.hasClients) {
+        _scrollController.jumpTo(0);
+      }
+    } catch (_) {
+      if (!mounted || token != _loadToken) return;
+      setState(() => _loadingAlbum = false);
+    }
+  }
+
   Future<void> _loadNextPage() async {
     final token = _loadToken;
     setState(() => _loadingMore = true);
     try {
-      final pageItems = await _currentAlbum.entity.getAssetListPaged(
-        page: _nextPage,
-        size: _pageSize,
-      );
-      if (!mounted || token != _loadToken) return;
-      setState(() {
-        _assets.addAll(pageItems);
-        _nextPage++;
-      });
+      if (_sourceMode == _PickerSourceMode.virtualAlbum) {
+        final start = _nextPage * _pageSize;
+        if (start >= _virtualMediaIds.length) return;
+        final end = (start + _pageSize).clamp(0, _virtualMediaIds.length);
+        final slice = _virtualMediaIds.sublist(start, end);
+        final pageItems = await _resolveMediaIdsPage(slice);
+        if (!mounted || token != _loadToken) return;
+        setState(() {
+          _assets.addAll(pageItems);
+          _nextPage++;
+        });
+      } else {
+        final pageItems = await _currentAlbum.entity.getAssetListPaged(
+          page: _nextPage,
+          size: _pageSize,
+        );
+        if (!mounted || token != _loadToken) return;
+        setState(() {
+          _assets.addAll(pageItems);
+          _nextPage++;
+        });
+      }
     } finally {
       if (mounted && token == _loadToken) {
         setState(() => _loadingMore = false);
@@ -307,9 +492,9 @@ class _GalleryPickerPageState extends State<_GalleryPickerPage> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 190),
+                            constraints: const BoxConstraints(maxWidth: 168),
                             child: Text(
-                              _currentAlbum.name,
+                              _activeAlbumName,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: Theme.of(context)
@@ -331,6 +516,30 @@ class _GalleryPickerPageState extends State<_GalleryPickerPage> {
                       ),
                     ),
                   ),
+                  if (_hasVirtualAlbums)
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: ActionChip(
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize:
+                            MaterialTapTargetSize.shrinkWrap,
+                        label: Text(
+                          _sourceMode == _PickerSourceMode.folder
+                              ? '虚拟相册'
+                              : '文件夹',
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
+                        onPressed: () {
+                          final target = _sourceMode == _PickerSourceMode.folder
+                              ? _PickerSourceMode.virtualAlbum
+                              : _PickerSourceMode.folder;
+                          setState(() {
+                            _sourceMode = target;
+                            _albumDropdownOpen = true;
+                          });
+                        },
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -403,75 +612,106 @@ class _GalleryPickerPageState extends State<_GalleryPickerPage> {
                             bottom: Radius.circular(20),
                           ),
                           clipBehavior: Clip.antiAlias,
-                          child: ListView.separated(
-                            shrinkWrap: true,
-                            padding: const EdgeInsets.symmetric(vertical: 8),
-                            itemCount: widget.albums.length,
-                            separatorBuilder: (_, _) => Divider(
-                              height: 1,
-                              indent: 72,
-                              color:
-                                  scheme.outlineVariant.withValues(alpha: 0.35),
-                            ),
-                            itemBuilder: (context, idx) {
-                              final info = widget.albums[idx];
-                              final active = info.entity.id ==
-                                  _currentAlbum.entity.id;
-                              return ListTile(
-                                leading: SizedBox(
-                                  width: 48,
-                                  height: 48,
-                                  child: info.coverId != null
-                                      ? AssetThumbnail(
-                                          mediaStoreId: info.coverId!,
-                                          size: 160,
-                                          borderRadius:
-                                              BorderRadius.circular(8),
-                                        )
-                                      : DecoratedBox(
-                                          decoration: BoxDecoration(
-                                            color: scheme.surfaceContainer,
-                                            borderRadius:
-                                                BorderRadius.circular(8),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (_hasVirtualAlbums)
+                                Padding(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(16, 12, 16, 6),
+                                  child: SizedBox(
+                                    width: double.infinity,
+                                    child: SegmentedButton<_PickerSourceMode>(
+                                      showSelectedIcon: false,
+                                      segments: const [
+                                        ButtonSegment(
+                                          value: _PickerSourceMode.folder,
+                                          icon: Icon(
+                                            Icons.folder_outlined,
+                                            size: 16,
                                           ),
-                                          child: const Icon(
-                                            Icons.photo_outlined,
-                                            size: 20,
+                                          label: Text('文件夹'),
+                                        ),
+                                        ButtonSegment(
+                                          value: _PickerSourceMode.virtualAlbum,
+                                          icon: Icon(
+                                            Icons.collections_outlined,
+                                            size: 16,
                                           ),
+                                          label: Text('虚拟相册'),
                                         ),
-                                ),
-                                title: RichText(
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  text: TextSpan(
-                                    style:
-                                        Theme.of(context).textTheme.bodyLarge,
-                                    children: [
-                                      TextSpan(
-                                        text: info.name,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                      TextSpan(
-                                        text: '  (${info.count})',
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          color: scheme.onSurfaceVariant,
-                                        ),
-                                      ),
-                                    ],
+                                      ],
+                                      selected: {_sourceMode},
+                                      onSelectionChanged: (next) =>
+                                          _switchSourceMode(next.first),
+                                    ),
                                   ),
                                 ),
-                                trailing: active
-                                    ? Icon(
-                                        Icons.check_rounded,
-                                        color: scheme.primary,
+                              Flexible(
+                                child: _sourceMode ==
+                                        _PickerSourceMode.virtualAlbum
+                                    ? ListView.separated(
+                                        shrinkWrap: true,
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 8,
+                                        ),
+                                        itemCount: widget.virtualAlbums.length,
+                                        separatorBuilder: (_, _) => Divider(
+                                          height: 1,
+                                          indent: 72,
+                                          color: scheme.outlineVariant
+                                              .withValues(alpha: 0.35),
+                                        ),
+                                        itemBuilder: (context, idx) {
+                                          final info =
+                                              widget.virtualAlbums[idx];
+                                          final active =
+                                              _currentVirtualAlbum?.id ==
+                                                  info.id;
+                                          return _buildDropdownAlbumRow(
+                                            context: context,
+                                            name: info.name,
+                                            count: info.count,
+                                            coverId: info.coverId,
+                                            active: active,
+                                            fallbackIcon: info.isSystem
+                                                ? Icons.auto_awesome_outlined
+                                                : Icons.folder_special_outlined,
+                                            onTap: () =>
+                                                _switchVirtualAlbum(info),
+                                          );
+                                        },
                                       )
-                                    : null,
-                                onTap: () => _switchAlbum(info),
-                              );
-                            },
+                                    : ListView.separated(
+                                        shrinkWrap: true,
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 8,
+                                        ),
+                                        itemCount: widget.albums.length,
+                                        separatorBuilder: (_, _) => Divider(
+                                          height: 1,
+                                          indent: 72,
+                                          color: scheme.outlineVariant
+                                              .withValues(alpha: 0.35),
+                                        ),
+                                        itemBuilder: (context, idx) {
+                                          final info = widget.albums[idx];
+                                          final active = info.entity.id ==
+                                                  _currentAlbum.entity.id &&
+                                              _currentVirtualAlbum == null;
+                                          return _buildDropdownAlbumRow(
+                                            context: context,
+                                            name: info.name,
+                                            count: info.count,
+                                            coverId: info.coverId,
+                                            active: active,
+                                            fallbackIcon: Icons.photo_outlined,
+                                            onTap: () => _switchAlbum(info),
+                                          );
+                                        },
+                                      ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -522,6 +762,58 @@ class _GalleryPickerPageState extends State<_GalleryPickerPage> {
           ],
         ),
       ),
+    );
+  }
+  Widget _buildDropdownAlbumRow({
+    required BuildContext context,
+    required String name,
+    required int count,
+    required String? coverId,
+    required bool active,
+    required IconData fallbackIcon,
+    required VoidCallback onTap,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    return ListTile(
+      leading: SizedBox(
+        width: 48,
+        height: 48,
+        child: (coverId != null && coverId.isNotEmpty)
+            ? AssetThumbnail(
+                mediaStoreId: coverId,
+                size: 160,
+                borderRadius: BorderRadius.circular(8),
+              )
+            : DecoratedBox(
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainer,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(fallbackIcon, size: 20),
+              ),
+      ),
+      title: RichText(
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        text: TextSpan(
+          style: Theme.of(context).textTheme.bodyLarge,
+          children: [
+            TextSpan(
+              text: name,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            TextSpan(
+              text: '  ($count)',
+              style: TextStyle(
+                fontSize: 13,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+      trailing: active ? Icon(Icons.check_rounded, color: scheme.primary) : null,
+      onTap: onTap,
     );
   }
 }

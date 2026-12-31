@@ -61,13 +61,8 @@ void starfolioWorkmanagerDispatcher() {
       final validIds = enabledRules.map((r) => r.id).toSet();
       final api = BailianApiClient();
       const compressor = ImageCompressor();
-      var sessionCost = 0.0;
 
       for (final photo in pending) {
-        if (settings.budgetLimitCny > 0 &&
-            sessionCost >= settings.budgetLimitCny) {
-          break;
-        }
         try {
           final asset = await AssetEntity.fromId(photo.mediaStoreId);
           final file = await asset?.file;
@@ -150,7 +145,6 @@ void starfolioWorkmanagerDispatcher() {
             completionTokens: completion.completionTokens,
             model: completion.modelName,
           );
-          sessionCost += deltaCost;
           final latest = await repo.load();
           final updatedStats =
               Map<String, ModelUsageStat>.from(latest.modelUsageStats);

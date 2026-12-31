@@ -1323,7 +1323,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
   }
 }
 
-class _TimelineFastScroller extends StatelessWidget {
+class _TimelineFastScroller extends StatefulWidget {
   const _TimelineFastScroller({
     required this.fraction,
     required this.visible,
@@ -1341,89 +1341,114 @@ class _TimelineFastScroller extends StatelessWidget {
   final VoidCallback onDragEnd;
 
   @override
+  State<_TimelineFastScroller> createState() => _TimelineFastScrollerState();
+}
+
+class _TimelineFastScrollerState extends State<_TimelineFastScroller> {
+  final GlobalKey _trackKey = GlobalKey();
+
+  void _updateFromGlobal(Offset globalPosition, double trackH) {
+    final box = _trackKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null) return;
+    final local = box.globalToLocal(globalPosition);
+    widget.onDrag(((local.dy - 20.0) / trackH).clamp(0.0, 1.0));
+  }
+
+  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final showBar = visible || dragging;
+    final showBar = widget.visible || widget.dragging;
     return LayoutBuilder(
       builder: (context, constraints) {
         final trackH = (constraints.maxHeight - 40).clamp(1.0, 2000.0);
-        final topOffset = (fraction * trackH).clamp(0.0, trackH);
-        return GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          onVerticalDragStart: (d) =>
-              onDrag((d.localPosition.dy / trackH).clamp(0.0, 1.0)),
-          onVerticalDragUpdate: (d) =>
-              onDrag((d.localPosition.dy / trackH).clamp(0.0, 1.0)),
-          onVerticalDragEnd: (_) => onDragEnd(),
-          onVerticalDragCancel: onDragEnd,
+        final topOffset = (widget.fraction * trackH).clamp(0.0, trackH);
+        final hitTop = (topOffset - 8).clamp(0.0, (constraints.maxHeight - 56).clamp(0.0, 2000.0));
+        return SizedBox(
+          key: _trackKey,
+          width: 32,
+          height: constraints.maxHeight,
           child: AnimatedOpacity(
             duration: const Duration(milliseconds: 200),
             opacity: showBar ? 1.0 : 0.0,
-            child: IgnorePointer(
-              ignoring: !showBar,
-              child: SizedBox(
-                width: (showBar && label.isNotEmpty) ? 156 : 32,
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    if (showBar && label.isNotEmpty)
-                      Positioned(
-                        right: 34,
-                        top: topOffset + 4,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 11,
-                            vertical: 5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: scheme.surface.withValues(alpha: 0.94),
-                            borderRadius: BorderRadius.circular(99),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.16),
-                                blurRadius: 10,
-                                offset: const Offset(0, 2),
-                              ),
-                            ],
-                          ),
-                          child: Text(
-                            label,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: scheme.onSurface,
-                            ),
-                          ),
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                if (showBar && widget.label.isNotEmpty)
+                  Positioned(
+                    right: 34,
+                    top: topOffset + 4,
+                    child: IgnorePointer(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 11,
+                          vertical: 5,
                         ),
-                      ),
-                    Positioned(
-                      right: 2,
-                      top: topOffset,
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 120),
-                        width: dragging ? 26 : 22,
-                        height: 40,
                         decoration: BoxDecoration(
-                          color: scheme.surface.withValues(alpha: 0.92),
+                          color: scheme.surface.withValues(alpha: 0.94),
                           borderRadius: BorderRadius.circular(99),
                           boxShadow: [
                             BoxShadow(
                               color: Colors.black.withValues(alpha: 0.16),
-                              blurRadius: 8,
+                              blurRadius: 10,
                               offset: const Offset(0, 2),
                             ),
                           ],
                         ),
-                        child: Icon(
-                          Icons.unfold_more_rounded,
-                          size: 15,
-                          color: dragging ? scheme.primary : scheme.onSurface,
+                        child: Text(
+                          widget.label,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: scheme.onSurface,
+                          ),
                         ),
                       ),
                     ),
-                  ],
+                  ),
+                Positioned(
+                  right: 0,
+                  top: hitTop,
+                  width: 32,
+                  height: 56,
+                  child: IgnorePointer(
+                    ignoring: !showBar,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onVerticalDragStart: (d) =>
+                          _updateFromGlobal(d.globalPosition, trackH),
+                      onVerticalDragUpdate: (d) =>
+                          _updateFromGlobal(d.globalPosition, trackH),
+                      onVerticalDragEnd: (_) => widget.onDragEnd(),
+                      onVerticalDragCancel: widget.onDragEnd,
+                      child: Center(
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 120),
+                          width: widget.dragging ? 26 : 22,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: scheme.surface.withValues(alpha: 0.92),
+                            borderRadius: BorderRadius.circular(99),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.16),
+                                blurRadius: 8,
+                                offset: const Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                          child: Icon(
+                            Icons.unfold_more_rounded,
+                            size: 15,
+                            color: widget.dragging
+                                ? scheme.primary
+                                : scheme.onSurface,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
-              ),
+              ],
             ),
           ),
         );

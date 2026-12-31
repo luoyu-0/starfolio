@@ -40,6 +40,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
   String _query = '';
   bool _searching = false;
   bool _searchFocused = false;
+  double _lastKeyboardInset = 0.0;
   List<PhotoWithClassification> _searchHits = const [];
   List<String> _topTags = const [];
   String? _quickDim; // 'week' | 'month' | 'ocr' | 'screenshot' | 'gif' | 'portrait' | 'landscape'
@@ -52,6 +53,20 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
     super.initState();
     _searchFocus.addListener(_handleSearchFocus);
     _loadTopTags();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    if (_lastKeyboardInset > 0 && inset == 0 && _searchFocus.hasFocus) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _searchFocus.hasFocus) {
+          _searchFocus.unfocus();
+        }
+      });
+    }
+    _lastKeyboardInset = inset;
   }
 
   void _handleSearchFocus() {
@@ -555,7 +570,6 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
     // 图1需求：扫描阶段不显示中部“正在扫描新照片…”提示横幅，仅保留右上角处理动画。
     final showBanner = pipeline.phase == PipelinePhase.running ||
         pipeline.phase == PipelinePhase.paused ||
-        pipeline.phase == PipelinePhase.budgetExceeded ||
         pipeline.phase == PipelinePhase.error ||
         (pipeline.phase == PipelinePhase.completed &&
             pipeline.statusMessage.isNotEmpty);
@@ -567,6 +581,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
           ref.read(dataRevisionProvider.notifier).state++;
         },
         child: CustomScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           slivers: [
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
@@ -663,13 +678,12 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                     ),
                     const SizedBox(height: 14),
                     _buildSearchCapsule(context),
-                    if (_searchFocused || _isSearchMode) ...[
+                    if (_searchFocused) ...[
+                      const SizedBox(height: 8),
+                      _buildSearchDropdown(context),
+                    ] else if (_isSearchMode) ...[
                       const SizedBox(height: 10),
                       _buildSearchDimensionChips(context),
-                    ],
-                    if (_searchFocused && !_isSearchMode) ...[
-                      const SizedBox(height: 8),
-                      _buildSearchSuggestions(context),
                     ],
                     if (showBanner) ...[
                       const SizedBox(height: 12),
@@ -811,76 +825,79 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
     );
   }
 
-  Widget _buildSearchSuggestions(BuildContext context) {
+  Widget _buildSearchDropdown(BuildContext context) {
     final history = ref.watch(settingsProvider.select((s) => s.searchHistory));
-    if (history.isEmpty && _topTags.isEmpty) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
     return GlassSurfaceCard(
       padding: const EdgeInsets.all(12),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (history.isNotEmpty) ...[
-            Row(
-              children: [
-                Text(
-                  '最近搜索',
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                ),
-                const Spacer(),
-                TextButton(
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
+          _buildSearchDimensionChips(context),
+          if (history.isNotEmpty || _topTags.isNotEmpty) ...[
+            const Divider(height: 18),
+            if (history.isNotEmpty) ...[
+              Row(
+                children: [
+                  Text(
+                    '最近搜索',
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
                   ),
-                  onPressed: () =>
-                      ref.read(settingsProvider.notifier).clearSearchHistory(),
-                  child: const Text('清空'),
-                ),
-              ],
-            ),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final term in history)
-                  ActionChip(
-                    visualDensity: VisualDensity.compact,
-                    label: Text(term),
-                    onPressed: () {
-                      _searchController.text = term;
-                      _onSearchChanged(term, saveHistory: true);
-                    },
+                  const Spacer(),
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: () =>
+                        ref.read(settingsProvider.notifier).clearSearchHistory(),
+                    child: const Text('清空'),
                   ),
-              ],
-            ),
-          ],
-          if (_topTags.isNotEmpty) ...[
-            if (history.isNotEmpty) const SizedBox(height: 10),
-            Text(
-              '高频标签',
-              style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: scheme.onSurfaceVariant,
-                  ),
-            ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final tag in _topTags)
-                  ActionChip(
-                    visualDensity: VisualDensity.compact,
-                    label: Text('#$tag'),
-                    onPressed: () {
-                      _searchController.text = tag;
-                      _onSearchChanged(tag, saveHistory: true);
-                    },
-                  ),
-              ],
-            ),
+                ],
+              ),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final term in history)
+                    ActionChip(
+                      visualDensity: VisualDensity.compact,
+                      label: Text(term),
+                      onPressed: () {
+                        _searchController.text = term;
+                        _onSearchChanged(term, saveHistory: true);
+                      },
+                    ),
+                ],
+              ),
+            ],
+            if (_topTags.isNotEmpty) ...[
+              if (history.isNotEmpty) const SizedBox(height: 10),
+              Text(
+                '高频标签',
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: scheme.onSurfaceVariant,
+                    ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final tag in _topTags)
+                    ActionChip(
+                      visualDensity: VisualDensity.compact,
+                      label: Text('#$tag'),
+                      onPressed: () {
+                        _searchController.text = tag;
+                        _onSearchChanged(tag, saveHistory: true);
+                      },
+                    ),
+                ],
+              ),
+            ],
           ],
         ],
       ),
@@ -1719,8 +1736,7 @@ class _PipelineBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final isError = state.phase == PipelinePhase.error ||
-        state.phase == PipelinePhase.budgetExceeded;
+    final isError = state.phase == PipelinePhase.error;
     final accent = isError ? scheme.error : scheme.primary;
 
     return GlassSurfaceCard(
@@ -1789,8 +1805,7 @@ class _PipelineBanner extends StatelessWidget {
                   icon: const Icon(Icons.pause_rounded, size: 18),
                   label: const Text('暂停'),
                 ),
-              if (state.phase == PipelinePhase.paused ||
-                  state.phase == PipelinePhase.budgetExceeded)
+              if (state.phase == PipelinePhase.paused)
                 FilledButton.icon(
                   onPressed: onStartOrResume,
                   icon: const Icon(Icons.play_arrow_rounded, size: 18),

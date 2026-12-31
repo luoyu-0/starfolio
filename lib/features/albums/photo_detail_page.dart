@@ -588,22 +588,6 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                                       ],
                                     ),
                                   ),
-                                  IconButton(
-                                    tooltip: '记入角色词典',
-                                    onPressed: _addCurrentToCharacterGlossary,
-                                    icon: const Icon(
-                                      Icons.person_add_alt_1_outlined,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                  IconButton(
-                                    tooltip: '详情',
-                                    onPressed: _showDetailsSheet,
-                                    icon: const Icon(
-                                      Icons.info_outline_rounded,
-                                      color: Colors.white,
-                                    ),
-                                  ),
                                 ],
                               ),
                             ),

@@ -257,6 +257,23 @@ class _RulesPageState extends ConsumerState<RulesPage>
                 return ReorderableListView.builder(
                   padding: EdgeInsets.fromLTRB(16, 4, 16, bottomPad),
                   buildDefaultDragHandles: false,
+                  proxyDecorator: (child, index, animation) {
+                    return AnimatedBuilder(
+                      animation: animation,
+                      builder: (context, child) {
+                        final t = Curves.easeOutCubic.transform(animation.value);
+                        return Transform.scale(
+                          scale: 1.0 + (0.02 * t),
+                          child: Material(
+                            type: MaterialType.transparency,
+                            elevation: 0,
+                            child: child,
+                          ),
+                        );
+                      },
+                      child: child,
+                    );
+                  },
                   itemCount: rules.length + 1,
                   onReorderItem: (oldIndex, newIndex) async {
                     if (oldIndex >= rules.length || newIndex >= rules.length) {
