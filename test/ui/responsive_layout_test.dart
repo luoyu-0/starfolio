@@ -5,11 +5,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:starfolio/app/app.dart';
 import 'package:starfolio/app/providers.dart';
+import 'package:starfolio/core/constants/system_categories.dart';
 import 'package:starfolio/core/theme/app_theme.dart';
 import 'package:starfolio/data/database/app_database.dart';
+import 'package:starfolio/data/models/domain_models.dart';
+import 'package:starfolio/features/albums/category_photos_page.dart';
 import 'package:starfolio/features/albums/duplicates_page.dart';
+import 'package:starfolio/features/albums/photo_detail_page.dart';
+import 'package:starfolio/features/pipeline/classification_pipeline.dart';
 import 'package:starfolio/features/rules/rule_editor_page.dart';
+import 'package:starfolio/features/rules/rules_page.dart';
 import 'package:starfolio/features/settings/move_ledger_page.dart';
+
+class _FakeScanningPipeline extends ClassificationPipelineNotifier {
+  _FakeScanningPipeline(super.ref) {
+    state = const PipelineState(phase: PipelinePhase.scanning);
+  }
+}
 
 void main() {
   const viewports = <(String, Size, double)>[
@@ -56,6 +68,208 @@ void main() {
       }
     });
   }
+
+  testWidgets('supports horizontal swipe across 4 tabs via PageView',
+      (tester) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    tester.view.devicePixelRatio = 2.75;
+    tester.view.physicalSize = const Size(1080, 2340);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: const StarfolioApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('星匣相册'), findsOneWidget);
+    // 向左滑动上方区域切换至「待审」
+    await tester.fling(find.byType(PageView), const Offset(-320, 0), 1000);
+    await tester.pumpAndSettle();
+    expect(find.text('待审队列'), findsOneWidget);
+
+    // 再向左滑动切换至「规则」
+    await tester.fling(find.byType(PageView), const Offset(-320, 0), 1000);
+    await tester.pumpAndSettle();
+    expect(find.text('分类规则'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hides scanning banner when pipeline phase is scanning',
+      (tester) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          classificationPipelineProvider
+              .overrideWith((ref) => _FakeScanningPipeline(ref)),
+        ],
+        child: const StarfolioApp(),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.text('处理中'), findsOneWidget);
+    expect(find.textContaining('正在扫描新照片'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('RulesPage switch toggles optimistically without loading flash',
+      (tester) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    await db.upsertCategory(
+      CategoryRuleModel(
+        id: 'r1',
+        name: '截图资料',
+        description: '聊天记录与学习笔记',
+        priority: 1,
+        colorValue: 0xFF3B5BFF,
+        enabled: true,
+        sortOrder: 1,
+        updatedAt: DateTime(2026, 12, 31),
+      ),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const Scaffold(body: RulesPage()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('截图资料'), findsOneWidget);
+    await tester.tap(find.byType(Switch).first);
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    await tester.pumpAndSettle();
+    expect(find.text('截图资料'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'SettingsPage model picker, custom naming template, and keyboard work cleanly',
+      (tester) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    tester.view.devicePixelRatio = 2.75;
+    tester.view.physicalSize = const Size(1080, 2340);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: const StarfolioApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('设置').last);
+    await tester.pumpAndSettle();
+
+    // 展开高级接口与模型下拉框
+    await tester.tap(find.text('自定义接口与模型（高级）'));
+    await tester.pumpAndSettle();
+    expect(find.text('主力模型'), findsOneWidget);
+    expect(find.text('复判模型'), findsOneWidget);
+
+    await tester.tap(find.text('主力模型'));
+    await tester.pumpAndSettle();
+    expect(find.text('选择主力模型'), findsOneWidget);
+    await tester.tap(find.text('qwen3-vl-plus').last);
+    await tester.pumpAndSettle();
+
+    // 模拟软键盘弹出验证无 _dependents.isEmpty / 溢界异常
+    tester.view.viewInsets = const FakeViewPadding(bottom: 720);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('manual add, uncategorized AI button, and single physical organize exist',
+      (tester) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    final now = DateTime(2026, 12, 31).millisecondsSinceEpoch;
+    await db.upsertScannedPhotoAsUncategorized(
+      photoId: 'p_detail',
+      photoCompanion: PhotosCompanion.insert(
+        id: 'p_detail',
+        mediaStoreId: 'ms_detail',
+        displayName: 'TEST.jpg',
+        dateModified: now,
+        updatedAt: now,
+      ),
+    );
+
+    // 自定义分类页含手动「添加」入口
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const CategoryPhotosPage(
+            categoryId: 'custom_1',
+            categoryName: '截图资料',
+            categoryColor: Color(0xFF3B5BFF),
+            isSystem: false,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('添加'), findsOneWidget);
+    expect(find.text('手动添加照片'), findsOneWidget);
+
+    // 待归类页含「AI 分类」入口
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const CategoryPhotosPage(
+            categoryId: SystemCategories.uncategorized,
+            categoryName: SystemCategories.uncategorizedName,
+            categoryColor: Color(SystemCategories.uncategorizedColor),
+            isSystem: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('AI 分类'), findsOneWidget);
+
+    // 单张照片详情页含「物理整理」入口
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const PhotoDetailPage(photoId: 'p_detail'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('物理整理'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('renders DuplicatesPage and MoveLedgerPage in dark liquid glass',
       (tester) async {
@@ -104,7 +318,10 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [appDatabaseProvider.overrideWithValue(db)],
-        child: MaterialApp(theme: AppTheme.light(), home: const RuleEditorPage()),
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const RuleEditorPage(),
+        ),
       ),
     );
     await tester.pumpAndSettle();

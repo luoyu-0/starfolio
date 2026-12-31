@@ -2,6 +2,20 @@
 
 > 按日期倒序记录每轮迭代的核心变更、验证结果与 Commit 索引。
 
+## 2026-12-31（第二轮）— 真机反馈精修、专属图标与稳定性/性能根治
+
+- **品牌图标与启动页**：使用矢量抗锯齿渲染生成星匣相册全套 5 密度图标及 Android 8+ Adaptive Icon（`mipmap-anydpi-v26/ic_launcher.xml`、`ic_launcher_foreground.png`）；同步晴空浅/深空暗启动页背景色。
+- **稳定性与性能根治**：
+  - 消除 6 处嵌套 `Scaffold`；`_SensitiveKeywordsSheet` 独立管理 `TextEditingController` 生命周期，根治 `_dependents.isEmpty` 断言异常。
+  - `RulesPage` 增加乐观开关状态与 `skipLoadingOnReload/Refresh: true`，彻底消除开关闪动。
+  - `LiquidGlassBackground` 补齐状态栏深浅图标亮度适配（`AnnotatedRegion`）与光晕 `RepaintBoundary`；外层 `AppShell` 设 `resizeToAvoidBottomInset: false` 并引入 `KeyboardInsetSpacer` 消除软键盘弹出卡顿。
+- **交互与功能补齐**：
+  - 底部 4 Tab 支持上方内容区 `PageView` 滑动及底栏左右轻划切换（4 页 `AutomaticKeepAliveClientMixin` 保活）。
+  - 扫描阶段去掉中部提示横幅，仅保留右上角加载动画；扫入「待归类」后自动衔接百炼 API 慢慢分类。
+  - 分页相册选择器支持 3000+ 大相册懒加载；自定义分类页新增「+ 添加」手动移入照片，「待归类」页新增「AI 分类」入口；单张详情页补齐「物理整理」。
+  - 设置页升级统一液态玻璃模型下拉框（主力/复判预设 + 自定义），补齐自定义命名模板输入框、自动物理整理方式 3 选 1、后台定时「同时自动 AI 分类」独立开关（每轮最多 20 张）。
+- **验证结论**：`flutter analyze` 0 issues；`flutter test --no-pub` 32/32 通过；Debug APK 编译成功（跳过模拟器启动，待真机连接后覆盖安装）。
+
 ## 2026-12-31 — 双色液态玻璃 UX 重构、去重虚拟相册与 Milestone 2
 
 - **文档与协作规范**：

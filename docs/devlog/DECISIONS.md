@@ -41,3 +41,13 @@
 - **背景**：Android 11+ 分区存储与云相册同步存在文件覆写、黑图残影、时间线错乱与误移相机目录同步删云端照片的风险。
 - **决策**：物理操作统一收敛于 Kotlin `MethodChannel`（`com.starfolio.album/file_ops`），按“目标冲突自动后缀 → 复制并校验字节一致后删源 → 回写 `original_mtime` → `MediaScannerConnection.scanFile`”四步执行，并全量记录 `move_ledger` 支持逆向撤销。首次触发才申请 `MANAGE_EXTERNAL_STORAGE`；`DCIM/Camera` 默认启用「仅虚拟分类」保护并需首次风险确认。
 - **状态**：已采纳。
+
+## ADR-007：真机反馈根治（防 `_dependents.isEmpty`、防闪动、键盘性能隔离与扫描自动衔接）
+
+- **背景**：真机实测暴露 4 类典型 Flutter 体验/稳定性问题：① 偶现 `_dependents.isEmpty` 断言红屏；② 规则卡片点击开关时整卡闪烁；③ 软键盘弹起略卡顿；④ 扫描时顶部横幅冗余且需多点一次才开始百炼分类。
+- **决策**：
+  - **消除断言红屏**：移除全部 6 处嵌套 `Scaffold`（改为单层 `LiquidGlassBackground(child: Scaffold(...))`）；将弹窗内的 `TextEditingController` 收敛进独立 `StatefulWidget` 确保关闭动画结束后再 `dispose()`；`PageView` 切页前强制 `unfocus()`。
+  - **防闪动与丝滑动画**：列表开关引入本地乐观状态 `_optimisticEnabled`，所有 AsyncValue 监听显式开启 `skipLoadingOnReload: true` 与 `skipLoadingOnRefresh: true` 并包裹 `RepaintBoundary`。
+  - **键盘性能隔离**：外层 `AppShell` 设置 `resizeToAvoidBottomInset: false` 避免悬浮玻璃底栏随键盘逐帧重算 Blur；背景环境光晕包裹 `RepaintBoundary`；表单底部避让抽离为独立叶子组件 `KeyboardInsetSpacer`，防止 `viewInsets.bottom` 动画触发整页重建。
+  - **扫描与自动分类衔接**：大相册按页刷新避免高频刷屏，扫描阶段仅保留右上角胶囊动画，扫描完入库「待归类」后若已配 Key 且有启用规则则自动衔接百炼 API 慢慢分类。
+- **状态**：已采纳并由新增 Widget 回归测试守护。
