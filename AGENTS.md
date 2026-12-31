@@ -5,7 +5,7 @@ Android 自用智能相册客户端（包名 `com.starfolio.album`），纯客�
 ## 锁定技术栈
 
 - **框架与状态**：Flutter 3.47+ / Dart 3.13+ / Riverpod
-- **数据库**：Drift (SQLite v2) + `sqlite3_flutter_libs` + FTS5 (`trigram`)
+- **数据库**：Drift (SQLite v3) + `sqlite3_flutter_libs` + FTS5 (`trigram`)
 - **相册与离线 OCR**：`photo_manager`、`google_mlkit_text_recognition`（捆绑中文模型，不依赖 GMS）
 - **网络与安全**：`dio`、`flutter_secure_storage`、`flutter_image_compress`、`shared_preferences`
 - **后台与原生桥接**：`workmanager`（Wi-Fi + 充电约束）、Kotlin `MethodChannel`（`com.starfolio.album/file_ops`）

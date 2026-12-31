@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -58,6 +59,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('星匣相册'), findsOneWidget);
+      expect(find.text('全部照片'), findsOneWidget);
       expect(find.text('重复与相似'), findsOneWidget);
       expect(find.text('待审'), findsNothing);
       expect(tester.takeException(), isNull);
@@ -287,7 +289,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('AI 分类'), findsOneWidget);
 
-    // 单张照片详情页含「物理整理」入口
+    // 单张照片详情页升级为全屏沉浸式浏览器（含分享、改分类、物理整理、详情与删除）
     await tester.pumpWidget(
       ProviderScope(
         overrides: [appDatabaseProvider.overrideWithValue(db)],
@@ -298,7 +300,57 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(find.text('分享'), findsOneWidget);
+    expect(find.text('改分类'), findsOneWidget);
     expect(find.text('物理整理'), findsOneWidget);
+    expect(find.text('详情'), findsOneWidget);
+    expect(find.text('删除'), findsOneWidget);
+
+    // 打开详情抽屉验证 AI 信息与重分类入口
+    await tester.tap(find.text('详情'));
+    await tester.pumpAndSettle();
+    expect(find.text('照片详情与 AI 信息'), findsOneWidget);
+    expect(find.text('重新 AI 分类'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('CategoryPhotosPage shows month timeline and quick filter chips',
+      (tester) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    final now = DateTime(2026, 12, 31).millisecondsSinceEpoch;
+    await db.upsertScannedPhotoAsUncategorized(
+      photoId: 'p_tl1',
+      photoCompanion: PhotosCompanion.insert(
+        id: 'p_tl1',
+        mediaStoreId: 'ms_tl1',
+        displayName: 'SHOT.jpg',
+        dateTaken: Value(now),
+        dateModified: now,
+        updatedAt: now,
+      ),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const CategoryPhotosPage(
+            categoryId: SystemCategories.allPhotos,
+            categoryName: SystemCategories.allPhotosName,
+            categoryColor: Color(SystemCategories.uncategorizedColor),
+            isSystem: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('全部照片'), findsOneWidget);
+    expect(find.text('2026年12月'), findsOneWidget);
+    expect(find.text('含文字'), findsOneWidget);
+    expect(find.text('截图'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

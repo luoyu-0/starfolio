@@ -60,3 +60,13 @@
   - **动态拉取与思考控制**：`BailianApiClient` 新增 `GET /models` 动态拉取能力（`SettingsPage` 支持一键拉取并筛选多模态）；百炼 Qwen 请求默认传 `enable_thinking: false` 避免非流式混合思考耗尽 token 或拖慢速度，并对明确提及 `enable_thinking` / `response_format` 的 HTTP 400 做精确剥离降级重试。
   - **移除「待审」模块**：彻底删除 `lib/features/inbox/`、底栏/侧边轨「待审」入口、`getInboxPhotos` 与 `LibraryStats.inboxCount`；底栏精简为「相册 / 规则 / 设置」3 项并同步更新首页 `onNavigateTab` 索引；保持 Drift schema v2 不变以确保覆盖安装零数据破坏。
 - **状态**：已采纳并由 `test/core/bailian_models_test.dart` 与 `test/ui/responsive_layout_test.dart` 守护。
+
+## ADR-009：参考原生相册与 QQ 选图交互的零新依赖体验升级
+
+- **背景**：参考本机原生相册（Flutter HyperGallery，静态分析仅提取设计思路，已将 `reference/` 加入 `.gitignore`）及 QQ 选图器交互，当前短板集中在缩略图缓存无并发控制、大图页无法左右滑切、大相册缺少时间轴与筛选、选图器无法切换相册且未显式按最新时间置顶。
+- **决策**：
+  - **缩略图引擎**：自研 `AssetThumbImageProvider` 接入 Flutter `imageCache`，内置 6 并发 LIFO 可视区优先队列、在途请求去重与 260 条 LRU 字节缓存。
+  - **全屏沉浸看图 + 原生分享**：`PhotoDetailPage` 升级为 `PageView.builder` 整相簿切图 + `InteractiveViewer`（缩放态自动锁翻页）+ 下拉返回 + 上滑液态玻璃 AI 详情抽屉；系统分享通过 Kotlin `MediaStore` ContentUri + `Intent.ACTION_SEND` 实现，零新增三方库。
+  - **QQ 风格全屏选图器**：显式传入 `OrderOption(createDate DESC, updateDate DESC)` 保证最新照片置顶；顶部居中「最近照片 ⌄」下拉面板支持封面/数量展示与无缝切相册；右上角编号勾选与左下角/点图大图预览分离。
+  - **Drift v3 与离线多维检索**：`categories` 增加 `pinned` 与 `cover_media_store_id`（严格保持数据库仅 3 个系统兜底类，「全部照片」仅作虚拟视图标识 `__all__`）；新增纯 Dart `SearchQueryParser` 离线解析中文时间词与媒体/方向维度。
+- **状态**：已采纳并由 `search_query_parser_test.dart`、`database_fts_test.dart`、`responsive_layout_test.dart` 守护。

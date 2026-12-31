@@ -237,4 +237,110 @@ void main() {
     final pending = await db.getUncategorizedPendingPhotos();
     expect(pending.map((e) => e.id).toSet(), {'auto_high', 'auto_low'});
   });
+
+  test('Drift v3 supports pinned ordering, custom cover, and top tags',
+      () async {
+    await db.upsertCategory(
+      CategoryRuleModel(
+        id: 'cat-a',
+        name: 'A类',
+        description: 'a',
+        priority: 1,
+        colorValue: 0xFF3B5BFF,
+        sortOrder: 1,
+        updatedAt: DateTime(2026, 12, 31),
+      ),
+    );
+    await db.upsertCategory(
+      CategoryRuleModel(
+        id: 'cat-b',
+        name: 'B类',
+        description: 'b',
+        priority: 2,
+        colorValue: 0xFF7C3AED,
+        sortOrder: 2,
+        updatedAt: DateTime(2026, 12, 31),
+      ),
+    );
+
+    await db.setCategoryPinned('cat-b', true);
+    await db.setCategoryCover('cat-b', 'cover_custom_99');
+
+    final cats = await db.getAllCategories(includeSystem: false);
+    expect(cats.map((e) => e.id).toList(), ['cat-b', 'cat-a']);
+    final summaries = await db.getCategorySummaries(includeSystem: false);
+    expect(summaries.first.coverMediaStoreId, 'cover_custom_99');
+
+    final tOld = DateTime(2026, 12, 1).millisecondsSinceEpoch;
+    final tNew = DateTime(2026, 12, 30).millisecondsSinceEpoch;
+    await db.upsertPhoto(
+      PhotosCompanion.insert(
+        id: 'p_old',
+        mediaStoreId: 'ms_old',
+        displayName: 'old.jpg',
+        relativePath: const Value('Pictures/Screenshots/'),
+        width: const Value(1080),
+        height: const Value(2340),
+        dateTaken: Value(tOld),
+        dateModified: tOld,
+        updatedAt: tOld,
+      ),
+    );
+    await db.upsertPhoto(
+      PhotosCompanion.insert(
+        id: 'p_new',
+        mediaStoreId: 'ms_new',
+        displayName: 'new.gif',
+        mimeType: const Value('image/gif'),
+        width: const Value(1920),
+        height: const Value(1080),
+        dateTaken: Value(tNew),
+        dateModified: tNew,
+        updatedAt: tNew,
+      ),
+    );
+    await db.savePhotoOcrAndSensitive(
+      photoId: 'p_old',
+      fileHash: 'ho',
+      ocrText: '发票 123',
+      isSensitive: false,
+      hitReason: '',
+    );
+    await db.saveClassificationResult(
+      photoId: 'p_old',
+      categoryId: 'cat-b',
+      confidence: 0.9,
+      suggestedName: '截图发票',
+      reason: 'ok',
+      tags: ['票据', '猫猫'],
+      ruleSetHash: 'r',
+      modelName: 'qwen3.5-flash',
+    );
+    await db.saveClassificationResult(
+      photoId: 'p_new',
+      categoryId: 'cat-b',
+      confidence: 0.9,
+      suggestedName: '横屏动图',
+      reason: 'ok',
+      tags: ['猫猫'],
+      ruleSetHash: 'r',
+      modelName: 'qwen3.5-flash',
+    );
+
+    final all = await db.getAllIndexedPhotos();
+    expect(all.map((e) => e.photoId).toList(), ['p_new', 'p_old']);
+
+    final topTags = await db.getTopTags(limit: 5);
+    expect(topTags.first, '猫猫');
+
+    final ocrHits = await db.searchPhotosAdvanced(
+      const PhotoSearchFilter(hasOcrOnly: true, mediaKind: 'screenshot'),
+    );
+    expect(ocrHits.map((e) => e.photoId).toList(), ['p_old']);
+
+    final gifHits = await db.searchPhotosAdvanced(
+      const PhotoSearchFilter(mediaKind: 'gif', orientation: 'landscape'),
+    );
+    expect(gifHits.map((e) => e.photoId).toList(), ['p_new']);
+  });
 }

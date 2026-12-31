@@ -42,13 +42,13 @@ lib/
     └── settings/                              # toC 精简设置页、物理整理记录与一键撤销页
 ```
 
-## 2. 数据库 schema v2 与检索设计
+## 2. 数据库 schema v3 与检索设计
 
 - **`photos`**（v2 新增 `perceptual_hash`、`duplicate_group_id`、`duplicate_kind`、`duplicate_ignored`）：增量扫描新图先写入 `status = 'pending'` 并同时关联 `classifications(category_id = 'uncategorized')`。
-- **`categories`**：零硬编码业务类，仅预置 `uncategorized`、`duplicates`、`excluded`。
+- **`categories`**（v3 新增 `pinned`、`cover_media_store_id`）：零硬编码业务类，仅预置 `uncategorized`、`duplicates`、`excluded`。
 - **`classifications`**：保存主/次分类、置信度、建议标题、理由、标签、`is_manual_override` 与 Token 统计。
 - **`move_ledger`**：记录 `batch_id`、`photo_id`、`action_type`、`src_path`、`dst_path`、`original_mtime`、`moved_at`、`reverted_at`。
-- **`photos_fts`（FTS5 `tokenize='trigram'`）**：联合索引 `suggested_name`、`tags`、`ocr_text`、`reason`、`display_name`；`>= 3` 字走 `MATCH`，`1~2` 字自动走 `LIKE` 兜底。
+- **`photos_fts`（FTS5 `tokenize='trigram'`）**：联合索引 `suggested_name`、`tags`、`ocr_text`、`reason`、`display_name`；`>= 3` 字走 `MATCH`，`1~2` 字自动走 `LIKE` 兜底；结合 `SearchQueryParser` 离线解析中文时间词与维度（截图/GIF/横竖屏/含文字）。
 
 ## 3. Kotlin 原生四步原子物理事务（`com.starfolio.album/file_ops`）
 
@@ -59,6 +59,7 @@ lib/
 | `getExternalStorageRoot` | 获取主外部存储根路径（供构造 `Pictures/Sorted/<分类>`） |
 | `executeBatchOperations` | 四步事务：① 冲突检测与 `_01`/`_02` 后缀 → ② 复制并校验字节一致后删源 → ③ `setLastModified(originalMtime)` → ④ `MediaScannerConnection.scanFile` |
 | `revertBatchOperations` | 逆向四步事务还原至原目录与原文件名并回写 `originalMtime` |
+| `sharePhoto` | 基于 `MediaStore` ContentUri 组装 `Intent.ACTION_SEND` 调起系统分享面板 |
 
 ## 4. 后台增量任务（`workmanager`）
 

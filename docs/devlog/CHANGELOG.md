@@ -2,6 +2,15 @@
 
 > 按日期倒序记录每轮迭代的核心变更、验证结果与 Commit 索引。
 
+## 2026-12-31（第四轮）— 原生相册体验全面升级（Phase 0–3 + QQ 风格选图器）
+
+- **Phase 0**：将 `reference/` 加入 `.gitignore`，隔离本地外部参考资料。
+- **Drift v3 与多维离线检索**：`categories` 新增 `pinned`、`cover_media_store_id`；新增 `getAllIndexedPhotos`、`getTopTags`、`searchPhotosAdvanced` 与纯 Dart `SearchQueryParser`（离线解析中文相对时间/年月/截图/GIF/横竖屏/含文字）；`SettingsRepository` 新增最近 10 条 `searchHistory`。
+- **缩略图引擎与沉浸看图（Phase 1）**：`AssetThumbImageProvider` 接入 Flutter `imageCache`，实现 6 并发 LIFO 可视区优先调度与 260 条 LRU 字节缓存；Kotlin `FileOpsHandler` 新增 `sharePhoto` 原生 `Intent.ACTION_SEND`；`PhotoDetailPage` 升级为 `PageView.builder` 整相簿左右切图、双击/双指缩放自动锁翻页、下拉关闭、上滑液态玻璃 AI 详情抽屉（含重新 AI 分类与 OCR 复制）及底部 5 动作悬浮栏。
+- **QQ 风格全屏选图器**：`GalleryPickerPage` 显式传入 `OrderOption(createDate DESC, updateDate DESC)` 保证最新照片置顶；顶部居中「最近照片 ⌄」下拉切相册（含封面与数量）；右上角编号勾选与点图/左下角「预览」全屏勾选分离。
+- **时间轴、搜索与去重精修（Phase 2 & 3）**：首页新增「全部照片」入口与长按置顶、搜索维度胶囊与历史/高频标签面板；`CategoryPhotosPage` 升级按月分组、右侧快速滚动条（含月份气泡）、4 排序与 6 快捷筛选、全选/全选本月、底部批处理栏（改分类/物理整理/删除）与自定义封面；`DuplicatesPage` 新增预计释放空间统计与全屏清晰度对比页。
+- **文档与测试**：更新 `AGENTS.md`、`docs/SPEC.md`、`docs/ARCHITECTURE.md`，追加 `ADR-009`；新增 `test/core/search_query_parser_test.dart`，扩展 `database_fts_test.dart` 与 `responsive_layout_test.dart`（42/42 全绿）。
+
 ## 2026-12-31（第三轮）— 百炼视觉模型升级与移除「待审」Tab
 
 - **百炼模型核查与升级**：
