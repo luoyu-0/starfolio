@@ -61,108 +61,102 @@ class _DryRunPageState extends ConsumerState<DryRunPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      body: LiquidGlassBackground(
-        child: Scaffold(
-          backgroundColor: Colors.transparent,
-          appBar: AppBar(title: const Text('效果试测')),
-          body: SafeArea(
-            top: false,
-            child: ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                GlassSurfaceCard(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        '选择 1~5 张样图预览效果',
-                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w700,
-                            ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '仅用于预览分类与标题结果，不会改动你的相册索引和原文件',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant,
-                            ),
-                      ),
-                      const SizedBox(height: 12),
-                      if (_samples.isNotEmpty) ...[
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            for (final asset in _samples)
-                              SizedBox(
-                                width: 64,
-                                height: 64,
-                                child: AssetThumbnail(
-                                  mediaStoreId: asset.id,
-                                  size: 160,
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                              ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                      ],
+    return LiquidGlassBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('效果试测')),
+        body: SafeArea(
+          top: false,
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              GlassSurfaceCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      '选择 1~5 张样图预览效果',
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '仅用于预览分类与标题结果，不会改动你的相册索引和原文件',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color:
+                                Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
+                    ),
+                    const SizedBox(height: 12),
+                    if (_samples.isNotEmpty) ...[
                       Wrap(
-                        spacing: 10,
+                        spacing: 8,
                         runSpacing: 8,
                         children: [
-                          OutlinedButton.icon(
-                            onPressed: _running ? null : _pickSamples,
-                            icon: const Icon(Icons.photo_library_outlined,
-                                size: 18),
-                            label: Text(_samples.isEmpty ? '选择图片' : '重选图片'),
-                          ),
-                          FilledButton.icon(
-                            onPressed: (_samples.isEmpty || _running)
-                                ? null
-                                : _runTest,
-                            icon: _running
-                                ? const SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: Colors.white,
-                                    ),
-                                  )
-                                : const Icon(Icons.play_arrow_rounded,
-                                    size: 18),
-                            label: Text(_running ? '试测中…' : '开始试测'),
-                          ),
+                          for (final asset in _samples)
+                            SizedBox(
+                              width: 64,
+                              height: 64,
+                              child: AssetThumbnail(
+                                mediaStoreId: asset.id,
+                                size: 160,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
                         ],
                       ),
+                      const SizedBox(height: 12),
                     ],
-                  ),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 8,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: _running ? null : _pickSamples,
+                          icon: const Icon(Icons.photo_library_outlined,
+                              size: 18),
+                          label: Text(_samples.isEmpty ? '选择图片' : '重选图片'),
+                        ),
+                        FilledButton.icon(
+                          onPressed:
+                              (_samples.isEmpty || _running) ? null : _runTest,
+                          icon: _running
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Icon(Icons.play_arrow_rounded, size: 18),
+                          label: Text(_running ? '试测中…' : '开始试测'),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
-                if (_error != null) ...[
-                  const SizedBox(height: 12),
-                  GlassSurfaceCard(
-                    child: Text(
-                      _error!,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                GlassSurfaceCard(
+                  child: Text(
+                    _error!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
                     ),
                   ),
-                ],
-                if (_results != null) ...[
-                  const SizedBox(height: 14),
-                  for (final item in _results!) ...[
-                    _DryRunResultCard(result: item),
-                    const SizedBox(height: 10),
-                  ],
+                ),
+              ],
+              if (_results != null) ...[
+                const SizedBox(height: 14),
+                for (final item in _results!) ...[
+                  _DryRunResultCard(result: item),
+                  const SizedBox(height: 10),
                 ],
               ],
-            ),
+            ],
           ),
         ),
       ),

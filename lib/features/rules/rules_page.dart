@@ -16,7 +16,14 @@ class RulesPage extends ConsumerStatefulWidget {
   ConsumerState<RulesPage> createState() => _RulesPageState();
 }
 
-class _RulesPageState extends ConsumerState<RulesPage> {
+class _RulesPageState extends ConsumerState<RulesPage>
+    with AutomaticKeepAliveClientMixin {
+  /// 乐观开关状态：点击 Switch 立刻丝滑动画，避免整个列表重建闪白。
+  final Map<String, bool> _optimisticEnabled = {};
+
+  @override
+  bool get wantKeepAlive => true;
+
   Future<void> _handleRuleChangeCheck() async {
     final db = ref.read(appDatabaseProvider);
     final settings = ref.read(settingsProvider);
@@ -82,8 +89,30 @@ class _RulesPageState extends ConsumerState<RulesPage> {
       ),
     );
     if (saved == true && mounted) {
+      _optimisticEnabled.clear();
       ref.read(dataRevisionProvider.notifier).state++;
       await _handleRuleChangeCheck();
+    }
+  }
+
+  Future<void> _toggleEnabled(CategoryRuleModel rule, bool enabled) async {
+    setState(() => _optimisticEnabled[rule.id] = enabled);
+    try {
+      await ref.read(appDatabaseProvider).setCategoryEnabled(rule.id, enabled);
+      // 同步静默更新哈希与首页数据（skipLoadingOnReload 确保当前卡片零闪烁）。
+      final settings = ref.read(settingsProvider);
+      final rules = await ref
+          .read(appDatabaseProvider)
+          .getAllCategories(includeSystem: false);
+      final newHash = PromptBuilder.computeRuleSetHash(rules);
+      await ref
+          .read(settingsProvider.notifier)
+          .update(settings.copyWith(lastRuleSetHash: newHash));
+      ref.read(dataRevisionProvider.notifier).state++;
+    } catch (_) {
+      if (mounted) {
+        setState(() => _optimisticEnabled.remove(rule.id));
+      }
     }
   }
 
@@ -106,6 +135,7 @@ class _RulesPageState extends ConsumerState<RulesPage> {
       ),
     );
     if (ok != true || !mounted) return;
+    _optimisticEnabled.remove(rule.id);
     await ref.read(appDatabaseProvider).deleteCustomCategory(rule.id);
     ref.read(dataRevisionProvider.notifier).state++;
     await _handleRuleChangeCheck();
@@ -113,6 +143,7 @@ class _RulesPageState extends ConsumerState<RulesPage> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final rulesAsync = ref.watch(customCategoriesProvider);
     final useBottomInset = MediaQuery.sizeOf(context).width < 720;
     final bottomPad = useBottomInset ? 104.0 : 32.0;
@@ -153,7 +184,7 @@ class _RulesPageState extends ConsumerState<RulesPage> {
                 ),
                 LiquidGlassSurface(
                   borderRadius: BorderRadius.circular(99),
-                  blurSigma: 16,
+                  blurSigma: 14,
                   child: Material(
                     type: MaterialType.transparency,
                     child: InkWell(
@@ -194,6 +225,8 @@ class _RulesPageState extends ConsumerState<RulesPage> {
           ),
           Expanded(
             child: rulesAsync.when(
+              skipLoadingOnReload: true,
+              skipLoadingOnRefresh: true,
               loading: () => const Center(child: CircularProgressIndicator()),
               error: (err, _) => EmptyStateView(
                 icon: Icons.error_outline,
@@ -245,108 +278,107 @@ class _RulesPageState extends ConsumerState<RulesPage> {
                       );
                     }
                     final rule = rules[index];
+                    final isEnabled =
+                        _optimisticEnabled[rule.id] ?? rule.enabled;
                     final color = Color(rule.colorValue);
                     return Padding(
                       key: ValueKey(rule.id),
                       padding: const EdgeInsets.only(bottom: 10),
-                      child: GlassSurfaceCard(
-                        padding: const EdgeInsets.fromLTRB(12, 12, 6, 12),
-                        onTap: () => _openEditor(rule),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 26,
-                              height: 26,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: color.withValues(alpha: 0.16),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                '${index + 1}',
-                                style: TextStyle(
-                                  color: color,
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 12.5,
+                      child: RepaintBoundary(
+                        child: GlassSurfaceCard(
+                          padding: const EdgeInsets.fromLTRB(12, 12, 6, 12),
+                          onTap: () => _openEditor(rule),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 26,
+                                height: 26,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: color.withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  '${index + 1}',
+                                  style: TextStyle(
+                                    color: color,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 12.5,
+                                  ),
                                 ),
                               ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Flexible(
-                                        child: Text(
-                                          rule.name,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .titleSmall
-                                              ?.copyWith(
-                                                fontWeight: FontWeight.w600,
-                                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            rule.name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .titleSmall
+                                                ?.copyWith(
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                          ),
                                         ),
-                                      ),
-                                      if (rule.referenceImages.isNotEmpty) ...[
-                                        const SizedBox(width: 6),
-                                        Icon(
-                                          Icons.collections_outlined,
-                                          size: 14,
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .primary,
-                                        ),
+                                        if (rule.referenceImages.isNotEmpty) ...[
+                                          const SizedBox(width: 6),
+                                          Icon(
+                                            Icons.collections_outlined,
+                                            size: 14,
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .primary,
+                                          ),
+                                        ],
                                       ],
-                                    ],
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    rule.description,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodySmall
-                                        ?.copyWith(
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .onSurfaceVariant,
-                                        ),
-                                  ),
-                                ],
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      rule.description,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall
+                                          ?.copyWith(
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .onSurfaceVariant,
+                                          ),
+                                    ),
+                                  ],
+                                ),
                               ),
-                            ),
-                            Switch(
-                              value: rule.enabled,
-                              onChanged: (enabled) async {
-                                await ref
-                                    .read(appDatabaseProvider)
-                                    .setCategoryEnabled(rule.id, enabled);
-                                ref.read(dataRevisionProvider.notifier).state++;
-                                await _handleRuleChangeCheck();
-                              },
-                            ),
-                            IconButton(
-                              tooltip: '删除规则',
-                              visualDensity: VisualDensity.compact,
-                              onPressed: () => _confirmDelete(rule),
-                              icon: const Icon(
-                                Icons.delete_outline_rounded,
-                                size: 20,
+                              Switch(
+                                value: isEnabled,
+                                onChanged: (enabled) =>
+                                    _toggleEnabled(rule, enabled),
                               ),
-                            ),
-                            ReorderableDragStartListener(
-                              index: index,
-                              child: const Padding(
-                                padding: EdgeInsets.all(6),
-                                child: Icon(Icons.drag_handle_rounded),
+                              IconButton(
+                                tooltip: '删除规则',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () => _confirmDelete(rule),
+                                icon: const Icon(
+                                  Icons.delete_outline_rounded,
+                                  size: 20,
+                                ),
                               ),
-                            ),
-                          ],
+                              ReorderableDragStartListener(
+                                index: index,
+                                child: const Padding(
+                                  padding: EdgeInsets.all(6),
+                                  child: Icon(Icons.drag_handle_rounded),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     );

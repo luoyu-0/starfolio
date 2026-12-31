@@ -197,319 +197,309 @@ class _RuleEditorPageState extends ConsumerState<RuleEditorPage> {
     final isEdit = widget.existing != null;
     final scheme = Theme.of(context).colorScheme;
 
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      body: LiquidGlassBackground(
-        child: Scaffold(
-          backgroundColor: Colors.transparent,
-          appBar: AppBar(
-            title: Text(isEdit ? '编辑分类规则' : '新建分类规则'),
-            actions: [
-              Padding(
-                padding: const EdgeInsets.only(right: 12),
-                child: FilledButton(
-                  onPressed: _saving ? null : _save,
-                  child: Text(_saving ? '保存中…' : '保存'),
-                ),
+    return LiquidGlassBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          title: Text(isEdit ? '编辑分类规则' : '新建分类规则'),
+          actions: [
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: FilledButton(
+                onPressed: _saving ? null : _save,
+                child: Text(_saving ? '保存中…' : '保存'),
               ),
-            ],
-          ),
-          body: SafeArea(
-            top: false,
-            child: SingleChildScrollView(
-              padding: EdgeInsets.fromLTRB(
-                16,
-                8,
-                16,
-                28 + MediaQuery.viewInsetsOf(context).bottom,
-              ),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 720),
-                  child: Form(
-                    key: _formKey,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (!isEdit) ...[
-                          Text(
-                            '灵感模板（点击快速填入，不自动入库）',
-                            style: Theme.of(context)
-                                .textTheme
-                                .labelMedium
-                                ?.copyWith(color: scheme.onSurfaceVariant),
-                          ),
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 6,
-                            children: [
-                              for (final (name, desc) in _inspirationPresets)
-                                ActionChip(
-                                  label: Text(name),
-                                  onPressed: () {
-                                    _nameController.text = name;
-                                    _descriptionController.text = desc;
-                                  },
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 14),
-                        ],
-                        GlassSurfaceCard(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              TextFormField(
-                                controller: _nameController,
-                                decoration: const InputDecoration(
-                                  labelText: '分类名称 *',
-                                  hintText: '例如：票据账单、宠物日常',
-                                ),
-                                validator: (v) =>
-                                    (v == null || v.trim().isEmpty)
-                                        ? '请输入分类名称'
-                                        : null,
+            ),
+          ],
+        ),
+        body: SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 720),
+                child: Form(
+                  key: _formKey,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (!isEdit) ...[
+                        Text(
+                          '灵感模板（点击快速填入，不自动入库）',
+                          style: Theme.of(context)
+                              .textTheme
+                              .labelMedium
+                              ?.copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            for (final (name, desc) in _inspirationPresets)
+                              ActionChip(
+                                label: Text(name),
+                                onPressed: () {
+                                  _nameController.text = name;
+                                  _descriptionController.text = desc;
+                                },
                               ),
-                              const SizedBox(height: 12),
-                              TextFormField(
-                                controller: _descriptionController,
-                                minLines: 2,
-                                maxLines: 4,
-                                decoration: const InputDecoration(
-                                  labelText: '什么样的照片属于这里？ *',
-                                  hintText: '用一句大白话描述画面特征即可',
-                                ),
-                                validator: (v) =>
-                                    (v == null || v.trim().isEmpty)
-                                        ? '请填写判定标准描述'
-                                        : null,
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+                      ],
+                      GlassSurfaceCard(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            TextFormField(
+                              controller: _nameController,
+                              decoration: const InputDecoration(
+                                labelText: '分类名称 *',
+                                hintText: '例如：票据账单、宠物日常',
                               ),
-                              const SizedBox(height: 14),
-                              Text(
-                                '分类色标',
-                                style: Theme.of(context).textTheme.labelMedium,
+                              validator: (v) =>
+                                  (v == null || v.trim().isEmpty)
+                                      ? '请输入分类名称'
+                                      : null,
+                            ),
+                            const SizedBox(height: 12),
+                            TextFormField(
+                              controller: _descriptionController,
+                              minLines: 2,
+                              maxLines: 4,
+                              decoration: const InputDecoration(
+                                labelText: '什么样的照片属于这里？ *',
+                                hintText: '用一句大白话描述画面特征即可',
                               ),
-                              const SizedBox(height: 8),
-                              Wrap(
-                                spacing: 10,
-                                runSpacing: 10,
-                                children: [
-                                  for (final colorVal
-                                      in AppDefaults.categoryPalette)
-                                    InkWell(
-                                      borderRadius: BorderRadius.circular(99),
-                                      onTap: () =>
-                                          setState(() => _colorValue = colorVal),
-                                      child: Container(
-                                        width: 30,
-                                        height: 30,
-                                        decoration: BoxDecoration(
-                                          color: Color(colorVal),
-                                          shape: BoxShape.circle,
-                                          border: _colorValue == colorVal
-                                              ? Border.all(
-                                                  color: scheme.onSurface,
-                                                  width: 2.5,
-                                                )
-                                              : null,
-                                        ),
-                                        child: _colorValue == colorVal
-                                            ? const Icon(
-                                                Icons.check_rounded,
-                                                size: 16,
-                                                color: Colors.white,
+                              validator: (v) =>
+                                  (v == null || v.trim().isEmpty)
+                                      ? '请填写判定标准描述'
+                                      : null,
+                            ),
+                            const SizedBox(height: 14),
+                            Text(
+                              '分类色标',
+                              style: Theme.of(context).textTheme.labelMedium,
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 10,
+                              runSpacing: 10,
+                              children: [
+                                for (final colorVal
+                                    in AppDefaults.categoryPalette)
+                                  InkWell(
+                                    borderRadius: BorderRadius.circular(99),
+                                    onTap: () =>
+                                        setState(() => _colorValue = colorVal),
+                                    child: Container(
+                                      width: 30,
+                                      height: 30,
+                                      decoration: BoxDecoration(
+                                        color: Color(colorVal),
+                                        shape: BoxShape.circle,
+                                        border: _colorValue == colorVal
+                                            ? Border.all(
+                                                color: scheme.onSurface,
+                                                width: 2.5,
                                               )
                                             : null,
                                       ),
+                                      child: _colorValue == colorVal
+                                          ? const Icon(
+                                              Icons.check_rounded,
+                                              size: 16,
+                                              color: Colors.white,
+                                            )
+                                          : null,
                                     ),
-                                ],
-                              ),
-                            ],
-                          ),
+                                  ),
+                              ],
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 12),
-                        GlassSurfaceCard(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 10,
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              InkWell(
-                                borderRadius: BorderRadius.circular(12),
-                                onTap: () => setState(
-                                    () => _showAdvanced = !_showAdvanced),
-                                child: Padding(
-                                  padding:
-                                      const EdgeInsets.symmetric(vertical: 6),
-                                  child: Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          '进阶选项（参考样图、排除边界、目标目录）',
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .titleSmall
-                                              ?.copyWith(
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                        ),
-                                      ),
-                                      Icon(
-                                        _showAdvanced
-                                            ? Icons.expand_less_rounded
-                                            : Icons.expand_more_rounded,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              if (_showAdvanced) ...[
-                                const SizedBox(height: 10),
-                                TextFormField(
-                                  controller: _negativeHintController,
-                                  minLines: 1,
-                                  maxLines: 3,
-                                  decoration: const InputDecoration(
-                                    labelText: '排除边界（可选）',
-                                    hintText: '例如：不包含商品广告或游戏截图',
-                                  ),
-                                ),
-                                const SizedBox(height: 12),
-                                TextFormField(
-                                  controller: _targetFolderController,
-                                  onChanged: (_) =>
-                                      _targetFolderManuallyEdited = true,
-                                  decoration: const InputDecoration(
-                                    labelText: '物理整理目标目录',
-                                    hintText: 'Pictures/Sorted/分类名',
-                                  ),
-                                ),
-                                const SizedBox(height: 14),
-                                Row(
+                      ),
+                      const SizedBox(height: 12),
+                      GlassSurfaceCard(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 10,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () => setState(
+                                  () => _showAdvanced = !_showAdvanced),
+                              child: Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 6),
+                                child: Row(
                                   children: [
                                     Expanded(
                                       child: Text(
-                                        '参考样图（0~3 张，用于特定角色或物体）',
+                                        '进阶选项（参考样图、排除边界、目标目录）',
                                         style: Theme.of(context)
                                             .textTheme
-                                            .bodySmall,
+                                            .titleSmall
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w600,
+                                            ),
                                       ),
                                     ),
-                                    OutlinedButton.icon(
-                                      onPressed: _referenceImages.length >= 3
-                                          ? null
-                                          : _pickReferenceImages,
-                                      icon: const Icon(
-                                        Icons.add_photo_alternate_outlined,
-                                        size: 16,
-                                      ),
-                                      label: const Text('添加'),
+                                    Icon(
+                                      _showAdvanced
+                                          ? Icons.expand_less_rounded
+                                          : Icons.expand_more_rounded,
                                     ),
                                   ],
                                 ),
-                                if (_referenceImages.isNotEmpty) ...[
-                                  const SizedBox(height: 10),
-                                  Wrap(
-                                    spacing: 10,
-                                    runSpacing: 10,
-                                    children: [
-                                      for (final imgPath in _referenceImages)
-                                        Stack(
-                                          children: [
-                                            ClipRRect(
-                                              borderRadius:
-                                                  BorderRadius.circular(12),
-                                              child: Image.file(
-                                                File(imgPath),
-                                                width: 78,
-                                                height: 78,
-                                                fit: BoxFit.cover,
-                                                errorBuilder: (_, _, _) =>
-                                                    Container(
-                                                  width: 78,
-                                                  height: 78,
-                                                  color:
-                                                      scheme.surfaceContainer,
-                                                  child: const Icon(
-                                                    Icons.broken_image_outlined,
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                            Positioned(
-                                              top: 4,
-                                              right: 4,
-                                              child: InkWell(
-                                                onTap: () => setState(() =>
-                                                    _referenceImages
-                                                        .remove(imgPath)),
-                                                child: CircleAvatar(
-                                                  radius: 10,
-                                                  backgroundColor: Colors.black
-                                                      .withValues(alpha: 0.65),
-                                                  child: const Icon(
-                                                    Icons.close_rounded,
-                                                    size: 12,
-                                                    color: Colors.white,
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                    ],
-                                  ),
-                                ],
-                                const SizedBox(height: 12),
-                                TextFormField(
-                                  controller: _anchorController,
-                                  minLines: 2,
-                                  maxLines: 4,
-                                  decoration: InputDecoration(
-                                    labelText: '视觉特征锚点（可编辑）',
-                                    hintText: '根据参考样图自动提炼高密度特征，也可手动填写',
-                                    suffixIcon: IconButton(
-                                      tooltip: 'AI 提炼视觉特征',
-                                      onPressed: _extractingAnchor
-                                          ? null
-                                          : _extractAnchorSummary,
-                                      icon: _extractingAnchor
-                                          ? const SizedBox(
-                                              width: 18,
-                                              height: 18,
-                                              child: CircularProgressIndicator(
-                                                strokeWidth: 2,
-                                              ),
-                                            )
-                                          : const Icon(
-                                              Icons.auto_fix_high_rounded,
-                                            ),
+                              ),
+                            ),
+                            if (_showAdvanced) ...[
+                              const SizedBox(height: 10),
+                              TextFormField(
+                                controller: _negativeHintController,
+                                minLines: 1,
+                                maxLines: 3,
+                                decoration: const InputDecoration(
+                                  labelText: '排除边界（可选）',
+                                  hintText: '例如：不包含商品广告或游戏截图',
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              TextFormField(
+                                controller: _targetFolderController,
+                                onChanged: (_) =>
+                                    _targetFolderManuallyEdited = true,
+                                decoration: const InputDecoration(
+                                  labelText: '物理整理目标目录',
+                                  hintText: 'Pictures/Sorted/分类名',
+                                ),
+                              ),
+                              const SizedBox(height: 14),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      '参考样图（0~3 张，用于特定角色或物体）',
+                                      style:
+                                          Theme.of(context).textTheme.bodySmall,
                                     ),
                                   ),
-                                ),
-                                const SizedBox(height: 6),
-                                SwitchListTile(
-                                  contentPadding: EdgeInsets.zero,
-                                  title: const Text('启用此分类'),
-                                  value: _enabled,
-                                  onChanged: (v) =>
-                                      setState(() => _enabled = v),
+                                  OutlinedButton.icon(
+                                    onPressed: _referenceImages.length >= 3
+                                        ? null
+                                        : _pickReferenceImages,
+                                    icon: const Icon(
+                                      Icons.add_photo_alternate_outlined,
+                                      size: 16,
+                                    ),
+                                    label: const Text('添加'),
+                                  ),
+                                ],
+                              ),
+                              if (_referenceImages.isNotEmpty) ...[
+                                const SizedBox(height: 10),
+                                Wrap(
+                                  spacing: 10,
+                                  runSpacing: 10,
+                                  children: [
+                                    for (final imgPath in _referenceImages)
+                                      Stack(
+                                        children: [
+                                          ClipRRect(
+                                            borderRadius:
+                                                BorderRadius.circular(12),
+                                            child: Image.file(
+                                              File(imgPath),
+                                              width: 78,
+                                              height: 78,
+                                              fit: BoxFit.cover,
+                                              errorBuilder: (_, _, _) =>
+                                                  Container(
+                                                width: 78,
+                                                height: 78,
+                                                color: scheme.surfaceContainer,
+                                                child: const Icon(
+                                                  Icons.broken_image_outlined,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                          Positioned(
+                                            top: 4,
+                                            right: 4,
+                                            child: InkWell(
+                                              onTap: () => setState(() =>
+                                                  _referenceImages
+                                                      .remove(imgPath)),
+                                              child: CircleAvatar(
+                                                radius: 10,
+                                                backgroundColor: Colors.black
+                                                    .withValues(alpha: 0.65),
+                                                child: const Icon(
+                                                  Icons.close_rounded,
+                                                  size: 12,
+                                                  color: Colors.white,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                  ],
                                 ),
                               ],
+                              const SizedBox(height: 12),
+                              TextFormField(
+                                controller: _anchorController,
+                                minLines: 2,
+                                maxLines: 4,
+                                decoration: InputDecoration(
+                                  labelText: '视觉特征锚点（可编辑）',
+                                  hintText: '根据参考样图自动提炼高密度特征，也可手动填写',
+                                  suffixIcon: IconButton(
+                                    tooltip: 'AI 提炼视觉特征',
+                                    onPressed: _extractingAnchor
+                                        ? null
+                                        : _extractAnchorSummary,
+                                    icon: _extractingAnchor
+                                        ? const SizedBox(
+                                            width: 18,
+                                            height: 18,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        : const Icon(
+                                            Icons.auto_fix_high_rounded,
+                                          ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              SwitchListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: const Text('启用此分类'),
+                                value: _enabled,
+                                onChanged: (v) => setState(() => _enabled = v),
+                              ),
                             ],
-                          ),
+                          ],
                         ),
-                        const SizedBox(height: 18),
-                        FilledButton.icon(
-                          onPressed: _saving ? null : _save,
-                          icon: const Icon(Icons.check_rounded),
-                          label: Text(_saving ? '保存中…' : '保存分类规则'),
-                        ),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(height: 18),
+                      FilledButton.icon(
+                        onPressed: _saving ? null : _save,
+                        icon: const Icon(Icons.check_rounded),
+                        label: Text(_saving ? '保存中…' : '保存分类规则'),
+                      ),
+                      const KeyboardInsetSpacer(extra: 28),
+                    ],
                   ),
                 ),
               ),

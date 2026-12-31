@@ -3,7 +3,7 @@ import 'package:photo_manager/photo_manager.dart';
 
 import '../../shared/widgets/asset_thumbnail.dart';
 
-/// 基于 photo_manager 的轻量相册选择器弹窗（供 Dry-Run 与参考样图复用，避免额外插件）。
+/// 基于 photo_manager 的分页相册选择器（支持 3000+ 大相册滚动懒加载）。
 Future<List<AssetEntity>> showGalleryAssetPicker({
   required BuildContext context,
   required int maxSelection,
@@ -32,7 +32,8 @@ Future<List<AssetEntity>> showGalleryAssetPicker({
   );
   if (paths.isEmpty) return const [];
   final recent = paths.firstWhere((e) => e.isAll, orElse: () => paths.first);
-  final assets = await recent.getAssetListPaged(page: 0, size: 120);
+  final total = await recent.assetCountAsync;
+  final firstPage = await recent.getAssetListPaged(page: 0, size: 120);
   if (!context.mounted) return const [];
 
   final picked = await showModalBottomSheet<List<AssetEntity>>(
@@ -41,7 +42,9 @@ Future<List<AssetEntity>> showGalleryAssetPicker({
     showDragHandle: true,
     builder: (ctx) => _GalleryPickerSheet(
       title: title,
-      assets: assets,
+      album: recent,
+      totalCount: total,
+      initialAssets: firstPage,
       maxSelection: maxSelection,
     ),
   );
@@ -51,12 +54,16 @@ Future<List<AssetEntity>> showGalleryAssetPicker({
 class _GalleryPickerSheet extends StatefulWidget {
   const _GalleryPickerSheet({
     required this.title,
-    required this.assets,
+    required this.album,
+    required this.totalCount,
+    required this.initialAssets,
     required this.maxSelection,
   });
 
   final String title;
-  final List<AssetEntity> assets;
+  final AssetPathEntity album;
+  final int totalCount;
+  final List<AssetEntity> initialAssets;
   final int maxSelection;
 
   @override
@@ -64,12 +71,54 @@ class _GalleryPickerSheet extends StatefulWidget {
 }
 
 class _GalleryPickerSheetState extends State<_GalleryPickerSheet> {
+  static const int _pageSize = 120;
   final List<AssetEntity> _selected = [];
+  late final List<AssetEntity> _assets = List.from(widget.initialAssets);
+  final ScrollController _scrollController = ScrollController();
+  int _nextPage = 1;
+  bool _loadingMore = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScroll);
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (_loadingMore || _assets.length >= widget.totalCount) return;
+    if (_scrollController.position.pixels >=
+        _scrollController.position.maxScrollExtent - 360) {
+      _loadNextPage();
+    }
+  }
+
+  Future<void> _loadNextPage() async {
+    setState(() => _loadingMore = true);
+    try {
+      final pageItems = await widget.album.getAssetListPaged(
+        page: _nextPage,
+        size: _pageSize,
+      );
+      if (!mounted) return;
+      setState(() {
+        _assets.addAll(pageItems);
+        _nextPage++;
+      });
+    } finally {
+      if (mounted) setState(() => _loadingMore = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final height = MediaQuery.sizeOf(context).height * 0.72;
+    final height = MediaQuery.sizeOf(context).height * 0.76;
     return SafeArea(
       child: SizedBox(
         height: height,
@@ -82,6 +131,8 @@ class _GalleryPickerSheetState extends State<_GalleryPickerSheet> {
                   Expanded(
                     child: Text(
                       widget.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
                             fontWeight: FontWeight.w700,
                           ),
@@ -91,22 +142,33 @@ class _GalleryPickerSheetState extends State<_GalleryPickerSheet> {
                     onPressed: _selected.isEmpty
                         ? null
                         : () => Navigator.of(context).pop(_selected),
-                    child: Text('确定 (${_selected.length}/${widget.maxSelection})'),
+                    child: Text(
+                      '确定 (${_selected.length}/${widget.maxSelection})',
+                    ),
                   ),
                 ],
               ),
             ),
             Expanded(
               child: GridView.builder(
+                controller: _scrollController,
                 padding: const EdgeInsets.all(8),
                 gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: 4,
                   crossAxisSpacing: 4,
                   mainAxisSpacing: 4,
                 ),
-                itemCount: widget.assets.length,
+                itemCount: _assets.length + (_loadingMore ? 4 : 0),
                 itemBuilder: (context, index) {
-                  final asset = widget.assets[index];
+                  if (index >= _assets.length) {
+                    return DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainer,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    );
+                  }
+                  final asset = _assets[index];
                   final selectedIndex =
                       _selected.indexWhere((e) => e.id == asset.id);
                   final isSelected = selectedIndex != -1;

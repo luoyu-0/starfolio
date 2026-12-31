@@ -1,10 +1,11 @@
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/theme/app_theme.dart';
 
-/// 液态玻璃全局背景画布：柔和多层环境光晕，为悬浮玻璃提供细腻通透的折射基底。
+/// 液态玻璃全局背景画布：柔和多层环境光晕 + 状态栏亮度适配 + RepaintBoundary 纹理缓存。
 class LiquidGlassBackground extends StatelessWidget {
   const LiquidGlassBackground({super.key, required this.child});
 
@@ -13,33 +14,55 @@ class LiquidGlassBackground extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final g = StarfolioGlassTheme.of(context);
-    return DecoratedBox(
-      decoration: BoxDecoration(color: g.backgroundBase),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          Positioned(
-            top: -120,
-            left: -80,
-            child: _AmbientGlow(size: 360, color: g.ambientColors[0]),
-          ),
-          Positioned(
-            top: 80,
-            right: -110,
-            child: _AmbientGlow(size: 340, color: g.ambientColors[1]),
-          ),
-          Positioned(
-            bottom: -90,
-            left: -60,
-            child: _AmbientGlow(size: 360, color: g.ambientColors[2]),
-          ),
-          Positioned(
-            bottom: -60,
-            right: -60,
-            child: _AmbientGlow(size: 300, color: g.ambientColors[3]),
-          ),
-          child,
-        ],
+    final overlayStyle = g.isDark
+        ? SystemUiOverlayStyle.light.copyWith(
+            statusBarColor: Colors.transparent,
+            systemNavigationBarColor: Colors.transparent,
+            systemNavigationBarIconBrightness: Brightness.light,
+          )
+        : SystemUiOverlayStyle.dark.copyWith(
+            statusBarColor: Colors.transparent,
+            systemNavigationBarColor: Colors.transparent,
+            systemNavigationBarIconBrightness: Brightness.dark,
+          );
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: overlayStyle,
+      child: DecoratedBox(
+        decoration: BoxDecoration(color: g.backgroundBase),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            RepaintBoundary(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Positioned(
+                    top: -120,
+                    left: -80,
+                    child: _AmbientGlow(size: 360, color: g.ambientColors[0]),
+                  ),
+                  Positioned(
+                    top: 80,
+                    right: -110,
+                    child: _AmbientGlow(size: 340, color: g.ambientColors[1]),
+                  ),
+                  Positioned(
+                    bottom: -90,
+                    left: -60,
+                    child: _AmbientGlow(size: 360, color: g.ambientColors[2]),
+                  ),
+                  Positioned(
+                    bottom: -60,
+                    right: -60,
+                    child: _AmbientGlow(size: 300, color: g.ambientColors[3]),
+                  ),
+                ],
+              ),
+            ),
+            child,
+          ],
+        ),
       ),
     );
   }
@@ -76,7 +99,7 @@ class LiquidGlassSurface extends StatelessWidget {
     required this.child,
     this.borderRadius = const BorderRadius.all(Radius.circular(24)),
     this.padding,
-    this.blurSigma = 22.0,
+    this.blurSigma = 16.0,
     this.enableBlur = true,
   });
 
@@ -104,8 +127,8 @@ class LiquidGlassSurface extends StatelessWidget {
         boxShadow: [
           BoxShadow(
             color: g.glassShadowColor,
-            blurRadius: 24,
-            offset: const Offset(0, 10),
+            blurRadius: 20,
+            offset: const Offset(0, 8),
           ),
         ],
       ),
@@ -164,6 +187,23 @@ class GlassSurfaceCard extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: onTap != null ? InkWell(onTap: onTap, child: body) : body,
       ),
+    );
+  }
+}
+
+/// 隔离式软键盘底部避让占位组件：避免 `viewInsets.bottom` 动画期间重建整个父表单树。
+class KeyboardInsetSpacer extends StatelessWidget {
+  const KeyboardInsetSpacer({super.key, this.extra = 0});
+
+  final double extra;
+
+  @override
+  Widget build(BuildContext context) {
+    return Builder(
+      builder: (innerCtx) {
+        final inset = MediaQuery.viewInsetsOf(innerCtx).bottom;
+        return SizedBox(height: inset + extra);
+      },
     );
   }
 }

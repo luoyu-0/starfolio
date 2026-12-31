@@ -128,118 +128,117 @@ class _DuplicatesPageState extends ConsumerState<DuplicatesPage> {
   Widget build(BuildContext context) {
     final groupsAsync = ref.watch(duplicateGroupsProvider);
 
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      body: LiquidGlassBackground(
-        child: Scaffold(
-          backgroundColor: Colors.transparent,
-          appBar: AppBar(
-            title: const Text('重复与相似'),
-            actions: [
-              TextButton.icon(
-                onPressed: _rescanning ? null : _rescan,
-                icon: _rescanning
-                    ? const SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.refresh_rounded, size: 18),
-                label: const Text('重算'),
-              ),
-              const SizedBox(width: 6),
-            ],
-          ),
-          body: SafeArea(
-            top: false,
-            child: groupsAsync.when(
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (err, _) => EmptyStateView(
-                icon: Icons.error_outline,
-                title: '去重相册加载失败',
-                message: '$err',
-              ),
-              data: (groups) {
-                if (groups.isEmpty) {
-                  return const EmptyStateView(
-                    icon: Icons.verified_outlined,
-                    title: '暂未发现重复或相似照片',
-                    message: '每次扫描新图时都会自动对比文件指纹与画面相似度，发现的重复组会统一汇总到这里。',
-                  );
-                }
-                _ensureDefaultSelection(groups);
-                final selectedTotal = _totalSelectedCount;
-                return Stack(
-                  children: [
-                    ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 108),
-                      itemCount: groups.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 12),
-                      itemBuilder: (context, index) {
-                        final group = groups[index];
-                        final keepId = group.recommendedKeepPhotoId;
-                        final picked = _selectedToDelete[group.groupId] ??
-                            const <String>{};
-                        return _DuplicateGroupCard(
-                          group: group,
-                          recommendedKeepId: keepId,
-                          selectedDeleteIds: picked,
-                          onTogglePhoto: (photoId) {
-                            setState(() {
-                              final set = _selectedToDelete.putIfAbsent(
-                                group.groupId,
-                                () => <String>{},
-                              );
-                              if (set.contains(photoId)) {
-                                set.remove(photoId);
-                              } else {
-                                set.add(photoId);
-                              }
-                            });
-                          },
-                          onIgnore: () => _ignoreGroup(group.groupId),
-                        );
-                      },
-                    ),
-                    Positioned(
-                      left: 16,
-                      right: 16,
-                      bottom: 16,
-                      child: LiquidGlassSurface(
-                        borderRadius: BorderRadius.circular(22),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 10,
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                selectedTotal > 0
-                                    ? '已选 $selectedTotal 张待清理副本'
-                                    : '点选你想删除的照片副本',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .bodySmall
-                                    ?.copyWith(fontWeight: FontWeight.w600),
-                              ),
+    return LiquidGlassBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          title: const Text('重复与相似'),
+          actions: [
+            TextButton.icon(
+              onPressed: _rescanning ? null : _rescan,
+              icon: _rescanning
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.refresh_rounded, size: 18),
+              label: const Text('重算'),
+            ),
+            const SizedBox(width: 6),
+          ],
+        ),
+        body: SafeArea(
+          top: false,
+          child: groupsAsync.when(
+            skipLoadingOnReload: true,
+            skipLoadingOnRefresh: true,
+            loading: () => const Center(child: CircularProgressIndicator()),
+            error: (err, _) => EmptyStateView(
+              icon: Icons.error_outline,
+              title: '去重相册加载失败',
+              message: '$err',
+            ),
+            data: (groups) {
+              if (groups.isEmpty) {
+                return const EmptyStateView(
+                  icon: Icons.verified_outlined,
+                  title: '暂未发现重复或相似照片',
+                  message: '每次扫描新图时都会自动对比文件指纹与画面相似度，发现的重复组会统一汇总到这里。',
+                );
+              }
+              _ensureDefaultSelection(groups);
+              final selectedTotal = _totalSelectedCount;
+              return Stack(
+                children: [
+                  ListView.separated(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 108),
+                    itemCount: groups.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 12),
+                    itemBuilder: (context, index) {
+                      final group = groups[index];
+                      final keepId = group.recommendedKeepPhotoId;
+                      final picked = _selectedToDelete[group.groupId] ??
+                          const <String>{};
+                      return _DuplicateGroupCard(
+                        group: group,
+                        recommendedKeepId: keepId,
+                        selectedDeleteIds: picked,
+                        onTogglePhoto: (photoId) {
+                          setState(() {
+                            final set = _selectedToDelete.putIfAbsent(
+                              group.groupId,
+                              () => <String>{},
+                            );
+                            if (set.contains(photoId)) {
+                              set.remove(photoId);
+                            } else {
+                              set.add(photoId);
+                            }
+                          });
+                        },
+                        onIgnore: () => _ignoreGroup(group.groupId),
+                      );
+                    },
+                  ),
+                  Positioned(
+                    left: 16,
+                    right: 16,
+                    bottom: 16,
+                    child: LiquidGlassSurface(
+                      borderRadius: BorderRadius.circular(22),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              selectedTotal > 0
+                                  ? '已选 $selectedTotal 张待清理副本'
+                                  : '点选你想删除的照片副本',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(fontWeight: FontWeight.w600),
                             ),
-                            FilledButton.icon(
-                              onPressed: (selectedTotal == 0 || _deleting)
-                                  ? null
-                                  : () => _deleteSelected(groups),
-                              icon: const Icon(Icons.delete_outline_rounded,
-                                  size: 18),
-                              label: Text(_deleting ? '删除中…' : '删除所选'),
-                            ),
-                          ],
-                        ),
+                          ),
+                          FilledButton.icon(
+                            onPressed: (selectedTotal == 0 || _deleting)
+                                ? null
+                                : () => _deleteSelected(groups),
+                            icon: const Icon(Icons.delete_outline_rounded,
+                                size: 18),
+                            label: Text(_deleting ? '删除中…' : '删除所选'),
+                          ),
+                        ],
                       ),
                     ),
-                  ],
-                );
-              },
-            ),
+                  ),
+                ],
+              );
+            },
           ),
         ),
       ),
@@ -265,8 +264,7 @@ class _DuplicateGroupCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final badgeColor =
-        group.isExact ? scheme.error : const Color(0xFFD97706);
+    final badgeColor = group.isExact ? scheme.error : const Color(0xFFD97706);
     final label = group.isExact
         ? '完全相同'
         : '极其接近${group.similarityPercent != null ? ' · 相似度 ${group.similarityPercent}%' : ''}';
@@ -279,8 +277,7 @@ class _DuplicateGroupCard extends StatelessWidget {
           Row(
             children: [
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
                   color: badgeColor.withValues(alpha: 0.14),
                   borderRadius: BorderRadius.circular(99),

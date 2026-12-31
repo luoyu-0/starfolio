@@ -16,17 +16,30 @@ class SettingsPage extends ConsumerStatefulWidget {
   ConsumerState<SettingsPage> createState() => _SettingsPageState();
 }
 
-class _SettingsPageState extends ConsumerState<SettingsPage> {
+class _SettingsPageState extends ConsumerState<SettingsPage>
+    with AutomaticKeepAliveClientMixin {
   static const _namingPresets = <(String, String)>[
     ('日期_分类_标题', '{YYYYMMDD}_{分类}_{AI标题}'),
     ('分类_标题', '{分类}_{AI标题}'),
     ('极简标题', '{AI标题}'),
   ];
 
+  static const _primaryModelPresets = <(String, String)>[
+    ('qwen3-vl-flash', '推荐 · 极速高性价比'),
+    ('qwen3-vl-plus', '高精度均衡'),
+    ('qwen-vl-max', '旗舰视觉理解'),
+    ('qwen-vl-plus', '经典兼容版本'),
+  ];
+
+  static const _secondaryModelPresets = <(String, String)>[
+    ('qwen3-vl-plus', '推荐 · 样图对比复判'),
+    ('qwen-vl-max', '旗舰复判精度'),
+    ('qwen3-vl-flash', '极速省流复判'),
+  ];
+
   final _apiKeyController = TextEditingController();
   final _baseUrlController = TextEditingController();
-  final _primaryModelController = TextEditingController();
-  final _secondaryModelController = TextEditingController();
+  final _templateController = TextEditingController();
   final _budgetController = TextEditingController();
 
   bool _obscureApiKey = true;
@@ -34,15 +47,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   String? _testMessage;
   bool _testOk = false;
   bool _apiAdvancedOpen = false;
+  bool _customTemplateOpen = false;
   bool _classifyAdvancedOpen = false;
   bool _syncedFromSettings = false;
+
+  @override
+  bool get wantKeepAlive => true;
 
   @override
   void dispose() {
     _apiKeyController.dispose();
     _baseUrlController.dispose();
-    _primaryModelController.dispose();
-    _secondaryModelController.dispose();
+    _templateController.dispose();
     _budgetController.dispose();
     super.dispose();
   }
@@ -51,14 +67,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     if (_syncedFromSettings) return;
     _apiKeyController.text = s.apiKey;
     _baseUrlController.text = s.baseUrl;
-    _primaryModelController.text = s.primaryModel;
-    _secondaryModelController.text = s.secondaryModel;
+    _templateController.text = s.namingTemplate;
     _budgetController.text =
         s.budgetLimitCny > 0 ? s.budgetLimitCny.toString() : '';
+    final isPreset = _namingPresets.any((e) => e.$2 == s.namingTemplate);
+    _customTemplateOpen = !isPreset;
     _syncedFromSettings = true;
   }
 
   Future<void> _testAndSaveApi() async {
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _testingConnection = true;
       _testMessage = null;
@@ -68,26 +86,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final baseUrl = _baseUrlController.text.trim().isEmpty
         ? AppDefaults.defaultBaseUrl
         : _baseUrlController.text.trim();
-    final primaryModel = _primaryModelController.text.trim().isEmpty
-        ? AppDefaults.defaultPrimaryModel
-        : _primaryModelController.text.trim();
-    final secondaryModel = _secondaryModelController.text.trim().isEmpty
-        ? AppDefaults.defaultSecondaryModel
-        : _secondaryModelController.text.trim();
 
     await ref.read(settingsProvider.notifier).update(
-          current.copyWith(
-            apiKey: apiKey,
-            baseUrl: baseUrl,
-            primaryModel: primaryModel,
-            secondaryModel: secondaryModel,
-          ),
+          current.copyWith(apiKey: apiKey, baseUrl: baseUrl),
         );
 
     final result = await ref.read(bailianApiClientProvider).testConnection(
           baseUrl: baseUrl,
           apiKey: apiKey,
-          model: primaryModel,
+          model: current.primaryModel,
         );
     if (!mounted) return;
     setState(() {
@@ -95,6 +102,76 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       _testOk = result.ok;
       _testMessage = result.message;
     });
+  }
+
+  /// 图2需求：统一液态玻璃风格的模型选择弹窗（预设下拉 + 自定义输入）。
+  Future<void> _pickModel({
+    required String title,
+    required String currentValue,
+    required List<(String, String)> presets,
+    required ValueChanged<String> onSelected,
+  }) async {
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          children: [
+            Text(
+              title,
+              style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+            ),
+            const SizedBox(height: 8),
+            for (final (modelId, subtitle) in presets)
+              ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                title: Text(
+                  modelId,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text(subtitle),
+                trailing: modelId == currentValue
+                    ? Icon(
+                        Icons.check_rounded,
+                        color: Theme.of(ctx).colorScheme.primary,
+                      )
+                    : null,
+                onTap: () => Navigator.of(ctx).pop(modelId),
+              ),
+            const Divider(height: 16),
+            ListTile(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+              leading: const Icon(Icons.edit_outlined),
+              title: const Text('自定义模型名称…'),
+              onTap: () => Navigator.of(ctx).pop('__CUSTOM__'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (choice == null || !mounted) return;
+    if (choice == '__CUSTOM__') {
+      final custom = await showDialog<String>(
+        context: context,
+        builder: (_) => _CustomModelDialog(
+          title: title,
+          initialValue: currentValue,
+        ),
+      );
+      if (custom != null && custom.trim().isNotEmpty) {
+        onSelected(custom.trim());
+      }
+      return;
+    }
+    onSelected(choice);
   }
 
   Future<void> _pickExcludedAlbums() async {
@@ -157,104 +234,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }
 
   Future<void> _manageSensitiveKeywords() async {
-    final ctrl = TextEditingController();
-    try {
-      await showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true,
-        showDragHandle: true,
-        builder: (ctx) => Consumer(
-          builder: (ctx, modalRef, _) {
-            final s = modalRef.watch(settingsProvider);
-            return SafeArea(
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  16,
-                  0,
-                  16,
-                  16 + MediaQuery.viewInsetsOf(ctx).bottom,
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      '自定义敏感词',
-                      style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '照片 OCR 命中以下词汇时将拦截在本地，绝不上传云端。',
-                      style: Theme.of(ctx).textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: ctrl,
-                            decoration: const InputDecoration(
-                              hintText: '如：病历、合同、密码',
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        FilledButton(
-                          onPressed: () {
-                            final kw = ctrl.text.trim();
-                            if (kw.isEmpty ||
-                                s.customSensitiveKeywords.contains(kw)) {
-                              return;
-                            }
-                            modalRef.read(settingsProvider.notifier).update(
-                                  s.copyWith(
-                                    customSensitiveKeywords: [
-                                      ...s.customSensitiveKeywords,
-                                      kw,
-                                    ],
-                                  ),
-                                );
-                            ctrl.clear();
-                          },
-                          child: const Text('添加'),
-                        ),
-                      ],
-                    ),
-                    if (s.customSensitiveKeywords.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 6,
-                        children: [
-                          for (final kw in s.customSensitiveKeywords)
-                            InputChip(
-                              label: Text(kw),
-                              onDeleted: () {
-                                final next = List<String>.from(
-                                  s.customSensitiveKeywords,
-                                )..remove(kw);
-                                modalRef
-                                    .read(settingsProvider.notifier)
-                                    .update(
-                                      s.copyWith(customSensitiveKeywords: next),
-                                    );
-                              },
-                            ),
-                        ],
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            );
-          },
-        ),
-      );
-    } finally {
-      ctrl.dispose();
-    }
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => const _SensitiveKeywordsSheet(),
+    );
   }
 
   Future<void> _toggleAutoPhysical(bool enabled) async {
@@ -296,9 +281,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   Future<void> _toggleBackgroundScan(bool enabled) async {
     final current = ref.read(settingsProvider);
-    await ref
-        .read(settingsProvider.notifier)
-        .update(current.copyWith(backgroundScanEnabled: enabled));
+    await ref.read(settingsProvider.notifier).update(
+          current.copyWith(
+            backgroundScanEnabled: enabled,
+            backgroundAutoClassify:
+                enabled ? current.backgroundAutoClassify : false,
+          ),
+        );
     try {
       await ref.read(backgroundSyncServiceProvider).syncSchedule(
             enabled: enabled,
@@ -361,13 +350,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final settings = ref.watch(settingsProvider);
     final stats = ref.watch(libraryStatsProvider).valueOrNull;
     final notifier = ref.read(settingsProvider.notifier);
     final g = StarfolioGlassTheme.of(context);
     final useBottomInset = MediaQuery.sizeOf(context).width < 720;
-    final bottomPad =
-        (useBottomInset ? 104.0 : 32.0) + MediaQuery.viewInsetsOf(context).bottom;
+    final baseBottomPad = useBottomInset ? 104.0 : 32.0;
 
     ref.listen<AppSettings>(settingsProvider, (prev, next) {
       if (prev?.apiKey != next.apiKey && _apiKeyController.text.isEmpty) {
@@ -385,10 +374,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       dateModified: DateTime(2026, 12, 31),
     );
 
+    final isPresetSelected =
+        _namingPresets.any((e) => e.$2 == settings.namingTemplate);
+
     return SafeArea(
       bottom: false,
       child: ListView(
-        padding: EdgeInsets.fromLTRB(16, 12, 16, bottomPad),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
         children: [
           Center(
             child: ConstrainedBox(
@@ -412,7 +404,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   ),
                   const SizedBox(height: 14),
 
-                  // 1. AI 服务连接（1 个 API Key 即可开箱）
+                  // 1. AI 服务连接
                   GlassSurfaceCard(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -544,28 +536,30 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                             ),
                           ),
                           const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: TextField(
-                                  controller: _primaryModelController,
-                                  decoration: const InputDecoration(
-                                    labelText: '主力模型',
-                                    isDense: true,
-                                  ),
-                                ),
+                          _ModelSelectTile(
+                            label: '主力模型',
+                            value: settings.primaryModel,
+                            onTap: () => _pickModel(
+                              title: '选择主力模型',
+                              currentValue: settings.primaryModel,
+                              presets: _primaryModelPresets,
+                              onSelected: (model) => notifier.update(
+                                settings.copyWith(primaryModel: model),
                               ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: TextField(
-                                  controller: _secondaryModelController,
-                                  decoration: const InputDecoration(
-                                    labelText: '复判模型',
-                                    isDense: true,
-                                  ),
-                                ),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          _ModelSelectTile(
+                            label: '复判模型',
+                            value: settings.secondaryModel,
+                            onTap: () => _pickModel(
+                              title: '选择样图复判模型',
+                              currentValue: settings.secondaryModel,
+                              presets: _secondaryModelPresets,
+                              onSelected: (model) => notifier.update(
+                                settings.copyWith(secondaryModel: model),
                               ),
-                            ],
+                            ),
                           ),
                         ],
                       ],
@@ -632,7 +626,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   ),
                   const SizedBox(height: 12),
 
-                  // 3. 整理与命名（含 M2 物理整理与后台扫描）
+                  // 3. 整理与命名（含自定义模板、自动整理模式、后台定时自动分类开关）
                   GlassSurfaceCard(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -652,13 +646,45 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                             for (final (label, tpl) in _namingPresets)
                               ChoiceChip(
                                 label: Text(label),
-                                selected: settings.namingTemplate == tpl,
-                                onSelected: (_) => notifier.update(
-                                  settings.copyWith(namingTemplate: tpl),
-                                ),
+                                selected: !_customTemplateOpen &&
+                                    settings.namingTemplate == tpl,
+                                onSelected: (_) {
+                                  setState(() => _customTemplateOpen = false);
+                                  _templateController.text = tpl;
+                                  notifier.update(
+                                    settings.copyWith(namingTemplate: tpl),
+                                  );
+                                },
                               ),
+                            ChoiceChip(
+                              label: const Text('自定义'),
+                              selected:
+                                  _customTemplateOpen || !isPresetSelected,
+                              onSelected: (_) =>
+                                  setState(() => _customTemplateOpen = true),
+                            ),
                           ],
                         ),
+                        if (_customTemplateOpen || !isPresetSelected) ...[
+                          const SizedBox(height: 10),
+                          TextField(
+                            controller: _templateController,
+                            decoration: const InputDecoration(
+                              labelText: '自定义命名模板',
+                              hintText: '{YYYYMMDD}_{分类}_{AI标题}',
+                              helperText:
+                                  '支持：{YYYYMMDD} {YYYY} {MM} {DD} {分类} {AI标题}',
+                              isDense: true,
+                            ),
+                            onChanged: (v) {
+                              if (v.trim().isNotEmpty) {
+                                notifier.update(
+                                  settings.copyWith(namingTemplate: v.trim()),
+                                );
+                              }
+                            },
+                          ),
+                        ],
                         const SizedBox(height: 8),
                         Container(
                           padding: const EdgeInsets.symmetric(
@@ -684,10 +710,36 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         SwitchListTile(
                           contentPadding: EdgeInsets.zero,
                           title: const Text('高把握度自动物理整理'),
-                          subtitle: const Text('≥ 85% 自动移动改名，可一键撤销'),
+                          subtitle: const Text('≥ 85% 自动处理，全程记录可撤销'),
                           value: settings.autoPhysicalOrganize,
                           onChanged: _toggleAutoPhysical,
                         ),
+                        if (settings.autoPhysicalOrganize) ...[
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: [
+                                for (final mode in const [
+                                  PhysicalActionType.moveAndRename,
+                                  PhysicalActionType.move,
+                                  PhysicalActionType.rename,
+                                ])
+                                  ChoiceChip(
+                                    label: Text(PhysicalActionType.label(mode)),
+                                    selected:
+                                        settings.physicalActionMode == mode,
+                                    onSelected: (_) => notifier.update(
+                                      settings.copyWith(
+                                        physicalActionMode: mode,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
                         SwitchListTile(
                           contentPadding: EdgeInsets.zero,
                           title: const Text('相机目录仅虚拟分类'),
@@ -711,10 +763,20 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         SwitchListTile(
                           contentPadding: EdgeInsets.zero,
                           title: const Text('充电 + Wi-Fi 定时扫描'),
-                          subtitle: const Text('仅扫描入「待归类」与查重，不自动扣费'),
+                          subtitle: const Text('自动将新图扫入「待归类」并查重'),
                           value: settings.backgroundScanEnabled,
                           onChanged: _toggleBackgroundScan,
                         ),
+                        if (settings.backgroundScanEnabled)
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('后台同时自动 AI 分类'),
+                            subtitle: const Text('每轮最多处理 20 张，受隐私与预算保护'),
+                            value: settings.backgroundAutoClassify,
+                            onChanged: (v) => notifier.update(
+                              settings.copyWith(backgroundAutoClassify: v),
+                            ),
+                          ),
                         const Divider(height: 16),
                         InkWell(
                           borderRadius: BorderRadius.circular(10),
@@ -876,11 +938,229 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       ],
                     ),
                   ),
+                  KeyboardInsetSpacer(extra: baseBottomPad),
                 ],
               ),
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _ModelSelectTile extends StatelessWidget {
+  const _ModelSelectTile({
+    required this.label,
+    required this.value,
+    required this.onTap,
+  });
+
+  final String label;
+  final String value;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final g = StarfolioGlassTheme.of(context);
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          decoration: BoxDecoration(
+            color: g.isDark
+                ? const Color(0x14FFFFFF)
+                : const Color(0xB8FFFFFF),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: scheme.outline),
+          ),
+          child: Row(
+            children: [
+              Text(
+                label,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.end,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Icon(
+                Icons.keyboard_arrow_down_rounded,
+                size: 20,
+                color: scheme.onSurfaceVariant,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CustomModelDialog extends StatefulWidget {
+  const _CustomModelDialog({
+    required this.title,
+    required this.initialValue,
+  });
+
+  final String title;
+  final String initialValue;
+
+  @override
+  State<_CustomModelDialog> createState() => _CustomModelDialogState();
+}
+
+class _CustomModelDialogState extends State<_CustomModelDialog> {
+  late final TextEditingController _ctrl =
+      TextEditingController(text: widget.initialValue);
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        controller: _ctrl,
+        autofocus: true,
+        decoration: const InputDecoration(
+          labelText: '模型名称',
+          hintText: '如 qwen3-vl-flash',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_ctrl.text.trim()),
+          child: const Text('确定'),
+        ),
+      ],
+    );
+  }
+}
+
+/// 独立 StatefulWidget 弹窗，确保 TextEditingController 在关闭动画完成后安全 dispose，避免 `_dependents.isEmpty` 报错。
+class _SensitiveKeywordsSheet extends ConsumerStatefulWidget {
+  const _SensitiveKeywordsSheet();
+
+  @override
+  ConsumerState<_SensitiveKeywordsSheet> createState() =>
+      _SensitiveKeywordsSheetState();
+}
+
+class _SensitiveKeywordsSheetState
+    extends ConsumerState<_SensitiveKeywordsSheet> {
+  final _ctrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = ref.watch(settingsProvider);
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          16,
+          0,
+          16,
+          16 + MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '自定义敏感词',
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '照片 OCR 命中以下词汇时将拦截在本地，绝不上传云端。',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _ctrl,
+                    decoration: const InputDecoration(
+                      hintText: '如：病历、合同、密码',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: () {
+                    final kw = _ctrl.text.trim();
+                    if (kw.isEmpty || s.customSensitiveKeywords.contains(kw)) {
+                      return;
+                    }
+                    ref.read(settingsProvider.notifier).update(
+                          s.copyWith(
+                            customSensitiveKeywords: [
+                              ...s.customSensitiveKeywords,
+                              kw,
+                            ],
+                          ),
+                        );
+                    _ctrl.clear();
+                  },
+                  child: const Text('添加'),
+                ),
+              ],
+            ),
+            if (s.customSensitiveKeywords.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final kw in s.customSensitiveKeywords)
+                    InputChip(
+                      label: Text(kw),
+                      onDeleted: () {
+                        final next = List<String>.from(
+                          s.customSensitiveKeywords,
+                        )..remove(kw);
+                        ref.read(settingsProvider.notifier).update(
+                              s.copyWith(customSensitiveKeywords: next),
+                            );
+                      },
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

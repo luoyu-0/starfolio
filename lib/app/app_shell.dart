@@ -17,30 +17,59 @@ class AppShell extends ConsumerStatefulWidget {
 }
 
 class _AppShellState extends ConsumerState<AppShell> {
+  final PageController _pageController = PageController();
   int _selectedIndex = 0;
 
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
   void _navigateTo(int index) {
+    final target = index.clamp(0, _navItems.length - 1);
+    if (_selectedIndex == target) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _selectedIndex = target);
+    if (_pageController.hasClients) {
+      _pageController.animateToPage(
+        target,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  void _onPageChanged(int index) {
     if (_selectedIndex == index) return;
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _selectedIndex = index);
   }
 
   @override
   Widget build(BuildContext context) {
-    final stats = ref.watch(libraryStatsProvider).valueOrNull;
-    final inboxCount = stats?.inboxCount ?? 0;
+    final inboxCount = ref.watch(
+      libraryStatsProvider.select((a) => a.valueOrNull?.inboxCount ?? 0),
+    );
     final width = MediaQuery.sizeOf(context).width;
     final useRail = width >= 720;
 
-    final pages = [
-      AlbumsPage(onNavigateTab: _navigateTo),
-      InboxPage(onNavigateTab: _navigateTo),
-      const RulesPage(),
-      const SettingsPage(),
-    ];
+    final pageView = PageView(
+      controller: _pageController,
+      physics: const PageScrollPhysics(),
+      onPageChanged: _onPageChanged,
+      children: [
+        AlbumsPage(onNavigateTab: _navigateTo),
+        InboxPage(onNavigateTab: _navigateTo),
+        const RulesPage(),
+        const SettingsPage(),
+      ],
+    );
 
     if (useRail) {
       return Scaffold(
         backgroundColor: Colors.transparent,
+        resizeToAvoidBottomInset: false,
         body: LiquidGlassBackground(
           child: Row(
             children: [
@@ -55,12 +84,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                   ),
                 ),
               ),
-              Expanded(
-                child: IndexedStack(
-                  index: _selectedIndex,
-                  children: pages,
-                ),
-              ),
+              Expanded(child: pageView),
             ],
           ),
         ),
@@ -69,15 +93,11 @@ class _AppShellState extends ConsumerState<AppShell> {
 
     return Scaffold(
       backgroundColor: Colors.transparent,
+      resizeToAvoidBottomInset: false,
       body: LiquidGlassBackground(
         child: Stack(
           children: [
-            Positioned.fill(
-              child: IndexedStack(
-                index: _selectedIndex,
-                children: pages,
-              ),
-            ),
+            Positioned.fill(child: pageView),
             Positioned(
               left: 16,
               right: 16,
@@ -86,10 +106,20 @@ class _AppShellState extends ConsumerState<AppShell> {
                 top: false,
                 child: Padding(
                   padding: const EdgeInsets.only(bottom: 12),
-                  child: _FloatingGlassBottomBar(
-                    selectedIndex: _selectedIndex,
-                    inboxCount: inboxCount,
-                    onSelect: _navigateTo,
+                  child: GestureDetector(
+                    onHorizontalDragEnd: (details) {
+                      final v = details.primaryVelocity ?? 0;
+                      if (v < -180 && _selectedIndex < _navItems.length - 1) {
+                        _navigateTo(_selectedIndex + 1);
+                      } else if (v > 180 && _selectedIndex > 0) {
+                        _navigateTo(_selectedIndex - 1);
+                      }
+                    },
+                    child: _FloatingGlassBottomBar(
+                      selectedIndex: _selectedIndex,
+                      inboxCount: inboxCount,
+                      onSelect: _navigateTo,
+                    ),
                   ),
                 ),
               ),

@@ -22,10 +22,14 @@ class InboxPage extends ConsumerStatefulWidget {
   ConsumerState<InboxPage> createState() => _InboxPageState();
 }
 
-class _InboxPageState extends ConsumerState<InboxPage> {
+class _InboxPageState extends ConsumerState<InboxPage>
+    with AutomaticKeepAliveClientMixin {
   _InboxFilter _filter = _InboxFilter.all;
   final TextEditingController _titleController = TextEditingController();
   String? _editingPhotoId;
+
+  @override
+  bool get wantKeepAlive => true;
 
   @override
   void dispose() {
@@ -123,6 +127,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     ref.watch(dataRevisionProvider);
     final threshold = ref.watch(
       settingsProvider.select((s) => s.confidenceThreshold),
@@ -135,8 +140,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
             ? false
             : null;
     final useBottomInset = MediaQuery.sizeOf(context).width < 720;
-    final bottomPad = (useBottomInset ? 102.0 : 28.0) +
-        MediaQuery.viewInsetsOf(context).bottom;
+    final baseBottomPad = useBottomInset ? 102.0 : 28.0;
 
     return SafeArea(
       bottom: false,
@@ -238,11 +242,14 @@ class _InboxPageState extends ConsumerState<InboxPage> {
                 )
               else
                 SliverPadding(
-                  padding: EdgeInsets.fromLTRB(16, 4, 16, bottomPad),
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
                   sliver: SliverToBoxAdapter(
                     child: _buildReviewCard(context, items.first, allCats),
                   ),
                 ),
+              SliverToBoxAdapter(
+                child: KeyboardInsetSpacer(extra: baseBottomPad),
+              ),
             ],
           );
         },
@@ -372,6 +379,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
     return LiquidGlassSurface(
       borderRadius: BorderRadius.circular(26),
       padding: const EdgeInsets.all(16),
+      blurSigma: 14,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

@@ -1,13 +1,18 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../app/providers.dart';
 import '../../core/constants/system_categories.dart';
+import '../../data/database/app_database.dart';
 import '../../data/models/domain_models.dart';
 import '../../data/services/native_file_ops_service.dart';
 import '../../shared/widgets/asset_thumbnail.dart';
 import '../../shared/widgets/liquid_glass.dart';
 import '../../shared/widgets/section_card.dart';
+import '../pipeline/classification_pipeline.dart';
+import '../rules/gallery_picker_dialog.dart';
 import 'photo_detail_page.dart';
 
 class CategoryPhotosPage extends ConsumerStatefulWidget {
@@ -36,6 +41,8 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
   final Set<String> _selectedIds = {};
 
   bool get _selectionMode => _selectedIds.isNotEmpty;
+  bool get _isUncategorized =>
+      widget.categoryId == SystemCategories.uncategorized;
 
   @override
   void initState() {
@@ -75,6 +82,67 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
     );
     if (!mounted) return;
     ref.read(dataRevisionProvider.notifier).state++;
+    await _loadPhotos();
+  }
+
+  /// 支持用户手动从设备相册选择照片移入当前相册（标记人工覆盖，不被重跑覆盖）。
+  Future<void> _manualAddPhotos() async {
+    final assets = await showGalleryAssetPicker(
+      context: context,
+      maxSelection: 50,
+      title: '添加照片到「${widget.categoryName}」',
+    );
+    if (assets.isEmpty || !mounted) return;
+
+    final db = ref.read(appDatabaseProvider);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final photoIds = <String>[];
+    for (final asset in assets) {
+      final existing = await db.getPhotoByMediaStoreId(asset.id);
+      final photoId = existing?.id ?? const Uuid().v4();
+      final file = await asset.file;
+      final fileSize = (file != null && await file.exists())
+          ? await file.length()
+          : (existing?.fileSize ?? 0);
+      final dateModifiedMs = asset.modifiedDateTime.millisecondsSinceEpoch;
+      final dateTakenMs = asset.createDateTime.millisecondsSinceEpoch;
+      final displayName = asset.title?.trim().isNotEmpty == true
+          ? asset.title!.trim()
+          : '${asset.id}.jpg';
+
+      await db.upsertPhoto(
+        PhotosCompanion.insert(
+          id: photoId,
+          mediaStoreId: asset.id,
+          contentUri: Value(file?.path ?? existing?.contentUri ?? ''),
+          relativePath: Value(asset.relativePath ?? existing?.relativePath ?? ''),
+          displayName: displayName,
+          fileHash: Value(existing?.fileHash ?? ''),
+          perceptualHash: Value(existing?.perceptualHash ?? ''),
+          fileSize: Value(fileSize),
+          dateTaken: Value(dateTakenMs > 0 ? dateTakenMs : existing?.dateTaken),
+          dateModified: dateModifiedMs,
+          width: Value(asset.width),
+          height: Value(asset.height),
+          mimeType: Value(asset.mimeType ?? 'image/jpeg'),
+          status: const Value(PhotoStatus.classified),
+          updatedAt: now,
+        ),
+      );
+      photoIds.add(photoId);
+    }
+
+    await db.manualOverrideCategory(
+      photoIds: photoIds,
+      categoryId: widget.categoryId,
+    );
+    ref.read(dataRevisionProvider.notifier).state++;
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('已将 ${photoIds.length} 张照片移入「${widget.categoryName}」'),
+      ),
+    );
     await _loadPhotos();
   }
 
@@ -271,133 +339,152 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
             ? 4
             : 3;
 
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      body: LiquidGlassBackground(
-        child: Scaffold(
-          backgroundColor: Colors.transparent,
-          appBar: AppBar(
-            leading: _selectionMode
-                ? IconButton(
-                    tooltip: '取消多选',
-                    onPressed: () => setState(() => _selectedIds.clear()),
-                    icon: const Icon(Icons.close_rounded),
-                  )
-                : null,
-            title: Text(
-              _selectionMode
-                  ? '已选 ${_selectedIds.length} 张'
-                  : widget.categoryName,
-            ),
-            actions: [
-              if (_selectionMode && !widget.isSystem)
-                TextButton(
-                  onPressed: _organizing ? null : _batchPhysicalOrganize,
-                  child: Text(_organizing ? '整理中…' : '物理整理'),
-                ),
-              if (_selectionMode)
-                Padding(
-                  padding: const EdgeInsets.only(right: 10),
-                  child: FilledButton(
-                    onPressed: _batchMoveCategory,
-                    child: const Text('改分类'),
-                  ),
-                ),
-            ],
+    return LiquidGlassBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          leading: _selectionMode
+              ? IconButton(
+                  tooltip: '取消多选',
+                  onPressed: () => setState(() => _selectedIds.clear()),
+                  icon: const Icon(Icons.close_rounded),
+                )
+              : null,
+          title: Text(
+            _selectionMode
+                ? '已选 ${_selectedIds.length} 张'
+                : widget.categoryName,
           ),
-          body: SafeArea(
-            top: false,
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : _error != null
-                    ? EmptyStateView(
-                        icon: Icons.error_outline,
-                        title: '加载失败',
-                        message: _error!,
-                        action: FilledButton(
-                          onPressed: _loadPhotos,
-                          child: const Text('重试'),
-                        ),
-                      )
-                    : (_photos == null || _photos!.isEmpty)
-                        ? const EmptyStateView(
-                            icon: Icons.photo_outlined,
-                            title: '此相簿暂无照片',
-                            message: '扫描新图或完成整理后，对应照片会显示在这里。',
-                          )
-                        : Column(
-                            children: [
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  16,
-                                  0,
-                                  16,
-                                  8,
-                                ),
-                                child: Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: Text(
-                                    '共 ${_photos!.length} 张 · 长按可多选改分类或物理整理原文件',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .labelSmall
-                                        ?.copyWith(
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .onSurfaceVariant,
-                                        ),
+          actions: [
+            if (!_selectionMode && !widget.isSystem)
+              TextButton.icon(
+                onPressed: _manualAddPhotos,
+                icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
+                label: const Text('添加'),
+              ),
+            if (!_selectionMode && _isUncategorized)
+              TextButton.icon(
+                onPressed: () {
+                  ref
+                      .read(classificationPipelineProvider.notifier)
+                      .startOrResumeClassification();
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('已开始从「待归类」调用百炼 API 自动分类')),
+                  );
+                },
+                icon: const Icon(Icons.auto_awesome_outlined, size: 18),
+                label: const Text('AI 分类'),
+              ),
+            if (_selectionMode && !widget.isSystem)
+              TextButton(
+                onPressed: _organizing ? null : _batchPhysicalOrganize,
+                child: Text(_organizing ? '整理中…' : '物理整理'),
+              ),
+            if (_selectionMode)
+              Padding(
+                padding: const EdgeInsets.only(right: 10),
+                child: FilledButton(
+                  onPressed: _batchMoveCategory,
+                  child: const Text('改分类'),
+                ),
+              ),
+          ],
+        ),
+        body: SafeArea(
+          top: false,
+          child: _loading
+              ? const Center(child: CircularProgressIndicator())
+              : _error != null
+                  ? EmptyStateView(
+                      icon: Icons.error_outline,
+                      title: '加载失败',
+                      message: _error!,
+                      action: FilledButton(
+                        onPressed: _loadPhotos,
+                        child: const Text('重试'),
+                      ),
+                    )
+                  : (_photos == null || _photos!.isEmpty)
+                      ? EmptyStateView(
+                          icon: Icons.photo_outlined,
+                          title: '此相簿暂无照片',
+                          message: widget.isSystem
+                              ? '扫描新图或完成整理后，对应照片会显示在这里。'
+                              : '可以等待 AI 自动归类，或点右上角「添加」手动移入照片。',
+                          action: widget.isSystem
+                              ? null
+                              : FilledButton.icon(
+                                  onPressed: _manualAddPhotos,
+                                  icon: const Icon(
+                                    Icons.add_photo_alternate_outlined,
+                                    size: 18,
                                   ),
+                                  label: const Text('手动添加照片'),
+                                ),
+                        )
+                      : Column(
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  '共 ${_photos!.length} 张 · 长按可多选改分类或物理整理原文件',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .labelSmall
+                                      ?.copyWith(
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onSurfaceVariant,
+                                      ),
                                 ),
                               ),
-                              Expanded(
-                                child: GridView.builder(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    12,
-                                    4,
-                                    12,
-                                    24,
-                                  ),
-                                  gridDelegate:
-                                      SliverGridDelegateWithFixedCrossAxisCount(
-                                    crossAxisCount: crossAxisCount,
-                                    crossAxisSpacing: 8,
-                                    mainAxisSpacing: 8,
-                                    childAspectRatio: 0.84,
-                                  ),
-                                  itemCount: _photos!.length,
-                                  itemBuilder: (context, index) {
-                                    final item = _photos![index];
-                                    final selected =
-                                        _selectedIds.contains(item.photoId);
-                                    return _PhotoGridTile(
-                                      photo: item,
-                                      selected: selected,
-                                      selectionMode: _selectionMode,
-                                      onTap: () {
-                                        if (_selectionMode) {
-                                          setState(() {
-                                            if (selected) {
-                                              _selectedIds.remove(item.photoId);
-                                            } else {
-                                              _selectedIds.add(item.photoId);
-                                            }
-                                          });
-                                        } else {
-                                          _openDetail(item);
-                                        }
-                                      },
-                                      onLongPress: () {
+                            ),
+                            Expanded(
+                              child: GridView.builder(
+                                padding:
+                                    const EdgeInsets.fromLTRB(12, 4, 12, 24),
+                                gridDelegate:
+                                    SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: crossAxisCount,
+                                  crossAxisSpacing: 8,
+                                  mainAxisSpacing: 8,
+                                  childAspectRatio: 0.84,
+                                ),
+                                itemCount: _photos!.length,
+                                itemBuilder: (context, index) {
+                                  final item = _photos![index];
+                                  final selected =
+                                      _selectedIds.contains(item.photoId);
+                                  return _PhotoGridTile(
+                                    photo: item,
+                                    selected: selected,
+                                    selectionMode: _selectionMode,
+                                    onTap: () {
+                                      if (_selectionMode) {
                                         setState(() {
-                                          _selectedIds.add(item.photoId);
+                                          if (selected) {
+                                            _selectedIds.remove(item.photoId);
+                                          } else {
+                                            _selectedIds.add(item.photoId);
+                                          }
                                         });
-                                      },
-                                    );
-                                  },
-                                ),
+                                      } else {
+                                        _openDetail(item);
+                                      }
+                                    },
+                                    onLongPress: () {
+                                      setState(() {
+                                        _selectedIds.add(item.photoId);
+                                      });
+                                    },
+                                  );
+                                },
                               ),
-                            ],
-                          ),
-          ),
+                            ),
+                          ],
+                        ),
         ),
       ),
     );

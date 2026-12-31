@@ -27,12 +27,16 @@ class AlbumsPage extends ConsumerStatefulWidget {
   ConsumerState<AlbumsPage> createState() => _AlbumsPageState();
 }
 
-class _AlbumsPageState extends ConsumerState<AlbumsPage> {
+class _AlbumsPageState extends ConsumerState<AlbumsPage>
+    with AutomaticKeepAliveClientMixin {
   final TextEditingController _searchController = TextEditingController();
   Timer? _debounce;
   String _query = '';
   bool _searching = false;
   List<PhotoWithClassification> _searchHits = const [];
+
+  @override
+  bool get wantKeepAlive => true;
 
   @override
   void dispose() {
@@ -100,15 +104,24 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final summariesAsync = ref.watch(categorySummariesProvider);
     final stats = ref.watch(libraryStatsProvider).valueOrNull;
-    final settings = ref.watch(settingsProvider);
+    final hasApiKey = ref.watch(settingsProvider.select((s) => s.hasApiKey));
     final pipeline = ref.watch(classificationPipelineProvider);
     final g = StarfolioGlassTheme.of(context);
     final useBottomInset = MediaQuery.sizeOf(context).width < 720;
     final bottomPadding = useBottomInset
         ? 112.0 + MediaQuery.paddingOf(context).bottom
         : 32.0;
+
+    // 图1需求：扫描阶段不显示中部“正在扫描新照片…”提示横幅，仅保留右上角处理动画。
+    final showBanner = pipeline.phase == PipelinePhase.running ||
+        pipeline.phase == PipelinePhase.paused ||
+        pipeline.phase == PipelinePhase.budgetExceeded ||
+        pipeline.phase == PipelinePhase.error ||
+        (pipeline.phase == PipelinePhase.completed &&
+            pipeline.statusMessage.isNotEmpty);
 
     return SafeArea(
       bottom: false,
@@ -160,7 +173,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage> {
                         ),
                         LiquidGlassSurface(
                           borderRadius: BorderRadius.circular(99),
-                          blurSigma: 18,
+                          blurSigma: 14,
                           child: Material(
                             type: MaterialType.transparency,
                             child: InkWell(
@@ -179,11 +192,10 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage> {
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    if (pipeline.phase ==
-                                        PipelinePhase.scanning)
+                                    if (pipeline.isBusy)
                                       SizedBox(
-                                        width: 14,
-                                        height: 14,
+                                        width: 15,
+                                        height: 15,
                                         child: CircularProgressIndicator(
                                           strokeWidth: 2,
                                           color: g.accent,
@@ -214,7 +226,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage> {
                     ),
                     const SizedBox(height: 14),
                     _buildSearchCapsule(context),
-                    if (pipeline.phase != PipelinePhase.idle) ...[
+                    if (showBanner) ...[
                       const SizedBox(height: 12),
                       _PipelineBanner(
                         state: pipeline,
@@ -239,10 +251,12 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage> {
               _buildSearchResults(context)
             else
               summariesAsync.when(
+                skipLoadingOnReload: true,
+                skipLoadingOnRefresh: true,
                 data: (summaries) => _buildHomeContent(
                   context,
                   summaries,
-                  hasApiKey: settings.hasApiKey,
+                  hasApiKey: hasApiKey,
                   hasPending: (stats?.pendingCount ?? 0) > 0,
                 ),
                 loading: () => const SliverFillRemaining(
@@ -262,6 +276,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage> {
                 ),
               ),
             SliverToBoxAdapter(child: SizedBox(height: bottomPadding)),
+            const SliverToBoxAdapter(child: KeyboardInsetSpacer()),
           ],
         ),
       ),
@@ -272,7 +287,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage> {
     final scheme = Theme.of(context).colorScheme;
     return LiquidGlassSurface(
       borderRadius: BorderRadius.circular(99),
-      blurSigma: 18,
+      blurSigma: 14,
       padding: const EdgeInsets.symmetric(horizontal: 14),
       child: SizedBox(
         height: 46,
@@ -490,7 +505,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage> {
           if (customList.isEmpty)
             GlassSurfaceCard(
               child: Text(
-                '创建你的第一个分类规则后，新扫描的照片会先进入下方「待归类」，点击整理新图即可自动归入这里。',
+                '创建你的第一个分类规则后，新扫描的照片会先进入下方「待归类」，系统再从「待归类」自动归入这里。',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
@@ -652,7 +667,7 @@ class _OnboardingCard extends StatelessWidget {
           _StepRow(
             index: 3,
             done: hasPending,
-            label: '扫描相册并从「待归类」自动整理',
+            label: '扫描相册并自动归入分类',
             ctaLabel: '开始扫描',
             accent: g.accent,
             fill: g.subtleFill,
@@ -1089,12 +1104,6 @@ class _PipelineBanner extends StatelessWidget {
             spacing: 8,
             runSpacing: 8,
             children: [
-              if (state.phase == PipelinePhase.readyToConfirm)
-                FilledButton.icon(
-                  onPressed: onStartOrResume,
-                  icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                  label: Text('开始整理（${state.totalPending} 张）'),
-                ),
               if (state.phase == PipelinePhase.running)
                 OutlinedButton.icon(
                   onPressed: onPause,

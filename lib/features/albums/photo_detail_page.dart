@@ -6,6 +6,7 @@ import '../../app/providers.dart';
 import '../../core/constants/system_categories.dart';
 import '../../core/utils/naming_formatter.dart';
 import '../../data/models/domain_models.dart';
+import '../../data/services/native_file_ops_service.dart';
 import '../../shared/widgets/asset_thumbnail.dart';
 import '../../shared/widgets/liquid_glass.dart';
 import '../../shared/widgets/section_card.dart';
@@ -22,6 +23,7 @@ class PhotoDetailPage extends ConsumerStatefulWidget {
 class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
   PhotoWithClassification? _photo;
   bool _loading = true;
+  bool _organizing = false;
 
   @override
   void initState() {
@@ -92,85 +94,212 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
     );
   }
 
+  /// 补齐 Side Question 缝隙：单张照片详情页直接支持物理整理（含权限与相机保护）。
+  Future<void> _physicalOrganizeSingle() async {
+    final photo = _photo;
+    if (photo == null) return;
+
+    final nativeOps = ref.read(nativeFileOpsServiceProvider);
+    final hasAccess = await nativeOps.hasAllFilesAccess();
+    if (!mounted) return;
+    if (!hasAccess) {
+      final goGrant = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('需要文件管理权限'),
+          content: const Text(
+            '物理移动或重命名原文件需要开启“所有文件访问权限”。操作全程记录账本，可随时一键撤销。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('暂不'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('去开启'),
+            ),
+          ],
+        ),
+      );
+      if (goGrant == true) await nativeOps.requestAllFilesAccess();
+      return;
+    }
+
+    var settings = ref.read(settingsProvider);
+    final isCamera = NativeFileOpsService.isCameraPath(photo.relativePath) ||
+        NativeFileOpsService.isCameraPath(photo.contentUri);
+    if (isCamera && !settings.cameraRiskConfirmed) {
+      final confirmRisk = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('相机目录保护提示'),
+          content: const Text(
+            '该照片位于 DCIM/Camera。若开启了系统云相册同步，物理移动可能导致云端误判。是否继续？',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('我已了解'),
+            ),
+          ],
+        ),
+      );
+      if (confirmRisk != true || !mounted) return;
+      settings = settings.copyWith(cameraRiskConfirmed: true);
+      await ref.read(settingsProvider.notifier).update(settings);
+    }
+
+    if (!mounted) return;
+    final actionType = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          children: [
+            Text(
+              '物理整理此照片',
+              style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+            ),
+            const SizedBox(height: 8),
+            for (final mode in const [
+              PhysicalActionType.moveAndRename,
+              PhysicalActionType.move,
+              PhysicalActionType.rename,
+            ])
+              ListTile(
+                leading: const Icon(Icons.drive_file_move_outline),
+                title: Text(PhysicalActionType.label(mode)),
+                onTap: () => Navigator.of(ctx).pop(mode),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (actionType == null || !mounted) return;
+
+    setState(() => _organizing = true);
+    try {
+      final cats = await ref.read(allCategoriesWithSystemProvider.future);
+      final summary = await ref
+          .read(physicalOrganizerServiceProvider)
+          .organizePhotos(
+            photos: [photo],
+            categoryMap: {for (final c in cats) c.id: c},
+            actionType: actionType,
+            namingTemplate: settings.namingTemplate,
+            cameraVirtualOnly: settings.cameraVirtualOnly,
+          );
+      ref.read(dataRevisionProvider.notifier).state++;
+      await _load();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            summary.succeeded > 0
+                ? '已完成物理整理（可在设置 → 整理记录中撤销）'
+                : (summary.skippedCamera > 0
+                    ? '已受相机目录保护跳过（可在设置中关闭保护）'
+                    : (summary.errors.isNotEmpty
+                        ? summary.errors.first
+                        : '物理整理未执行')),
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _organizing = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final photo = _photo;
     final settings = ref.watch(settingsProvider);
     final isWide = MediaQuery.sizeOf(context).width >= 800;
 
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      body: LiquidGlassBackground(
-        child: Scaffold(
-          backgroundColor: Colors.transparent,
-          appBar: AppBar(
-            title: Text(photo?.displayTitle ?? '照片详情'),
-            actions: [
-              if (photo != null)
-                TextButton.icon(
-                  onPressed: _changeCategory,
-                  icon: const Icon(Icons.drive_file_move_outline, size: 18),
-                  label: const Text('改分类'),
-                ),
-            ],
-          ),
-          body: SafeArea(
-            top: false,
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : photo == null
-                    ? const EmptyStateView(
-                        icon: Icons.broken_image_outlined,
-                        title: '照片记录不存在',
-                        message: '可能已被系统相册移除。',
-                      )
-                    : isWide
-                        ? Row(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Expanded(
-                                flex: 5,
-                                child: Padding(
-                                  padding: const EdgeInsets.all(16),
-                                  child: _buildPreviewCard(photo),
-                                ),
+    return LiquidGlassBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          title: Text(photo?.displayTitle ?? '照片详情'),
+          actions: [
+            if (photo != null)
+              TextButton(
+                onPressed: _organizing ? null : _physicalOrganizeSingle,
+                child: Text(_organizing ? '整理中…' : '物理整理'),
+              ),
+            if (photo != null)
+              TextButton.icon(
+                onPressed: _changeCategory,
+                icon: const Icon(Icons.drive_file_move_outline, size: 18),
+                label: const Text('改分类'),
+              ),
+          ],
+        ),
+        body: SafeArea(
+          top: false,
+          child: _loading
+              ? const Center(child: CircularProgressIndicator())
+              : photo == null
+                  ? const EmptyStateView(
+                      icon: Icons.broken_image_outlined,
+                      title: '照片记录不存在',
+                      message: '可能已被系统相册移除。',
+                    )
+                  : isWide
+                      ? Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(
+                              flex: 5,
+                              child: Padding(
+                                padding: const EdgeInsets.all(16),
+                                child: _buildPreviewCard(photo),
                               ),
-                              Expanded(
-                                flex: 5,
-                                child: SingleChildScrollView(
-                                  padding:
-                                      const EdgeInsets.fromLTRB(0, 16, 16, 24),
-                                  child: _buildMetaPanels(
-                                    context,
-                                    photo,
-                                    settings.namingTemplate,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          )
-                        : SingleChildScrollView(
-                            padding: const EdgeInsets.all(16),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                ConstrainedBox(
-                                  constraints: BoxConstraints(
-                                    maxHeight:
-                                        MediaQuery.sizeOf(context).height * 0.42,
-                                  ),
-                                  child: _buildPreviewCard(photo),
-                                ),
-                                const SizedBox(height: 16),
-                                _buildMetaPanels(
+                            ),
+                            Expanded(
+                              flex: 5,
+                              child: SingleChildScrollView(
+                                padding:
+                                    const EdgeInsets.fromLTRB(0, 16, 16, 24),
+                                child: _buildMetaPanels(
                                   context,
                                   photo,
                                   settings.namingTemplate,
                                 ),
-                              ],
+                              ),
                             ),
+                          ],
+                        )
+                      : SingleChildScrollView(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxHeight:
+                                      MediaQuery.sizeOf(context).height * 0.42,
+                                ),
+                                child: _buildPreviewCard(photo),
+                              ),
+                              const SizedBox(height: 16),
+                              _buildMetaPanels(
+                                context,
+                                photo,
+                                settings.namingTemplate,
+                              ),
+                            ],
                           ),
-          ),
+                        ),
         ),
       ),
     );
