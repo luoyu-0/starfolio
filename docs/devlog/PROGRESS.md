@@ -23,11 +23,13 @@
 - [x] 新增统一圆形选择角标组件 `PhotoSelectionBadge`（`borderWidth: 1.8` 白色外描边贴合阴影最外边界；未选中为空心白边圆圈叠加半透明暗底，选中填充底色并居中白图标）
 - [x] `DuplicatesPage` 组内「建议保留」照片固定排在最左侧（含对比页同步排序），移除左上角放大按钮（保留长按对比），右上角切换为统一白边角标
 - [x] `CategoryPhotosPage` 多选角标切换为 `PhotoSelectionBadge`，统一白边外圈与选中勾标样式
+- [x] 角色词典顶部补充复判模型提示小字；搜索下拉移除「高频标签」、改为紧凑无边框微胶囊（选中无勾勾实色底）并加变速弹出/收回动效；`AppShell` 三主视图切换升级变速曲线与无回弹阻尼物理
 
 ## 最新验证基线
 
-- `flutter analyze`：`No issues found!`（3.8s）
-- `flutter test --no-pub`：72/72 全部通过（含新增 `DuplicatesPage` 建议保留置左/无放大镜/统一白边角标测试及 `PhotoSelectionBadge` 外描边测试）
+- `flutter analyze`：`No issues found!`（4.4s）
+- `flutter test --no-pub`：73/73 全部通过（含新增角色词典复判模型提示、搜索下拉去高频标签与无边框微胶囊验证及全部 4 视口响应式布局测试）
+- APK 构建：`build/app/outputs/flutter-apk/app-debug.apk` 成功（33.8s），已覆盖安装并冷启真机 `2710407a`
 
 ## 下一步建议
 

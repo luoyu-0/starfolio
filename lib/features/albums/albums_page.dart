@@ -32,9 +32,12 @@ class AlbumsPage extends ConsumerStatefulWidget {
 }
 
 class _AlbumsPageState extends ConsumerState<AlbumsPage>
-    with AutomaticKeepAliveClientMixin {
+    with AutomaticKeepAliveClientMixin, SingleTickerProviderStateMixin {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
+  late final AnimationController _dropdownController;
+  late final CurvedAnimation _dropdownAnim;
+  late final Animation<Offset> _dropdownSlideAnim;
   Timer? _debounce;
   int _searchSeq = 0;
   String _query = '';
@@ -42,7 +45,6 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
   bool _searchFocused = false;
   double _lastKeyboardInset = 0.0;
   List<PhotoWithClassification> _searchHits = const [];
-  List<String> _topTags = const [];
   String? _quickDim; // 'week' | 'month' | 'ocr' | 'screenshot' | 'gif' | 'portrait' | 'landscape'
 
   @override
@@ -51,8 +53,21 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
   @override
   void initState() {
     super.initState();
+    _dropdownController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 260),
+      reverseDuration: const Duration(milliseconds: 200),
+    );
+    _dropdownAnim = CurvedAnimation(
+      parent: _dropdownController,
+      curve: const Cubic(0.16, 1.0, 0.3, 1.0),
+      reverseCurve: Curves.easeInCubic,
+    );
+    _dropdownSlideAnim = Tween<Offset>(
+      begin: const Offset(0, -0.05),
+      end: Offset.zero,
+    ).animate(_dropdownAnim);
     _searchFocus.addListener(_handleSearchFocus);
-    _loadTopTags();
   }
 
   @override
@@ -71,17 +86,15 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
 
   void _handleSearchFocus() {
     if (_searchFocused != _searchFocus.hasFocus) {
-      setState(() => _searchFocused = _searchFocus.hasFocus);
-      if (_searchFocus.hasFocus) _loadTopTags();
-    }
-  }
-
-  Future<void> _loadTopTags() async {
-    try {
-      final tags = await ref.read(appDatabaseProvider).getTopTags(limit: 10);
-      if (mounted) setState(() => _topTags = tags);
-    } catch (_) {
-      // 忽略测试初始化阶段查询异常
+      final focused = _searchFocus.hasFocus;
+      setState(() => _searchFocused = focused);
+      if (mounted && MediaQuery.disableAnimationsOf(context)) {
+        _dropdownController.value = focused ? 1.0 : 0.0;
+      } else if (focused) {
+        _dropdownController.forward();
+      } else {
+        _dropdownController.reverse();
+      }
     }
   }
 
@@ -90,6 +103,8 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
     _debounce?.cancel();
     _searchFocus.removeListener(_handleSearchFocus);
     _searchFocus.dispose();
+    _dropdownAnim.dispose();
+    _dropdownController.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -678,10 +693,31 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                     ),
                     const SizedBox(height: 14),
                     _buildSearchCapsule(context),
-                    if (_searchFocused) ...[
-                      const SizedBox(height: 8),
-                      _buildSearchDropdown(context),
-                    ] else if (_isSearchMode) ...[
+                    AnimatedBuilder(
+                      animation: _dropdownController,
+                      builder: (context, child) {
+                        if (_dropdownController.isDismissed &&
+                            !_searchFocused) {
+                          return const SizedBox.shrink();
+                        }
+                        return SizeTransition(
+                          sizeFactor: _dropdownAnim,
+                          alignment: Alignment.topCenter,
+                          child: FadeTransition(
+                            opacity: _dropdownAnim,
+                            child: SlideTransition(
+                              position: _dropdownSlideAnim,
+                              child: Padding(
+                                padding: const EdgeInsets.only(top: 8),
+                                child: child,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                      child: _buildSearchDropdown(context),
+                    ),
+                    if (!_searchFocused && _isSearchMode) ...[
                       const SizedBox(height: 10),
                       _buildSearchDimensionChips(context),
                     ],
@@ -809,12 +845,11 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
     ];
     final chips = [
       for (final (key, label) in dims)
-        ChoiceChip(
-          visualDensity: VisualDensity.compact,
-          label: Text(label),
+        _CompactSearchPill(
+          label: label,
           selected: _quickDim == key,
-          onSelected: (selected) {
-            setState(() => _quickDim = selected ? key : null);
+          onTap: () {
+            setState(() => _quickDim = _quickDim == key ? null : key);
             _onSearchChanged(_searchController.text);
           },
         ),
@@ -847,82 +882,64 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
     final history = ref.watch(settingsProvider.select((s) => s.searchHistory));
     final scheme = Theme.of(context).colorScheme;
     return GlassSurfaceCard(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _buildSearchDimensionChips(context, wrap: true),
-          const SizedBox(height: 8),
+          const SizedBox(height: 7),
           Text(
             '支持组合搜索，如「上周 发票」「截图 猫」',
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  fontSize: 11,
                   color: scheme.onSurfaceVariant,
                 ),
           ),
-          if (history.isNotEmpty || _topTags.isNotEmpty) ...[
-            const Divider(height: 18),
-            if (history.isNotEmpty) ...[
-              Row(
-                children: [
-                  Text(
-                    '最近搜索',
-                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
+          if (history.isNotEmpty) ...[
+            const Divider(height: 16),
+            Row(
+              children: [
+                Text(
+                  '最近搜索',
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+                const Spacer(),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 2,
+                    ),
                   ),
-                  const Spacer(),
-                  TextButton(
-                    style: TextButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    onPressed: () =>
-                        ref.read(settingsProvider.notifier).clearSearchHistory(),
-                    child: const Text('清空'),
+                  onPressed: () =>
+                      ref.read(settingsProvider.notifier).clearSearchHistory(),
+                  child: const Text(
+                    '清空',
+                    style: TextStyle(fontSize: 12),
                   ),
-                ],
-              ),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final term in history)
-                    ActionChip(
-                      visualDensity: VisualDensity.compact,
-                      label: Text(term),
-                      onPressed: () {
-                        _searchController.text = term;
-                        _onSearchChanged(term, saveHistory: true);
-                      },
-                    ),
-                ],
-              ),
-            ],
-            if (_topTags.isNotEmpty) ...[
-              if (history.isNotEmpty) const SizedBox(height: 10),
-              Text(
-                '高频标签',
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      color: scheme.onSurfaceVariant,
-                    ),
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final tag in _topTags)
-                    ActionChip(
-                      visualDensity: VisualDensity.compact,
-                      label: Text('#$tag'),
-                      onPressed: () {
-                        _searchController.text = tag;
-                        _onSearchChanged(tag, saveHistory: true);
-                      },
-                    ),
-                ],
-              ),
-            ],
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final term in history)
+                  _CompactSearchPill(
+                    label: term,
+                    selected: false,
+                    onTap: () {
+                      _searchController.text = term;
+                      _onSearchChanged(term, saveHistory: true);
+                    },
+                  ),
+              ],
+            ),
           ],
         ],
       ),
@@ -1851,6 +1868,59 @@ class _PipelineBanner extends StatelessWidget {
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// 紧凑无边框搜索胶囊：未选中为轻柔半透明底色，选中态无勾勾直接切为强调色实底。
+class _CompactSearchPill extends StatelessWidget {
+  const _CompactSearchPill({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = StarfolioGlassTheme.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final bgColor = selected
+        ? g.accent
+        : (g.isDark
+            ? Colors.white.withValues(alpha: 0.08)
+            : Colors.black.withValues(alpha: 0.055));
+    final fgColor = selected
+        ? Colors.white
+        : scheme.onSurface.withValues(alpha: 0.88);
+
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(99),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5.5),
+          decoration: BoxDecoration(
+            color: bgColor,
+            borderRadius: BorderRadius.circular(99),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              height: 1.2,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+              color: fgColor,
+            ),
+          ),
+        ),
       ),
     );
   }

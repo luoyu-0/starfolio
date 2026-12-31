@@ -55,7 +55,11 @@ class _CharacterGlossarySheet extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final glossary = ref.watch(settingsProvider).characterGlossary;
+    final settings = ref.watch(settingsProvider);
+    final glossary = settings.characterGlossary;
+    final activeExtractModel = settings.secondaryModel.trim().isNotEmpty
+        ? settings.secondaryModel.trim()
+        : settings.primaryModel.trim();
     final scheme = Theme.of(context).colorScheme;
     final maxHeight = MediaQuery.sizeOf(context).height * 0.82;
 
@@ -78,6 +82,13 @@ class _CharacterGlossarySheet extends ConsumerWidget {
                 '用于边缘角色、二创与原创 OC 精准命名；服装背景等易变特征会自动降低权重，避免换装失配。',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: scheme.onSurfaceVariant,
+                    ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '选图 AI 提取使用复判模型（当前：$activeExtractModel），可在设置中调整。',
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: scheme.onSurfaceVariant.withValues(alpha: 0.85),
                     ),
               ),
               const SizedBox(height: 12),

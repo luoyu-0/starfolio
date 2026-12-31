@@ -44,13 +44,18 @@ class _AppShellState extends ConsumerState<AppShell> {
     final target = index.clamp(0, _navItems.length - 1);
     if (_selectedIndex == target) return;
     FocusManager.instance.primaryFocus?.unfocus();
+    final span = (target - _selectedIndex).abs();
     setState(() => _selectedIndex = target);
     if (_pageController.hasClients) {
-      _pageController.animateToPage(
-        target,
-        duration: const Duration(milliseconds: 280),
-        curve: Curves.easeOutCubic,
-      );
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _pageController.jumpToPage(target);
+      } else {
+        _pageController.animateToPage(
+          target,
+          duration: Duration(milliseconds: span > 1 ? 440 : 380),
+          curve: const Cubic(0.16, 1.0, 0.3, 1.0),
+        );
+      }
     }
   }
 
@@ -69,7 +74,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       key: _pageViewKey,
       controller: _pageController,
       allowImplicitScrolling: true,
-      physics: const PageScrollPhysics(),
+      physics: const _DeceleratingPageScrollPhysics(),
       onPageChanged: _onPageChanged,
       children: [
         AlbumsPage(onNavigateTab: _navigateTo),
@@ -144,6 +149,23 @@ class _NavSpec {
   final String label;
   final IconData icon;
   final IconData selectedIcon;
+}
+
+/// 主视图左右滑动变速物理：快启缓刹、零回弹抖动。
+class _DeceleratingPageScrollPhysics extends PageScrollPhysics {
+  const _DeceleratingPageScrollPhysics({super.parent});
+
+  @override
+  _DeceleratingPageScrollPhysics applyTo(ScrollPhysics? ancestor) {
+    return _DeceleratingPageScrollPhysics(parent: buildParent(ancestor));
+  }
+
+  @override
+  SpringDescription get spring => SpringDescription.withDampingRatio(
+        mass: 1.0,
+        stiffness: 220.0,
+        ratio: 1.08,
+      );
 }
 
 const _navItems = <_NavSpec>[

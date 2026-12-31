@@ -32,6 +32,10 @@
 - **搜索下拉防收键盘与占位符完整展示**：
   - `AlbumsPage` 下拉卡片内的快捷维度改用 `Wrap` 多行平铺（免横滑彻底杜绝冒泡至父 `CustomScrollView(onDrag)` 误收键盘）；结果态横向条包裹 `NotificationListener<ScrollNotification>` 阻断冒泡；搜索框 `hintText` 精简为「搜标题、文字、标签或时间」，组合示例移入下拉区提示行。
   - `SettingsPage` 自定义命名模板移除单行截断 `helperText`，下方改为可自动换行的 6 个占位符微胶囊（`{YYYYMMDD}`、`{YYYY}`、`{MM}`、`{DD}`、`{分类}`、`{AI标题}`），支持点击直接插入光标位置。
+- **角色词典提示、紧凑搜索下拉与变速切页动效**：
+  - `_CharacterGlossarySheet` 顶部补充说明小字，明确提示「选图 AI 提取使用复判模型（当前：`<model>`）」。
+  - `AlbumsPage` 搜索下拉移除「高频标签」以防键盘遮挡，仅保留快捷维度与「最近搜索」；全部标签升级为紧凑无边框 `_CompactSearchPill`（选中态无勾勾直接切实色背景）；下拉区新增快启缓刹弹出/加速收回动效。
+  - `AppShell` 3 个主视图切换升级为变速曲线（`Cubic(0.16, 1.0, 0.3, 1.0)`）与 `_DeceleratingPageScrollPhysics` 阻尼物理。
 
 ## 2026-12-31（第九轮）— 全仓审计 P0/P1 根治、底栏红屏/键盘卡顿修复与相册内页精修
 

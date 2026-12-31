@@ -17,6 +17,7 @@ import 'package:starfolio/features/albums/photo_detail_page.dart';
 import 'package:starfolio/features/pipeline/classification_pipeline.dart';
 import 'package:starfolio/features/rules/rule_editor_page.dart';
 import 'package:starfolio/features/rules/rules_page.dart';
+import 'package:starfolio/features/settings/character_glossary_sheet.dart';
 import 'package:starfolio/features/settings/move_ledger_page.dart';
 import 'package:starfolio/features/settings/settings_page.dart';
 import 'package:starfolio/features/settings/usage_stats_page.dart';
@@ -554,12 +555,12 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 首页常态不展示快捷标签与高频标签，搜索框占位符简短不截断
+    // 首页常态不展示快捷标签与搜索历史，搜索框占位符简短不截断
     expect(find.text('搜标题、文字、标签或时间'), findsOneWidget);
     expect(find.text('近7天'), findsNothing);
     expect(find.text('高频标签'), findsNothing);
 
-    // 聚焦搜索框后在下拉区多行展示全部快捷标签与高频标签
+    // 聚焦搜索框后以变速动效弹出下拉区，展示全部紧凑无边框快捷标签（不再展示高频标签）
     await tester.tap(find.byType(TextField).first);
     await tester.pumpAndSettle();
     for (final chipLabel in const [
@@ -574,7 +575,12 @@ void main() {
       expect(find.text(chipLabel), findsOneWidget);
     }
     expect(find.text('支持组合搜索，如「上周 发票」「截图 猫」'), findsOneWidget);
-    expect(find.text('高频标签'), findsOneWidget);
+    expect(find.text('高频标签'), findsNothing);
+
+    // 点击快捷维度可正常切换且无勾勾
+    await tester.tap(find.text('近7天'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
 
     // 切到「规则」页校验透明 proxyDecorator
     await tester.tap(find.text('规则').last);
@@ -777,5 +783,33 @@ void main() {
       expect((deco.border! as Border).top.width, 1.8);
     }
     expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+  });
+
+  testWidgets('CharacterGlossarySheet explains secondary model usage',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => TextButton(
+                onPressed: () => showCharacterGlossarySheet(ctx),
+                child: const Text('打开词典'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开词典'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('选图 AI 提取使用复判模型'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }
