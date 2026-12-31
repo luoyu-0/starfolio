@@ -145,7 +145,7 @@ void main() {
       );
       final allRules = [refRule, animeRule];
 
-      // 防误闯：命中带样图分类，哪怕 0.95 也强制复核
+      // 防误闯：设为强制全核验（maxVerifyConfidence: 1.0）时，哪怕 0.95 也强制复核
       final strict = PromptBuilder.planReferenceVerification(
         parsed: const ParsedAiClassification(
           categoryId: 'ai-avatar',
@@ -156,16 +156,17 @@ void main() {
         ),
         enabledRules: allRules,
         ocrCompactLength: 10,
+        maxVerifyConfidence: 1.0,
       );
       expect(strict.shouldVerify, isTrue);
       expect(strict.reason, 'strict_ref_hit');
       expect(strict.candidateIds, ['ai-avatar']);
 
-      // 防漏网：低优先级通用大类且 OCR 较少，自动召回前序参考样图类
+      // 防漏网：低优先级通用大类且低于默认上限 0.90（0.85），自动召回前序参考样图类
       final recall = PromptBuilder.planReferenceVerification(
         parsed: const ParsedAiClassification(
           categoryId: 'anime',
-          confidence: 0.92,
+          confidence: 0.85,
           suggestedName: '古风紫发猫耳娘',
           reason: '古风插画',
           tags: [],
@@ -181,7 +182,7 @@ void main() {
       final denseSkip = PromptBuilder.planReferenceVerification(
         parsed: const ParsedAiClassification(
           categoryId: 'anime',
-          confidence: 0.9,
+          confidence: 0.82,
           suggestedName: '长图文字',
           reason: '含大量文字',
           tags: [],
@@ -265,6 +266,96 @@ void main() {
         enabledRules: rules,
       );
       expect(byUuid.categoryId, 'cat-b');
+    });
+
+    test('planReferenceVerification respects maxVerifyConfidence cap', () {
+      final refRule = CategoryRuleModel(
+        id: 'ai-avatar',
+        name: 'AI形象',
+        description: '专属猫娘形象',
+        priority: 1,
+        referenceImages: const ['/tmp/gemini_cat.jpg'],
+        colorValue: 0xFF7C3AED,
+        sortOrder: 1,
+        updatedAt: DateTime(2026, 12, 31),
+      );
+      const highConf = ParsedAiClassification(
+        categoryId: 'ai-avatar',
+        confidence: 0.92,
+        suggestedName: 'Gemini猫娘',
+        reason: '特征完全一致',
+        tags: [],
+      );
+
+      // 默认上限 0.90：0.92 跳过复判
+      final skipped = PromptBuilder.planReferenceVerification(
+        parsed: highConf,
+        enabledRules: [refRule],
+        ocrCompactLength: 0,
+      );
+      expect(skipped.shouldVerify, isFalse);
+      expect(skipped.reason, 'confidence_above_verify_cap');
+
+      // 调低到 0.95：0.92 触发复判
+      final triggered = PromptBuilder.planReferenceVerification(
+        parsed: highConf,
+        enabledRules: [refRule],
+        ocrCompactLength: 0,
+        maxVerifyConfidence: 0.95,
+      );
+      expect(triggered.shouldVerify, isTrue);
+      expect(triggered.reason, 'strict_ref_hit');
+
+      // 设为 1.00：强制全核验
+      final forced = PromptBuilder.planReferenceVerification(
+        parsed: const ParsedAiClassification(
+          categoryId: 'ai-avatar',
+          confidence: 1.0,
+          suggestedName: 'Gemini猫娘',
+          reason: '满分',
+          tags: [],
+        ),
+        enabledRules: [refRule],
+        ocrCompactLength: 0,
+        maxVerifyConfidence: 1.0,
+      );
+      expect(forced.shouldVerify, isTrue);
+    });
+
+    test('buildSystemPrompt injects characterGlossary with low clothing weight',
+        () {
+      final glossary = [
+        CharacterProfile(
+          id: 'ch-1',
+          name: '空崎日奈',
+          work: '蔚蓝档案',
+          traits: '白发紫瞳、黑色小角、光环',
+          updatedAt: DateTime(2026, 12, 31),
+        ),
+        CharacterProfile(
+          id: 'ch-2',
+          name: '神秘OC',
+          work: '未知',
+          traits: '蓝紫渐变长发、异色瞳',
+          updatedAt: DateTime(2026, 12, 31),
+        ),
+      ];
+      final hWithout = PromptBuilder.computeRuleSetHash(rules);
+      final hWith = PromptBuilder.computeRuleSetHash(
+        rules,
+        characterGlossary: glossary,
+      );
+      expect(hWith, isNot(hWithout));
+
+      final prompt = PromptBuilder.buildSystemPrompt(
+        rules,
+        characterGlossary: glossary,
+      );
+      expect(prompt, contains('常驻角色参考词典'));
+      expect(prompt, contains('服装、背景与画风等可替换性较强的特征权重应适当降低'));
+      expect(prompt, contains('角色="空崎日奈" | 作品="蔚蓝档案" | 核心外貌="白发紫瞳、黑色小角、光环"'));
+      expect(prompt, contains('角色="神秘OC" | 核心外貌="蓝紫渐变长发、异色瞳"'));
+      expect(prompt, isNot(contains('作品="未知"')));
     });
   });
 }

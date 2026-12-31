@@ -14,7 +14,8 @@
 1. 规则配置时，可上传 0~9 张参考样图，并优先使用 `secondaryModel` 按 768px 清晰度提炼两段式 `visual_anchor_summary`：**核心不变特征**（跨换装/场景/画风稳定的身份特征）与 **允许变化与边界**（服饰/背景可变，画风相似非同一主体须排除）。
 2. 日常首轮推理仅传文本规则与待分类缩略图（普通 512px / 高密度文字 768px），最大化命中上下文缓存并控制 Token 成本。
 3. **双向自动复判（不再单纯依赖自报置信度）**：
-   - **防误闯（`strict_ref_hit`）**：首轮主选命中配有参考样图的分类时，无论置信度高低均强制复判；
+   - **省流复判上限（可调，默认 `0.90`）**：首轮非待归类且 `confidence >= referenceVerifyMaxConfidence`（`< 1.0`）时跳过复判；设为 `1.00` 表示强制全核验。
+   - **防误闯（`strict_ref_hit`）**：首轮主选命中配有参考样图的分类且低于复判上限时强制复判；
    - **次选召回（`secondary_ref_recall`）**：次候选命中配有参考样图的分类时触发复判；
    - **防漏网（`higher_priority_ref_recall` / `uncategorized_ref_recall`）**：非高密度文字图（OCR 紧凑字符数 `< 80`）落入「待归类」或优先级更低的通用大类时，自动携带前序最多 2 个参考样图类对比找回。
    - **反确认偏误复判护栏**：复判请求附带首轮初判摘要（分类、置信度、标题、依据），并显式声明目标图大概率不属于参考样图分类；同一分类含多角色时严禁张冠李戴，若首轮已认出其他公域动漫/游戏角色则禁止强行改判。
@@ -29,7 +30,7 @@
 
 ## 2. Dynamic Prompt 编排与 JSON 解析
 
-- **System Prompt（固定前缀）**：按 `priority` 升序拼入启用规则的短码 `id`（`r1`, `r2`…，本地自动映射回真实 UUID 并兼容纯数字 `priority`/中文名兜底）、`name`、`description`、`negative_hint`、`visual_anchor_summary` 与 `含参考样图=是` 标记；明确多标签冲突取 `priority` 最小者，不匹配返回 `uncategorized`。
+- **System Prompt（固定前缀）**：按 `priority` 升序拼入启用规则的短码 `id`（`r1`, `r2`…，本地自动映射回真实 UUID 并兼容纯数字 `priority`/中文名兜底）、`name`、`description`、`negative_hint`、`visual_anchor_summary` 与 `含参考样图=是` 标记；末尾按需拼入「常驻角色参考词典」（弱化服装等易替换特征权重，作品为空或「未知」时不输出「未知」字样）；明确多标签冲突取 `priority` 最小者，不匹配返回 `uncategorized`。
 - **置信度校准与角色命名引导**：JSON Schema 将 `reason` 置于 `confidence` 之前，先分析视觉依据与潜在跨类歧义再按分级标尺（`0.90~1.00` / `0.70~0.89` / `0.50~0.69` / `<0.50`）打分，禁止习惯性一律输出 `0.95`；`suggested_name` 优先识别具体角色名与作品简称或规则指定称呼，无法确信时客观描述外貌动作，严禁臆造。
 - **User Prompt（单图上下文）**：压缩缩略图 + `source_album`、`has_camera_exif`、`aspect_ratio`、`is_gif` + 过滤相机/截图/微信/QQ/B站/小红书/微博等流水号及 UUID 后的有效 `file_name_hint`（若有）+ 前 200 Unicode 字符的 OCR 摘要。
 - **输出 Schema**：

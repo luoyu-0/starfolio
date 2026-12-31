@@ -92,3 +92,13 @@
 - **状态**：已采纳并由 `prompt_builder_test.dart`、`bailian_models_test.dart`、`ai_trace_logger_test.dart` 守护。
 - **实测补充（2026-12-31 真机 `ai_trace.jsonl` 分析）**：
   - 暴露 3 个代码级问题并立即修复：① 36 位 UUID 导致复判输出 `"category_id": "4"` 误入 `uncategorized` → 改为稳定短码 `r1`/`r2`… 并在解析时依次兼容 UUID / 短码 / 纯数字 `priority` / 规则中文名；② `bili_poster-1798709715865` 干扰模型臆测 → 补全平台自动前缀 + 纯数字噪声过滤；③ 复判未携带首轮初判导致强行往参考样图凑（且真机当时复判模型配成更弱的 `qwen3.5-flash`） → 复判注入首轮初判摘要与反确认偏误护栏，并提示复判模型应不弱于主力模型。
+
+## ADR-012：可调省流复判上限、常驻角色词典（看图提取）与零依赖用量可视化
+
+- **背景**：第二轮真机日志验证 8/8 命中后进一步暴露 3 项体验需求：① 大批量扫库希望跳过高置信度图（`>= 0.90`）的重复复判以节省 60%+ 费用；② 边缘角色/OC 命名偶有保守波动，需要低门槛的角色词典（支持看图提取、作品选填/未知、弱化易换衣物权重）并在大图浏览页一键收录；③ 需要简洁直观地查看总 Token 消耗与各模型实际/预估成本对比。此外真机小米三键导航栏下设置页末尾卡片会被悬浮胶囊底栏遮挡且滑不到底。
+- **决策**：
+  - **可调复判上限**：默认 `0.90`，在 `0.60~1.00` 可调（`1.00` 强制全核验），兼顾精度与批量成本。
+  - **零 DB 迁移角色词典**：存 `SharedPreferences`，拼入固定前缀 `System Prompt` 并参与 `ruleSetHash`；Prompt 明确弱化服饰/背景权重且「未知」作品不拼入标题；AI 提取接口与 `PhotoDetailPage` 一键入口打通。
+  - **遵循 `diagram-craft` A1 零新依赖可视化**：采用纯 Dart `UsageChartBuilder` + `CustomPainter` 绘制 2D 水平堆叠/对比条形图（Okabe-Ito 衍生克制色板、等宽数字、空态引导、双主题兼容），合并设置累计与数据库历史只读聚合，不引入重型图表三方库。
+  - **底部留白叠加系统安全区**：`SettingsPage` 与 `RulesPage` 统一改为 `116.0 + MediaQuery.paddingOf(context).bottom`。
+- **状态**：已采纳并由 `prompt_builder_test.dart`、`bailian_models_test.dart`、`usage_chart_data_test.dart`、`responsive_layout_test.dart` 守护。

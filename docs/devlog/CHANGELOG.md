@@ -2,6 +2,20 @@
 
 > 按日期倒序记录每轮迭代的核心变更、验证结果与 Commit 索引。
 
+## 2026-12-31（第七轮）— 复判上限可调、常驻角色词典（看图提取）、用量对比图与底部遮挡修复
+
+- **省流复判上限（默认 `0.90`）**：
+  - 「设置 → 高级识别偏好」为「判定把握度」补充说明，并新增「样图复判上限」滑块（`0.60~1.00`，默认 `0.90`，`1.00` 为强制全核验）；`PromptBuilder.planReferenceVerification` 对达到上限且非待归类的首轮结果直接跳过复判。
+- **常驻角色词典 + 看图一键提取（ADR-012）**：
+  - 新增 `CharacterProfile`（角色名必填，作品选填/不确定写「未知」，核心外貌弱化服饰权重）并持久化至 `SharedPreferences`；注入 `System Prompt` 前缀并纳入 `ruleSetHash`。
+  - 新增 `BailianApiClient.extractCharacterProfileFromImage` 与 `ClassificationPipelineNotifier.extractCharacterFromAsset`。
+  - 新增 `CharacterGlossarySheet`（设置页入口）并在 `PhotoDetailPage`（顶部栏 + 详情抽屉）接入一键「记入角色词典」，自动提取当前图核心特征。
+- **Token 用量与模型对比可视化页面（`diagram-craft` A1 零新依赖）**：
+  - 新增纯函数层 `UsageChartBuilder` 与 `AppDatabase.getModelUsageBreakdown()`（只读聚合兼容历史记录），设置累计按模型拆分 `modelUsageStats`。
+  - 新增 `UsageStatsPage`（`CustomPainter` 绘制 Input/Output 构成条、各模型实际消耗堆叠水平条形图、5 款预设模型千张成本对比条形图），适配晴空浅/深空暗双主题与无障碍语义摘要。
+- **移动端底部导航栏遮挡修复**：
+  - `SettingsPage` 与 `RulesPage` 底部留白叠加 `MediaQuery.paddingOf(context).bottom`（`116.0 + bottomSafe`），解决三键导航栏机型最后一张卡片无法滚出悬浮胶囊底栏的问题。
+
 ## 2026-12-31（第六轮）— 双向样图复判、置信度校准、模型动态计价与脱敏诊断日志
 
 - **模型动态单价与成本估算修正（ADR-011）**：

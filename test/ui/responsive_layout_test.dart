@@ -17,6 +17,7 @@ import 'package:starfolio/features/pipeline/classification_pipeline.dart';
 import 'package:starfolio/features/rules/rule_editor_page.dart';
 import 'package:starfolio/features/rules/rules_page.dart';
 import 'package:starfolio/features/settings/move_ledger_page.dart';
+import 'package:starfolio/features/settings/usage_stats_page.dart';
 
 class _FakeScanningPipeline extends ClassificationPipelineNotifier {
   _FakeScanningPipeline(super.ref) {
@@ -425,5 +426,35 @@ void main() {
       find.textContaining('0~${AppDefaults.maxReferenceImagesPerRule} 张'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('UsageStatsPage renders charts cleanly in light and dark themes',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    tester.view.devicePixelRatio = 2.75;
+    tester.view.physicalSize = const Size(1080, 2340);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    for (final theme in [AppTheme.light(), AppTheme.dark()]) {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [appDatabaseProvider.overrideWithValue(db)],
+          child: MaterialApp(
+            theme: theme,
+            home: const UsageStatsPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('用量与模型对比'), findsOneWidget);
+      expect(find.text('累计消耗总览'), findsOneWidget);
+      expect(find.text('各模型实际消耗对比'), findsOneWidget);
+      expect(find.text('预设模型千张成本对比'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
   });
 }

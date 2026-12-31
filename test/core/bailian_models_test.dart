@@ -6,6 +6,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:starfolio/core/constants/system_categories.dart';
+import 'package:starfolio/data/models/domain_models.dart';
 import 'package:starfolio/data/repositories/settings_repository.dart';
 import 'package:starfolio/data/services/bailian_api_client.dart';
 
@@ -234,6 +235,46 @@ void main() {
     await repo.save(initial.copyWith(aiDiagnosticLogEnabled: true));
     final reloaded = await repo.load();
     expect(reloaded.aiDiagnosticLogEnabled, isTrue);
+  });
+
+  test('SettingsRepository persists verify cap, character glossary, and model stats',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final repo = SettingsRepository(secureStorage: _MemorySecureStorage());
+    final initial = await repo.load();
+    expect(initial.referenceVerifyMaxConfidence, closeTo(0.90, 1e-6));
+    expect(initial.characterGlossary, isEmpty);
+    expect(initial.modelUsageStats, isEmpty);
+
+    final charItem = CharacterProfile(
+      id: 'c1',
+      name: '千夏',
+      work: '绝区零',
+      traits: '薄荷绿发、三角发卡',
+      updatedAt: DateTime(2026, 12, 31),
+    );
+    final statItem = const ModelUsageStat(
+      model: 'qwen3.8-flash',
+      calls: 4,
+      promptTokens: 5200,
+      completionTokens: 640,
+      estimatedCostCny: 0.005888,
+    );
+
+    await repo.save(
+      initial.copyWith(
+        referenceVerifyMaxConfidence: 0.85,
+        characterGlossary: [charItem],
+        modelUsageStats: {'qwen3.8-flash': statItem},
+      ),
+    );
+    final reloaded = await repo.load();
+    expect(reloaded.referenceVerifyMaxConfidence, closeTo(0.85, 1e-6));
+    expect(reloaded.characterGlossary.length, 1);
+    expect(reloaded.characterGlossary.first.name, '千夏');
+    expect(reloaded.characterGlossary.first.work, '绝区零');
+    expect(reloaded.modelUsageStats['qwen3.8-flash']?.calls, 4);
+    expect(reloaded.modelUsageStats['qwen3.8-flash']?.totalTokens, 5840);
   });
 }
 

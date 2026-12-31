@@ -10,20 +10,20 @@
 - **百炼模型升级与导航精简（移除「待审」Tab）**：已完成。
 - **原生相册体验全面升级（Phase 0–3 + QQ 风格选图器）**：已完成。
 - **大相册「整理新图」卡死闪退根治 + 样图上限提升**：已完成。
-- **分类与角色识别精度优化 + 模型动态计价 + 脱敏 AI 诊断日志**：**已完成，待真机实测采集日志分析**。
+- **分类与角色识别精度优化 + 模型动态计价 + 脱敏 AI 诊断日志**：已完成。
+- **可调复判上限（0.90）、常驻角色词典（看图提取）、用量对比图与底部遮挡修复**：**已完成并待真机验证**。
 
 ## 本轮完成清单
 
-- [x] 模型动态单价表：`AppDefaults.pricingForModel` 覆盖 5 款预设模型及日期后缀快照，修正 `qwen3.8-flash` 等模型费用估算偏低问题；`SettingsPage` 模型描述同步最新参考单价
-- [x] Prompt 置信度校准与角色命名引导：JSON 字段将 `reason` 置于 `confidence` 之前，补充分级打分标尺抑制习惯性输出 `0.95`；新增过滤流水号/UUID 的 `file_name_hint` 线索；结构化两段式视觉锚点提炼（核心不变特征 vs 允许变化与边界）
-- [x] 双向参考样图二次复判与 Dry-Run 同步：抽取 `PromptBuilder.planReferenceVerification` 与流水线公共方法 `_classifyAndMaybeVerify`，覆盖防误闯（`strict_ref_hit`）、次选召回（`secondary_ref_recall`）与非高密度文字防漏网找回（`higher_priority_ref_recall` / `uncategorized_ref_recall`）；复判及锚点提炼提升至 768px，`DryRunPage` 同步支持复判并展示标记与模型名
-- [x] 隐私安全的开发者 AI 诊断日志：新增 `AiTraceLogger`（`debug_logs/ai_trace.jsonl`，默认关闭，最多滚动 300 条，同 hash 去重 `system_prompt`，强制脱敏密钥与 Base64，隐私拦截绝不记录 OCR 正文），在「设置 → 高级识别偏好」提供开关及查看/复制/清空弹窗
-- [x] 基于真机 `ai_trace.jsonl` 实测日志修复 3 个问题：短码 ID 映射（`r1`/`r2`… + UUID/数字/中文名兜底）、平台噪声文件名过滤（`bili_poster-*`/`xhs_*`/`weibo_*` 等）、复判注入首轮初判摘要与反确认偏误护栏
+- [x] 可调省流复判上限：`SettingsPage` 补齐「判定把握度」说明并新增「样图复判上限」滑块（`0.60~1.00`，默认 `0.90`，`1.00` 强制全核验）
+- [x] 常驻角色词典 + 看图一键提取：`CharacterProfile` 存 `SharedPreferences` 并注入 `System Prompt`（弱化服饰权重、作品选填/未知），`SettingsPage` 与 `PhotoDetailPage` 双入口打通
+- [x] Token 用量与模型对比可视化页：遵循 `diagram-craft` A1 零新依赖规范，新建 `UsageChartBuilder` 与 `UsageStatsPage`（总览构成条、各模型实际消耗对比、5 款预设模型千张成本对比）
+- [x] 底部悬浮导航栏遮挡修复：`SettingsPage` 与 `RulesPage` 底部留白叠加 `MediaQuery.paddingOf(context).bottom`（`116.0 + bottomSafe`）
 
 ## 最新验证基线
 
-- `flutter analyze`：`No issues found!`（4.2s）
-- `flutter test --no-pub`：54/54 全部通过（含新增短码回译、平台文件名过滤及全部 4 视口响应式布局测试）
+- `flutter analyze`：`No issues found!`（4.3s）
+- `flutter test --no-pub`：62/62 全部通过（含新增复判上限、角色词典注入、`UsageChartBuilder`、`UsageStatsPage` 双主题渲染及全部 4 视口响应式布局测试）
 
 ## 下一步建议
 
