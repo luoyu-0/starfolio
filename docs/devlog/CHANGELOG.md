@@ -2,6 +2,19 @@
 
 > 按日期倒序记录每轮迭代的核心变更、验证结果与 Commit 索引。
 
+## 2027-01-01（第十轮）— 文件夹直达真机修复、选图器双视图与 7 项真机交互精修
+
+- **真机 `openFolder` 根治（ADR-015）**：排查确认小米 HyperOS 上 `FileOpsHandler.openFolder` 给外部 `content://com.android.externalstorage.documents/...` URI 附加 `FLAG_GRANT_READ_URI_PERMISSION` 会触发 `SecurityException` 被静默吞掉；移除该标志、补齐 `resource/folder` Intent 候选与 `<queries>` 声明，并支持单段目录名常见前缀自动探查。
+- **排除相册弹窗交互升级**：`AlbumFolderInfo` 补齐 `relativePath`；弹窗左侧点击相册名直接调系统文件管理器查看，右侧独立复选框控制排除勾选。
+- **界面精修与死功能清理**：
+  - `AlbumsPage` 将快捷筛选行与最近搜索/高频标签统一收拢进搜索框聚焦下拉区，键盘收起/滚动时自动收起。
+  - `DuplicatesPage` 卡片头部改用 `Expanded(Wrap)` + 紧凑按钮，消除窄屏黄黑条溢出。
+  - `CategoryPhotosPage` `_TimelineFastScroller` 固定 32px 宽，手势仅绑定滑块本体，日期气泡包裹 `IgnorePointer` 仅作展示。
+  - `RulesPage` `ReorderableListView.builder` 添加透明圆角 `proxyDecorator`，消除拖拽时的方角白底遮挡。
+  - `PhotoDetailPage` 移除顶栏右上角与底部/抽屉重复的「记入角色词典」和「详情」按钮。
+  - 全链路移除「单次预算保护上限」（`SettingsPage`、`ClassificationPipelineNotifier`、`BackgroundSyncService`、`SettingsRepository`、`AppDefaults`、`AlbumsPage`）。
+- **选图器双视图**：`GalleryPickerPage` 新增「文件夹 / 虚拟相册」双视图统一样式切换（支持 `全部照片`、自定义分类及系统兜底分类），分页按 `AssetEntity.fromId` 懒加载并支持跨视图混选。
+
 ## 2026-12-31（第九轮）— 全仓审计 P0/P1 根治、底栏红屏/键盘卡顿修复与相册内页精修
 
 - **全仓 Code Review P0 根治（ADR-014）**：

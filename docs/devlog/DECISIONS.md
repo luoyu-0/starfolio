@@ -122,3 +122,13 @@
   - **相册内页独立多选态与局部刷新滑条**：`_inSelectionMode` 与 `_selectedIds.isNotEmpty` 解耦；右侧日期滑条改用 `ValueNotifier` 局部刷新并自动淡入淡隐；增加上下羽化渐变边界与自定义分类右下角悬浮圆加号。
   - **隐私 fail-closed 与轻量落盘**：身份证正则兼容空格/短横线分隔；开启隐私拦截时 OCR 失败保守跳过；Token 统计走 `saveUsageOnly` 串行队列避免高频写 Keystore。
 - **状态**：已采纳并由 `privacy_guard_test.dart`、`database_fts_test.dart`、`responsive_layout_test.dart` 守护。
+
+## ADR-015：移除外部文档 URI 授权标志修复 `openFolder`、选图器双视图与去预算上限
+
+- **背景**：真机（Xiaomi 15 / HyperOS）实测点击「所在文件夹」无反应；同时反馈 8 项体验问题（首页搜索快捷标签常态占位、去重卡片头部窄屏溢出、时间滑条热区过宽、规则拖拽方角遮挡、单次预算上限无需求、选图器缺少应用内虚拟相册视图、排除相册需拆分勾选与跳文件夹、大图顶栏按钮重复）。
+- **决策**：
+  - **外部目录跳转**：经 `adb` 与 `resolve-activity` 实测确认，不能对非本应用持有的 `com.android.externalstorage.documents` URI 附加 `FLAG_GRANT_READ_URI_PERMISSION`，否则触发 `SecurityException`；同时补充 `resource/folder` `<queries>` 与 Intent 降级候选。
+  - **搜索下拉与滑条热区**：快捷维度与高频标签仅在搜索框聚焦时以下拉卡片展现；滑条手势严格收敛在右侧滑块胶囊本身，避免吞没上下网格滚动与点击。
+  - **规则透明拖拽与选图器双视图**：拖拽 `proxyDecorator` 采用 `MaterialType.transparency`；选图器保持文件夹视图默认入口，增加同构「虚拟相册」视图并共享勾选列表。
+  - **精简死需求**：全链路移除「单次预算保护上限」。
+- **状态**：已采纳并由 `responsive_layout_test.dart` 与真机装包实测守护。

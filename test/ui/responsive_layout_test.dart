@@ -8,6 +8,7 @@ import 'package:starfolio/app/app.dart';
 import 'package:starfolio/app/providers.dart';
 import 'package:starfolio/core/constants/system_categories.dart';
 import 'package:starfolio/core/theme/app_theme.dart';
+import 'package:starfolio/core/utils/perceptual_hash.dart';
 import 'package:starfolio/data/database/app_database.dart';
 import 'package:starfolio/data/models/domain_models.dart';
 import 'package:starfolio/features/albums/category_photos_page.dart';
@@ -339,6 +340,9 @@ void main() {
     expect(find.text('物理整理'), findsOneWidget);
     expect(find.text('详情'), findsOneWidget);
     expect(find.text('删除'), findsOneWidget);
+    // 顶部右上角不保留与底部/抽屉重复的两个按钮
+    expect(find.byIcon(Icons.person_add_alt_1_outlined), findsNothing);
+    expect(find.byIcon(Icons.info_outline_rounded), findsOneWidget);
 
     // 打开详情抽屉验证 AI 信息与重分类入口
     await tester.tap(find.text('详情'));
@@ -491,5 +495,143 @@ void main() {
       expect(find.text('预设模型千张成本对比'), findsOneWidget);
       expect(tester.takeException(), isNull);
     }
+  });
+
+  testWidgets(
+      'AlbumsPage hides quick chips until focused, RulesPage has transparent drag proxy, SettingsPage removes budget limit',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    final now = DateTime(2026, 12, 31).millisecondsSinceEpoch;
+    await db.upsertCategory(
+      CategoryRuleModel(
+        id: 'r_drag',
+        name: '二次元图片',
+        description: '动漫插画',
+        priority: 1,
+        colorValue: 0xFF3B5BFF,
+        enabled: true,
+        sortOrder: 1,
+        updatedAt: DateTime(2026, 12, 31),
+      ),
+    );
+    await db.upsertScannedPhotoAsUncategorized(
+      photoId: 'p_tag',
+      photoCompanion: PhotosCompanion.insert(
+        id: 'p_tag',
+        mediaStoreId: 'ms_tag',
+        displayName: 't.jpg',
+        dateModified: now,
+        updatedAt: now,
+      ),
+    );
+    await db.saveClassificationResult(
+      photoId: 'p_tag',
+      categoryId: 'r_drag',
+      confidence: 0.9,
+      suggestedName: '测试',
+      reason: '测试',
+      tags: const ['猫耳', '二次元'],
+      ruleSetHash: 'h',
+      modelName: 'qwen3.5-flash',
+    );
+
+    tester.view.devicePixelRatio = 2.75;
+    tester.view.physicalSize = const Size(1080, 2340);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: const StarfolioApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 首页常态不展示快捷标签与高频标签
+    expect(find.text('近7天'), findsNothing);
+    expect(find.text('高频标签'), findsNothing);
+
+    // 聚焦搜索框后在下拉区展示快捷标签与高频标签
+    await tester.tap(find.byType(TextField).first);
+    await tester.pumpAndSettle();
+    expect(find.text('近7天'), findsOneWidget);
+    expect(find.text('含文字'), findsOneWidget);
+    expect(find.text('高频标签'), findsOneWidget);
+
+    // 切到「规则」页校验透明 proxyDecorator
+    await tester.tap(find.text('规则').last);
+    await tester.pumpAndSettle();
+    final reorderable = tester.widget<ReorderableListView>(
+      find.byType(ReorderableListView),
+    );
+    expect(reorderable.proxyDecorator, isNotNull);
+
+    // 切到「设置」页校验单次预算上限已移除
+    await tester.tap(find.text('设置').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(
+      find.text('进阶识别与开发者工具（阈值 / 并发 / 日志）'),
+    );
+    await tester.tap(find.text('进阶识别与开发者工具（阈值 / 并发 / 日志）'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('单次预算保护上限'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('DuplicatesPage header wraps cleanly with screenshot badge on narrow phone',
+      (tester) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    final now = DateTime(2026, 12, 31).millisecondsSinceEpoch;
+    for (var i = 0; i < 2; i++) {
+      await db.upsertScannedPhotoAsUncategorized(
+        photoId: 'dup_$i',
+        photoCompanion: PhotosCompanion.insert(
+          id: 'dup_$i',
+          mediaStoreId: 'ms_dup_$i',
+          displayName: 'shot_$i.png',
+          relativePath: const Value('Pictures/Screenshots'),
+          fileSize: const Value(2 * 1024 * 1024),
+          width: const Value(1080),
+          height: const Value(2400),
+          dateModified: now,
+          updatedAt: now,
+        ),
+      );
+    }
+    await db.applyDuplicateAssignments({
+      'dup_0': const DuplicateAssignment(
+        groupId: 'g1',
+        kind: DuplicateKind.similar,
+      ),
+      'dup_1': const DuplicateAssignment(
+        groupId: 'g1',
+        kind: DuplicateKind.similar,
+      ),
+    });
+
+    tester.view.devicePixelRatio = 3.0;
+    tester.view.physicalSize = const Size(1080, 2340); // 360dp 窄屏
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const DuplicatesPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('含截图/文字 · 请核对'), findsOneWidget);
+    expect(find.text('忽略此组'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

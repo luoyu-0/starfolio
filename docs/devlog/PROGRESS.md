@@ -13,18 +13,23 @@
 - **分类与角色识别精度优化 + 模型动态计价 + 脱敏 AI 诊断日志**：已完成。
 - **可调复判上限（0.90）、常驻角色词典（看图提取）、用量对比图与底部遮挡修复**：已完成。
 - **路径三层防护、去重截图置顶、滑选多选、仿原生菜单、液态水滴底栏与设置页分层重组**：已完成。
-- **全仓审计 P0/P1 根治 + 7 项真机体验精修（图 1~6 + 键盘视频）**：**已完成并待真机验证**。
+- **全仓审计 P0/P1 根治 + 7 项真机体验精修（图 1~6 + 键盘视频）**：已完成。
+- **第 10 轮真机体验精修（9 项反馈 + `openFolder` 根因修复）**：**已完成代码与测试，待真机覆盖装包验证**。
 
 ## 本轮完成清单
 
-- [x] 根治 3 项 P0：`FileOpsHandler` 单线程串行 + 原子占位 + 越界拦截 + `newMediaStoreId` 同步；`requeuePhotoForAi` 修复「重新 AI 分类」；`AndroidManifest` 补齐目录 `<queries>` 并移除 `Uri.fromFile`
-- [x] 加固 P1/P2：`PrivacyGuard` 空格身份证 + OCR fail-closed；`SettingsNotifier` 串行队列 + `saveUsageOnly` + `isHydrated` 保护；首轮/复判分开计费 + `extractVisualAnchor` 计费 + `DryRun` 可取消 + `AiTraceLogger` 写锁；`BackgroundSyncService` Binding 初始化；`AssetThumbnail` 24MB 字节预算；`RuleEditorPage` 保留 `pinned`/`cover` + `cacheWidth`；`RulesPage` 哈希补传词典；`AlbumsPage` 搜索 `_searchSeq`
-- [x] 修复图 1~6 与键盘视频：底栏恢复原版通透浅蓝/去波纹/恒定 `viewPadding.bottom`/防 `_positions.length == 1` 红屏；多选独立态与去描边；滚动自动弹出日期滑条（`ValueNotifier` 局部刷新）；渐变边界与右下角悬浮圆加号；精简首页「待归类」「重复与相似」重复副标题
+- [x] 修复真机点击「所在文件夹」无反应：`FileOpsHandler.openFolder` 移除非法 `FLAG_GRANT_READ_URI_PERMISSION`，补充 `resource/folder` 兼容分支与单段目录名自动探查；`AndroidManifest.xml` `<queries>` 补全 `resource/folder`
+- [x] 排除相册弹窗拆分交互：左侧点相册名/路径直接调默认文件管理器查看（`MediaScanService.fetchAlbums` 补 `relativePath`），右侧独立复选框勾选排除
+- [x] 首页搜索下拉化：快捷维度（「近7天」「含文字」等）与「最近搜索 / 高频标签」收拢至搜索框聚焦下拉卡片，键盘收起自动失焦收拢
+- [x] 修复「重复与相似」卡片头部窄屏溢出（`Wrap` + `Expanded` + 紧凑「忽略此组」）；收紧 `CategoryPhotosPage` 右侧滑条热区至滑块本体（日期气泡 `IgnorePointer`）
+- [x] `RulesPage` 拖拽 `proxyDecorator` 改用完全透明 `Material` 去除方角白底遮挡；`PhotoDetailPage` 顶部栏去除与底部/抽屉重复的「记入角色词典」「详情」按钮
+- [x] 全链路移除「单次预算保护上限」；选图器升级支持「文件夹视图 / 虚拟相册视图」双视图统一样式切换与跨视图混选
 
 ## 最新验证基线
 
-- `flutter analyze`：`No issues found!`（4.2s）
-- `flutter test --no-pub`：68/68 全部通过（含新增空格/短横线身份证校验、`requeuePhotoForAi` 与 `mediaStoreId` 同步回归、悬浮圆加号与详情抽屉验证及全部 4 视口响应式布局测试）
+- `flutter analyze`：`No issues found!`（4.1s）
+- `flutter test --no-pub`：70/70 全部通过（新增 `DuplicatesPage` 窄屏防溢出、`AlbumsPage` 搜索下拉、`RulesPage` 透明拖拽代理、`SettingsPage` 去预算上限与 `PhotoDetailPage` 顶栏精简校验）
+- APK 构建：`build/app/outputs/flutter-apk/app-debug.apk` 成功（41.1s），已覆盖安装并冷启真机 `2710407a`
 
 ## 下一步建议
 
