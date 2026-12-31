@@ -336,32 +336,48 @@ class FileOpsHandler(
         }
         cleaned = cleaned.removePrefix("/storage/emulated/0").trim('/')
         if (cleaned.isNotEmpty()) {
-            val maybeFile = File(root, cleaned)
-            if (maybeFile.exists() && maybeFile.isFile) {
-                cleaned = maybeFile.parentFile?.absolutePath
+            var target = File(root, cleaned)
+            if (!target.exists() && !cleaned.contains('/')) {
+                val prefixes = listOf("Pictures", "DCIM", "Download", "Documents")
+                for (prefix in prefixes) {
+                    val candidate = File(root, "$prefix/$cleaned")
+                    if (candidate.exists()) {
+                        cleaned = "$prefix/$cleaned"
+                        target = candidate
+                        break
+                    }
+                }
+            }
+            if (target.exists() && target.isFile) {
+                cleaned = target.parentFile?.absolutePath
                     ?.removePrefix(root)
                     ?.trim('/') ?: ""
             }
         }
-        val encodedRel = Uri.encode(cleaned, "/")
         val docUri = Uri.parse(
-            if (encodedRel.isNotEmpty()) {
+            if (cleaned.isNotEmpty()) {
                 "content://com.android.externalstorage.documents/document/primary%3A${Uri.encode(cleaned)}"
             } else {
                 "content://com.android.externalstorage.documents/root/primary"
             }
         )
+        // 严禁对非本应用持有的 externalstorage.documents URI 附加 FLAG_GRANT_READ_URI_PERMISSION，
+        // 否则 Android 11+ 会抛出 SecurityException 导致跳转失败。
         val candidates = listOf(
             Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(docUri, "vnd.android.document/directory")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(docUri, "resource/folder")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             },
             Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(
                     Uri.parse("content://com.android.externalstorage.documents/root/primary"),
                     "vnd.android.document/root",
                 )
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             },
         )
         for (intent in candidates) {

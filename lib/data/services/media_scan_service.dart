@@ -18,11 +18,13 @@ class AlbumFolderInfo {
     required this.id,
     required this.name,
     required this.assetCount,
+    this.relativePath = '',
   });
 
   final String id;
   final String name;
   final int assetCount;
+  final String relativePath;
 }
 
 class MediaScanSummary {
@@ -74,7 +76,25 @@ class MediaScanService {
     for (final path in paths) {
       final count = await path.assetCountAsync;
       if (count <= 0) continue;
-      result.add(AlbumFolderInfo(id: path.id, name: path.name, assetCount: count));
+      String relativePath = '';
+      try {
+        final first = await path.getAssetListPaged(page: 0, size: 1);
+        if (first.isNotEmpty) {
+          relativePath = (first.first.relativePath ?? '')
+              .replaceAll('\\', '/')
+              .replaceAll(RegExp(r'/+$'), '');
+        }
+      } catch (_) {
+        relativePath = '';
+      }
+      result.add(
+        AlbumFolderInfo(
+          id: path.id,
+          name: path.name,
+          assetCount: count,
+          relativePath: relativePath,
+        ),
+      );
     }
     result.sort((a, b) => b.assetCount.compareTo(a.assetCount));
     return result;

@@ -49,7 +49,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
   final _apiKeyController = TextEditingController();
   final _baseUrlController = TextEditingController();
   final _templateController = TextEditingController();
-  final _budgetController = TextEditingController();
 
   bool _obscureApiKey = true;
   bool _testingConnection = false;
@@ -69,7 +68,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
     _apiKeyController.dispose();
     _baseUrlController.dispose();
     _templateController.dispose();
-    _budgetController.dispose();
     super.dispose();
   }
 
@@ -78,8 +76,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
     _apiKeyController.text = s.apiKey;
     _baseUrlController.text = s.baseUrl;
     _templateController.text = s.namingTemplate;
-    _budgetController.text =
-        s.budgetLimitCny > 0 ? s.budgetLimitCny.toString() : '';
     final isPreset = _namingPresets.any((e) => e.$2 == s.namingTemplate);
     _customTemplateOpen = !isPreset;
     // 仅在异步配置水合完成后锁定，避免默认值抢先锁死覆写用户已保存配置。
@@ -176,24 +172,126 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
           title: const Text('排除相册'),
           content: SizedBox(
             width: 360,
-            child: ListView(
-              shrinkWrap: true,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (final album in albums)
-                  CheckboxListTile(
-                    value: selected.contains(album.name),
-                    title: Text(album.name),
-                    subtitle: Text('${album.assetCount} 张'),
-                    onChanged: (checked) {
-                      setDialogState(() {
-                        if (checked == true) {
-                          selected.add(album.name);
-                        } else {
-                          selected.remove(album.name);
-                        }
-                      });
-                    },
+                Text(
+                  '点右侧复选框排除，点相册名在文件管理器中查看',
+                  style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                      ),
+                ),
+                const SizedBox(height: 8),
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      for (final album in albums) ...[
+                        Row(
+                          children: [
+                            Expanded(
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(10),
+                                onTap: () async {
+                                  final pathToOpen =
+                                      album.relativePath.isNotEmpty
+                                          ? album.relativePath
+                                          : album.name;
+                                  final ok = await ref
+                                      .read(nativeFileOpsServiceProvider)
+                                      .openFolder(pathToOpen);
+                                  if (!ok) {
+                                    await Clipboard.setData(
+                                      ClipboardData(text: pathToOpen),
+                                    );
+                                    if (mounted) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        const SnackBar(
+                                          content: Text(
+                                            '未找到可用的文件管理器，已复制文件夹路径',
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                  }
+                                },
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 8,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(
+                                              album.name,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: Theme.of(ctx)
+                                                  .textTheme
+                                                  .bodyMedium
+                                                  ?.copyWith(
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                            ),
+                                            const SizedBox(height: 1),
+                                            Text(
+                                              album.relativePath.isNotEmpty
+                                                  ? '${album.assetCount} 张 · ${album.relativePath}'
+                                                  : '${album.assetCount} 张',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: Theme.of(ctx)
+                                                  .textTheme
+                                                  .bodySmall
+                                                  ?.copyWith(
+                                                    color: Theme.of(ctx)
+                                                        .colorScheme
+                                                        .onSurfaceVariant,
+                                                  ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Icon(
+                                        Icons.open_in_new_rounded,
+                                        size: 16,
+                                        color: Theme.of(ctx)
+                                            .colorScheme
+                                            .primary
+                                            .withValues(alpha: 0.8),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Checkbox(
+                              value: selected.contains(album.name),
+                              onChanged: (checked) {
+                                setDialogState(() {
+                                  if (checked == true) {
+                                    selected.add(album.name);
+                                  } else {
+                                    selected.remove(album.name);
+                                  }
+                                });
+                              },
+                            ),
+                          ],
+                        ),
+                      ],
+                    ],
                   ),
+                ),
               ],
             ),
           ),
@@ -822,7 +920,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                             SwitchListTile(
                               contentPadding: EdgeInsets.zero,
                               title: const Text('后台同时自动 AI 分类'),
-                              subtitle: const Text('每轮最多处理 20 张，受隐私与预算保护'),
+                              subtitle: const Text('每轮最多处理 20 张，受本地隐私保护'),
                               value: settings.backgroundAutoClassify,
                               onChanged: (v) => notifier.update(
                                 settings.copyWith(backgroundAutoClassify: v),
@@ -989,40 +1087,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                             onChanged: (v) => notifier.update(
                               settings.copyWith(concurrency: v.round()),
                             ),
-                          ),
-                          TextField(
-                            controller: _budgetController,
-                            keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true,
-                            ),
-                            decoration: const InputDecoration(
-                              labelText: '单次预算保护上限（元，0 不限制）',
-                              prefixText: '¥ ',
-                              isDense: true,
-                            ),
-                            onChanged: (v) {
-                              final trimmed = v.trim();
-                              if (trimmed.isEmpty) {
-                                notifier.update(
-                                  settings.copyWith(budgetLimitCny: 0.0),
-                                );
-                                return;
-                              }
-                              final parsed = double.tryParse(trimmed);
-                              if (parsed != null && parsed >= 0) {
-                                notifier.update(
-                                  settings.copyWith(budgetLimitCny: parsed),
-                                );
-                              }
-                            },
-                            onSubmitted: (v) {
-                              final parsed = double.tryParse(v.trim()) ?? 0.0;
-                              notifier.update(
-                                settings.copyWith(
-                                  budgetLimitCny: parsed < 0 ? 0.0 : parsed,
-                                ),
-                              );
-                            },
                           ),
                           const Divider(height: 20),
                           SwitchListTile(
