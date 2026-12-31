@@ -30,6 +30,7 @@ class AppSettings {
     this.cameraVirtualOnly = true,
     this.cameraRiskConfirmed = false,
     this.backgroundScanEnabled = false,
+    this.backgroundAutoClassify = false,
     this.backgroundIntervalHours = 6,
   });
 
@@ -54,6 +55,7 @@ class AppSettings {
   final bool cameraVirtualOnly;
   final bool cameraRiskConfirmed;
   final bool backgroundScanEnabled;
+  final bool backgroundAutoClassify;
   final int backgroundIntervalHours;
 
   bool get hasApiKey => apiKey.trim().isNotEmpty;
@@ -97,6 +99,7 @@ class AppSettings {
     bool? cameraVirtualOnly,
     bool? cameraRiskConfirmed,
     bool? backgroundScanEnabled,
+    bool? backgroundAutoClassify,
     int? backgroundIntervalHours,
   }) {
     return AppSettings(
@@ -124,6 +127,8 @@ class AppSettings {
       cameraRiskConfirmed: cameraRiskConfirmed ?? this.cameraRiskConfirmed,
       backgroundScanEnabled:
           backgroundScanEnabled ?? this.backgroundScanEnabled,
+      backgroundAutoClassify:
+          backgroundAutoClassify ?? this.backgroundAutoClassify,
       backgroundIntervalHours:
           backgroundIntervalHours ?? this.backgroundIntervalHours,
     );
@@ -160,6 +165,7 @@ class SettingsRepository {
   static const _kCameraVirtualOnly = 'camera_virtual_only';
   static const _kCameraRiskConfirmed = 'camera_risk_confirmed';
   static const _kBgScanEnabled = 'background_scan_enabled';
+  static const _kBgAutoClassify = 'background_auto_classify';
   static const _kBgIntervalHours = 'background_interval_hours';
 
   Future<SharedPreferences> _ensurePrefs() async {
@@ -204,6 +210,7 @@ class SettingsRepository {
       cameraVirtualOnly: prefs.getBool(_kCameraVirtualOnly) ?? true,
       cameraRiskConfirmed: prefs.getBool(_kCameraRiskConfirmed) ?? false,
       backgroundScanEnabled: prefs.getBool(_kBgScanEnabled) ?? false,
+      backgroundAutoClassify: prefs.getBool(_kBgAutoClassify) ?? false,
       backgroundIntervalHours:
           (prefs.getInt(_kBgIntervalHours) ?? 6).clamp(1, 24),
     );
@@ -235,6 +242,7 @@ class SettingsRepository {
     await prefs.setBool(_kCameraVirtualOnly, settings.cameraVirtualOnly);
     await prefs.setBool(_kCameraRiskConfirmed, settings.cameraRiskConfirmed);
     await prefs.setBool(_kBgScanEnabled, settings.backgroundScanEnabled);
+    await prefs.setBool(_kBgAutoClassify, settings.backgroundAutoClassify);
     await prefs.setInt(_kBgIntervalHours, settings.backgroundIntervalHours);
   }
 

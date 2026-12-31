@@ -81,6 +81,7 @@ class MediaScanService {
   Future<MediaScanSummary> incrementalScan({
     required Set<String> excludedAlbumNames,
     bool computeDuplicateHashes = true,
+    void Function()? onPageSynced,
   }) async {
     final paths = await PhotoManager.getAssetPathList(
       type: RequestType.image,
@@ -224,6 +225,7 @@ class MediaScanService {
           ),
         );
       }
+      onPageSynced?.call();
     }
 
     await _db.markMissingPhotosNotIn(activeIds);

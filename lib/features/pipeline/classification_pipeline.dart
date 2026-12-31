@@ -144,13 +144,14 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
     _ref.read(dataRevisionProvider.notifier).state++;
   }
 
-  /// 第 1 步：增量扫描新图直入「待归类」，同时聚类「重复与相似」虚拟相册。
+  /// 第 1 步：增量扫描新图直入「待归类」，聚类「重复与相似」；
+  /// 若已连接 AI 且存在启用规则，自动衔接从「待归类」慢慢分类。
   Future<void> scanAndPrepare() async {
     if (state.isBusy) return;
     final gen = ++_generation;
     state = const PipelineState(
       phase: PipelinePhase.scanning,
-      statusMessage: '正在扫描新照片归入「待归类」，并检测重复与相似图…',
+      statusMessage: '',
     );
 
     try {
@@ -167,6 +168,9 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
       final summary = await _scanner.incrementalScan(
         excludedAlbumNames: _settings.excludedAlbums.toSet(),
         computeDuplicateHashes: true,
+        onPageSynced: () {
+          if (gen == _generation) _bumpDataRevision();
+        },
       );
       if (gen != _generation) return;
       _bumpDataRevision();
@@ -186,16 +190,30 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
         return;
       }
 
-      final estCost =
-          AppSettings.estimateBatchCostCny(summary.totalPendingCount);
+      final enabledRules = await _db.getEnabledCustomCategories();
+      if (gen != _generation) return;
+
+      // 扫描完成后直接入「待归类」，若具备条件则自动衔接百炼 API 慢慢分。
+      if (_settings.hasApiKey && enabledRules.isNotEmpty) {
+        state = PipelineState(
+          phase: PipelinePhase.idle,
+          scannedCount: summary.scannedCount,
+          excludedCount: summary.excludedCount,
+          duplicatePhotoCount: summary.duplicatePhotoCount,
+          totalPending: summary.totalPendingCount,
+        );
+        await startOrResumeClassification();
+        return;
+      }
+
       state = PipelineState(
-        phase: PipelinePhase.readyToConfirm,
+        phase: PipelinePhase.completed,
         scannedCount: summary.scannedCount,
         excludedCount: summary.excludedCount,
         duplicatePhotoCount: summary.duplicatePhotoCount,
         totalPending: summary.totalPendingCount,
-        statusMessage: '已将 ${summary.totalPendingCount} 张新图放入「待归类」$dupText。'
-            '点击开始整理（预估约 ¥${estCost.toStringAsFixed(4)}）。',
+        statusMessage: '已将 ${summary.totalPendingCount} 张照片放入「待归类」$dupText。'
+            '${!_settings.hasApiKey ? '连接 AI 服务后即可自动分类。' : '新建分类规则后即可自动分类。'}',
       );
     } catch (e) {
       if (gen != _generation) return;
