@@ -708,10 +708,12 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
       model: completion.modelName,
     );
     var totalCostCny = primaryCost;
+    final aliasMap = PromptBuilder.buildRuleAliasMap(enabledRules);
     var parsed = PromptBuilder.parseAiClassificationJson(
       rawContent: completion.content,
       validEnabledCategoryIds: validEnabledIds,
       confidenceThreshold: settings.confidenceThreshold,
+      enabledRules: enabledRules,
     );
     var usedModel = completion.modelName;
 
@@ -748,6 +750,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
       final candidates = await _loadReferenceCandidatesByIds(
         candidateIds: verifyPlan.candidateIds,
         ruleMap: ruleMap,
+        idToAlias: aliasMap.idToAlias,
       );
       if (candidates.isNotEmpty && shouldAbort?.call() != true) {
         final verifyModel = settings.secondaryModel.trim().isNotEmpty
@@ -755,6 +758,12 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
             : settings.primaryModel;
         final candidateNames =
             candidates.map((c) => c.categoryName).toList(growable: false);
+        final primaryCatName = ruleMap[parsed.categoryId]?.name ??
+            SystemCategories.uncategorizedName;
+        final primaryShortId = aliasMap.idToAlias[parsed.categoryId] ??
+            SystemCategories.uncategorized;
+        final primarySummary =
+            '分类：「$primaryCatName」(id="$primaryShortId")，置信度：${parsed.confidence.toStringAsFixed(2)}，标题：「${parsed.suggestedName}」，依据：${parsed.reason}';
         final verifySw = Stopwatch()..start();
         try {
           // 复判时提升目标图清晰度至 768px 以保留光环、异色瞳与发饰等关键特征。
@@ -787,6 +796,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
             userPromptText: userPrompt,
             targetImageBytes: targetBytes,
             candidates: candidates,
+            primarySummary: primarySummary,
             cancelToken: cancelToken,
           );
           verifySw.stop();
@@ -802,6 +812,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
             rawContent: verified.content,
             validEnabledCategoryIds: validEnabledIds,
             confidenceThreshold: settings.confidenceThreshold,
+            enabledRules: enabledRules,
           );
           usedModel = verified.modelName;
           wasVerified = true;
@@ -865,6 +876,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
       _loadReferenceCandidatesByIds({
     required List<String> candidateIds,
     required Map<String, CategoryRuleModel> ruleMap,
+    required Map<String, String> idToAlias,
   }) async {
     final result =
         <({String categoryId, String categoryName, List<Uint8List> images})>[];
@@ -888,7 +900,11 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
         }
       }
       if (imgs.isNotEmpty) {
-        result.add((categoryId: rule.id, categoryName: rule.name, images: imgs));
+        result.add((
+          categoryId: idToAlias[rule.id] ?? rule.id,
+          categoryName: rule.name,
+          images: imgs,
+        ));
       }
     }
     return result;

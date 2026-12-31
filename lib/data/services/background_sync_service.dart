@@ -119,6 +119,7 @@ void starfolioWorkmanagerDispatcher() {
             rawContent: completion.content,
             validEnabledCategoryIds: validIds,
             confidenceThreshold: settings.confidenceThreshold,
+            enabledRules: enabledRules,
           );
           await db.saveClassificationResult(
             photoId: photo.id,

@@ -13,6 +13,7 @@ abstract final class PromptBuilder {
 
   static final RegExp _noiseFileNamePattern = RegExp(
     r'^(?:img|pxl|vid|dcim|dsc|mvimg|screenshot|screenshots|mmexport|wx_camera|micromsg|photo|save|image|pic)(?:[_-].*|\d.*)?$'
+    r'|^(?:bili_poster|bilibili|xhs|rednote|weibo|tieba|douyin|tiktok|twitter|pixiv|download|export|cache|temp|tmp|cropped|edited)[_-]?\d[\d_-]*$'
     r'|^qq图片.*$'
     r'|^[\d_\-\s]+$',
     caseSensitive: false,
@@ -20,6 +21,26 @@ abstract final class PromptBuilder {
   static final RegExp _hexOnlyPattern = RegExp(r'^[0-9a-f]+$', caseSensitive: false);
   static final RegExp _stripSeparatorPattern = RegExp(r'[\s_\-]+');
   static final RegExp _meaningfulCharPattern = RegExp(r'[\p{L}\p{N}]', unicode: true);
+
+  /// 为启用的自定义规则分配稳定短码（`r1`, `r2`, ...），避免模型抄错 36 位 UUID。
+  static ({Map<String, String> idToAlias, Map<String, String> aliasToId})
+      buildRuleAliasMap(List<CategoryRuleModel> rules) {
+    final active = rules
+        .where((r) => r.enabled && !r.isSystem)
+        .toList(growable: false)
+      ..sort((a, b) {
+        final cmp = a.priority.compareTo(b.priority);
+        return cmp != 0 ? cmp : a.id.compareTo(b.id);
+      });
+    final idToAlias = <String, String>{};
+    final aliasToId = <String, String>{};
+    for (var i = 0; i < active.length; i++) {
+      final alias = 'r${i + 1}';
+      idToAlias[active[i].id] = alias;
+      aliasToId[alias] = active[i].id;
+    }
+    return (idToAlias: idToAlias, aliasToId: aliasToId);
+  }
 
   /// 从原始文件名提取有意义的角色/主题线索，过滤相机流水号、截图名、微信/QQ 缓存与 UUID。
   static String extractMeaningfulFileNameHint(String displayName) {
@@ -166,13 +187,14 @@ abstract final class PromptBuilder {
         final cmp = a.priority.compareTo(b.priority);
         return cmp != 0 ? cmp : a.id.compareTo(b.id);
       });
+    final aliasMap = buildRuleAliasMap(active);
 
     final buffer = StringBuffer()
       ..writeln('你是严谨的个人相册视觉分类与命名助手。')
       ..writeln('任务：根据图片内容、元数据和本地 OCR 文本摘要，从下方自定义分类规则中选择最匹配的唯一主分类，并产出简洁有意义的中文标题、归类依据与检索标签。')
       ..writeln()
       ..writeln('判定准则：')
-      ..writeln('1. 仅允许返回下方列表中的 category_id；若均不匹配或画面难以判定，返回 "${SystemCategories.uncategorized}"。')
+      ..writeln('1. 仅允许返回下方列表中的短 category_id（如 r1、r2）；若均不匹配或画面难以判定，返回 "${SystemCategories.uncategorized}"。')
       ..writeln('2. 多标签冲突时，严格按照规则 priority（数字越小越优先）选择优先级最高的匹配项，并将次匹配填入 secondary_category_id（否则填 null）。')
       ..writeln('3. 务必遵守每条规则的 negative_hint（排除边界）。')
       ..writeln('4. 请先在 reason 中客观分析核心视觉特征与潜在跨类歧义，再给出校准后的 confidence。')
@@ -184,7 +206,7 @@ abstract final class PromptBuilder {
       ..writeln('6. suggested_name 为 4~14 字简洁有意义的中文标题，不含日期、序号或文件扩展名。遇动漫、游戏、虚拟主播等角色时，优先结合显著身份特征（发色、瞳色、光环、发饰、标志配饰）与 OCR/文件名线索识别具体角色名与作品简称，或采用规则中指定的专属角色称呼；无法确信时客观描述外貌与动作，严禁臆造不存在的角色名或张冠李戴。')
       ..writeln('7. tags 为 2~5 个简短中文检索关键词（如有确信角色名或作品名请一并纳入）。')
       ..writeln('8. 严格输出单个 JSON 对象，reason 字段放在 confidence 之前，禁止输出 Markdown 代码块或任何额外解释：')
-      ..writeln('{"category_id":"string","reason":"一句话说明归类依据与潜在歧义","confidence":0.78,"secondary_category_id":null,"suggested_name":"标题","tags":["词1","词2","词3"]}')
+      ..writeln('{"category_id":"r1","reason":"一句话说明归类依据与潜在歧义","confidence":0.78,"secondary_category_id":null,"suggested_name":"标题","tags":["词1","词2","词3"]}')
       ..writeln()
       ..writeln('自定义分类规则（按 priority 升序）：');
 
@@ -192,8 +214,9 @@ abstract final class PromptBuilder {
       buffer.writeln('（当前无启用的自定义规则，请一律返回 "${SystemCategories.uncategorized}"）');
     } else {
       for (final rule in active) {
+        final shortId = aliasMap.idToAlias[rule.id] ?? rule.id;
         buffer.writeln(
-          '- [priority=${rule.priority}] id="${rule.id}" | 名称="${rule.name}" | 判定标准="${rule.description}"'
+          '- [priority=${rule.priority}] id="$shortId" | 名称="${rule.name}" | 判定标准="${rule.description}"'
           '${rule.negativeHint.trim().isNotEmpty ? ' | 排除边界="${rule.negativeHint.trim()}"' : ''}'
           '${rule.visualAnchorSummary.trim().isNotEmpty ? ' | 视觉锚点="${rule.visualAnchorSummary.trim()}"' : ''}'
           '${rule.referenceImages.isNotEmpty ? ' | 含参考样图=是（跨换装/背景仍以核心身份特征为准，非同一主体勿强归此类）' : ''}',
@@ -243,11 +266,12 @@ abstract final class PromptBuilder {
     return buffer.toString();
   }
 
-  /// 容错解析视觉模型返回的 JSON 结果。
+  /// 容错解析视觉模型返回的 JSON 结果（支持 UUID、短码 `r1`、纯数字 priority 及规则名称回译）。
   static ParsedAiClassification parseAiClassificationJson({
     required String rawContent,
     required Set<String> validEnabledCategoryIds,
     required double confidenceThreshold,
+    List<CategoryRuleModel>? enabledRules,
   }) {
     final jsonText = _extractJsonObject(rawContent);
     final decoded = jsonDecode(jsonText);
@@ -255,30 +279,37 @@ abstract final class PromptBuilder {
       throw const FormatException('模型返回的 JSON 根节点不是对象');
     }
 
-    final rawCategoryId = (decoded['category_id'] as String?)?.trim() ?? '';
-    final rawSecondary = (decoded['secondary_category_id'] as String?)?.trim();
-    final rawConfidence = decoded['confidence'];
-    final confidence = _parseConfidence(rawConfidence);
+    final resolvedCategoryId = _resolveCategoryId(
+      decoded['category_id']?.toString(),
+      validEnabledCategoryIds: validEnabledCategoryIds,
+      enabledRules: enabledRules,
+    );
+    final resolvedSecondaryId = _resolveCategoryId(
+      decoded['secondary_category_id']?.toString(),
+      validEnabledCategoryIds: validEnabledCategoryIds,
+      enabledRules: enabledRules,
+    );
+    final confidence = _parseConfidence(decoded['confidence']);
 
-    final isValidPrimary = rawCategoryId.isNotEmpty &&
-        rawCategoryId != SystemCategories.uncategorized &&
-        validEnabledCategoryIds.contains(rawCategoryId);
+    final isValidPrimary = resolvedCategoryId != null &&
+        resolvedCategoryId != SystemCategories.uncategorized &&
+        validEnabledCategoryIds.contains(resolvedCategoryId);
 
     String finalCategoryId;
-    String? finalSecondaryId = (rawSecondary != null &&
-            rawSecondary.isNotEmpty &&
-            validEnabledCategoryIds.contains(rawSecondary))
-        ? rawSecondary
+    String? finalSecondaryId = (resolvedSecondaryId != null &&
+            resolvedSecondaryId != SystemCategories.uncategorized &&
+            validEnabledCategoryIds.contains(resolvedSecondaryId))
+        ? resolvedSecondaryId
         : null;
 
     if (!isValidPrimary || confidence < confidenceThreshold) {
       finalCategoryId = SystemCategories.uncategorized;
       // 置信度不足但 ID 合法时保留原推荐为次选，便于照片详情页参考。
       if (isValidPrimary) {
-        finalSecondaryId = rawCategoryId;
+        finalSecondaryId = resolvedCategoryId;
       }
     } else {
-      finalCategoryId = rawCategoryId;
+      finalCategoryId = resolvedCategoryId;
       if (finalSecondaryId == finalCategoryId) {
         finalSecondaryId = null;
       }
@@ -317,6 +348,60 @@ abstract final class PromptBuilder {
       reason: reason.isEmpty ? '模型未提供具体依据' : reason,
       tags: tags,
     );
+  }
+
+  static String? _resolveCategoryId(
+    String? raw, {
+    required Set<String> validEnabledCategoryIds,
+    List<CategoryRuleModel>? enabledRules,
+  }) {
+    final token = raw?.trim() ?? '';
+    if (token.isEmpty || token.toLowerCase() == 'null') return null;
+    if (token == SystemCategories.uncategorized) {
+      return SystemCategories.uncategorized;
+    }
+    // 1. 精确匹配真实 ID
+    if (validEnabledCategoryIds.contains(token)) return token;
+    if (enabledRules == null || enabledRules.isEmpty) return null;
+
+    final aliasMap = buildRuleAliasMap(enabledRules);
+    final lowerToken = token.toLowerCase();
+
+    // 2. 匹配短码 r1 / r2 ...
+    final byAlias = aliasMap.aliasToId[lowerToken];
+    if (byAlias != null && validEnabledCategoryIds.contains(byAlias)) {
+      return byAlias;
+    }
+
+    // 3. 兜底匹配纯数字（优先匹配 priority，其次匹配 r<N>）
+    if (RegExp(r'^\d+$').hasMatch(token)) {
+      final numVal = int.tryParse(token);
+      if (numVal != null) {
+        for (final r in enabledRules) {
+          if (r.enabled &&
+              !r.isSystem &&
+              r.priority == numVal &&
+              validEnabledCategoryIds.contains(r.id)) {
+            return r.id;
+          }
+        }
+        final byNumAlias = aliasMap.aliasToId['r$numVal'];
+        if (byNumAlias != null && validEnabledCategoryIds.contains(byNumAlias)) {
+          return byNumAlias;
+        }
+      }
+    }
+
+    // 4. 兜底匹配规则精确中文名称
+    for (final r in enabledRules) {
+      if (r.enabled &&
+          !r.isSystem &&
+          r.name.trim() == token &&
+          validEnabledCategoryIds.contains(r.id)) {
+        return r.id;
+      }
+    }
+    return null;
   }
 
   static String _extractJsonObject(String raw) {

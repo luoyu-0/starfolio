@@ -237,7 +237,7 @@ class BailianApiClient {
     return result.content.trim();
   }
 
-  /// 低置信度二次复判：仅附带 1~2 个候选分类的参考样图与待分类图做对比判定（M2）。
+  /// 双向参考样图复判：携带首轮初判摘要与反确认偏误护栏，对比候选分类样图做出终审判定（M2）。
   Future<AiCompletionResult> verifyWithReferenceImages({
     required String baseUrl,
     required String apiKey,
@@ -247,10 +247,17 @@ class BailianApiClient {
     required Uint8List targetImageBytes,
     required List<({String categoryId, String categoryName, List<Uint8List> images})>
         candidates,
+    String? primarySummary,
     CancelToken? cancelToken,
   }) async {
     final trimmedModel = model.trim();
     final userContent = <Map<String, dynamic>>[];
+    if (primarySummary != null && primarySummary.trim().isNotEmpty) {
+      userContent.add({
+        'type': 'text',
+        'text': '【首轮初判参考】（请审慎核验，勿盲目推翻也勿盲目维持）：\n${primarySummary.trim()}',
+      });
+    }
     for (final candidate in candidates) {
       if (candidate.images.isEmpty) continue;
       userContent.add({
@@ -268,10 +275,10 @@ class BailianApiClient {
     }
     userContent.add({
       'type': 'text',
-      'text': '待分类的目标图片如下。请逐项对比目标图与上述参考样图的【核心身份不变特征】（如发色渐变、瞳色/异色瞳、耳型、光环、标志发饰或结构）：\n'
-          '1. 若核心身份特征高度吻合，即使更换了服饰（如古风/现代）、背景或画风，也应判定为对应参考样图分类；\n'
-          '2. 严禁仅因同为二次元/插画/AI 画风就把核心特征不同的其他角色或物体误归入参考样图分类，若不匹配请改判其他更合适的分类或 "uncategorized"；\n'
-          '3. 在 reason 中明确写出与参考样图对比后的相同点与不同点。',
+      'text': '待分类的目标图片如下。请注意：目标图很可能并不属于上述参考样图分类，严禁因提供了参考样图就牵强附会！\n'
+          '1. 只有逐项核对核心身份不变特征（发色渐变、瞳色/异色瞳、耳型/角/光环、标志装饰）高度一致、确属同一角色时，才判定为该参考样图分类；同一分类若含多个不同角色，须严格区分各角色特征，切勿张冠李戴；\n'
+          '2. 若首轮已准确辨认出其他公域动漫/游戏角色（如《蔚蓝档案》《绝区零》等）或存在明显核心特征冲突，严禁改判为参考样图分类，必须保留或改判其他更合适的分类，并沿用或优化首轮准确的角色命名；\n'
+          '3. 严格输出与系统规则一致的短 category_id（如 r1、r2 或 "uncategorized"），在 reason 中明确写出与参考样图逐项对比的相同点与冲突点。',
     });
     userContent.add({
       'type': 'image_url',
