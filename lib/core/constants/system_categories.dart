@@ -2,10 +2,12 @@ abstract final class SystemCategories {
   static const String uncategorized = 'uncategorized';
   static const String duplicates = 'duplicates';
   static const String excluded = 'excluded';
+  static const String allPhotos = '__all__';
 
   static const String uncategorizedName = '待归类';
   static const String duplicatesName = '重复与相似';
   static const String excludedName = '隐私与排除';
+  static const String allPhotosName = '全部照片';
 
   static const int uncategorizedColor = 0xFF3B5BFF;
   static const int duplicatesColor = 0xFFD97706;

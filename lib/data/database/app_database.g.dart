@@ -1358,6 +1358,32 @@ class $CategoriesTable extends Categories
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _pinnedMeta = const VerificationMeta('pinned');
+  @override
+  late final GeneratedColumn<bool> pinned = GeneratedColumn<bool>(
+    'pinned',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("pinned" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _coverMediaStoreIdMeta = const VerificationMeta(
+    'coverMediaStoreId',
+  );
+  @override
+  late final GeneratedColumn<String> coverMediaStoreId =
+      GeneratedColumn<String>(
+        'cover_media_store_id',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+        defaultValue: const Constant(''),
+      );
   static const VerificationMeta _sortOrderMeta = const VerificationMeta(
     'sortOrder',
   );
@@ -1394,6 +1420,8 @@ class $CategoriesTable extends Categories
     colorValue,
     enabled,
     isSystem,
+    pinned,
+    coverMediaStoreId,
     sortOrder,
     updatedAt,
   ];
@@ -1493,6 +1521,21 @@ class $CategoriesTable extends Categories
         isSystem.isAcceptableOrUnknown(data['is_system']!, _isSystemMeta),
       );
     }
+    if (data.containsKey('pinned')) {
+      context.handle(
+        _pinnedMeta,
+        pinned.isAcceptableOrUnknown(data['pinned']!, _pinnedMeta),
+      );
+    }
+    if (data.containsKey('cover_media_store_id')) {
+      context.handle(
+        _coverMediaStoreIdMeta,
+        coverMediaStoreId.isAcceptableOrUnknown(
+          data['cover_media_store_id']!,
+          _coverMediaStoreIdMeta,
+        ),
+      );
+    }
     if (data.containsKey('sort_order')) {
       context.handle(
         _sortOrderMeta,
@@ -1560,6 +1603,14 @@ class $CategoriesTable extends Categories
         DriftSqlType.bool,
         data['${effectivePrefix}is_system'],
       )!,
+      pinned: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}pinned'],
+      )!,
+      coverMediaStoreId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}cover_media_store_id'],
+      )!,
       sortOrder: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}sort_order'],
@@ -1589,6 +1640,8 @@ class Category extends DataClass implements Insertable<Category> {
   final int colorValue;
   final bool enabled;
   final bool isSystem;
+  final bool pinned;
+  final String coverMediaStoreId;
   final int sortOrder;
   final int updatedAt;
   const Category({
@@ -1603,6 +1656,8 @@ class Category extends DataClass implements Insertable<Category> {
     required this.colorValue,
     required this.enabled,
     required this.isSystem,
+    required this.pinned,
+    required this.coverMediaStoreId,
     required this.sortOrder,
     required this.updatedAt,
   });
@@ -1620,6 +1675,8 @@ class Category extends DataClass implements Insertable<Category> {
     map['color_value'] = Variable<int>(colorValue);
     map['enabled'] = Variable<bool>(enabled);
     map['is_system'] = Variable<bool>(isSystem);
+    map['pinned'] = Variable<bool>(pinned);
+    map['cover_media_store_id'] = Variable<String>(coverMediaStoreId);
     map['sort_order'] = Variable<int>(sortOrder);
     map['updated_at'] = Variable<int>(updatedAt);
     return map;
@@ -1638,6 +1695,8 @@ class Category extends DataClass implements Insertable<Category> {
       colorValue: Value(colorValue),
       enabled: Value(enabled),
       isSystem: Value(isSystem),
+      pinned: Value(pinned),
+      coverMediaStoreId: Value(coverMediaStoreId),
       sortOrder: Value(sortOrder),
       updatedAt: Value(updatedAt),
     );
@@ -1664,6 +1723,8 @@ class Category extends DataClass implements Insertable<Category> {
       colorValue: serializer.fromJson<int>(json['colorValue']),
       enabled: serializer.fromJson<bool>(json['enabled']),
       isSystem: serializer.fromJson<bool>(json['isSystem']),
+      pinned: serializer.fromJson<bool>(json['pinned']),
+      coverMediaStoreId: serializer.fromJson<String>(json['coverMediaStoreId']),
       sortOrder: serializer.fromJson<int>(json['sortOrder']),
       updatedAt: serializer.fromJson<int>(json['updatedAt']),
     );
@@ -1683,6 +1744,8 @@ class Category extends DataClass implements Insertable<Category> {
       'colorValue': serializer.toJson<int>(colorValue),
       'enabled': serializer.toJson<bool>(enabled),
       'isSystem': serializer.toJson<bool>(isSystem),
+      'pinned': serializer.toJson<bool>(pinned),
+      'coverMediaStoreId': serializer.toJson<String>(coverMediaStoreId),
       'sortOrder': serializer.toJson<int>(sortOrder),
       'updatedAt': serializer.toJson<int>(updatedAt),
     };
@@ -1700,6 +1763,8 @@ class Category extends DataClass implements Insertable<Category> {
     int? colorValue,
     bool? enabled,
     bool? isSystem,
+    bool? pinned,
+    String? coverMediaStoreId,
     int? sortOrder,
     int? updatedAt,
   }) => Category(
@@ -1714,6 +1779,8 @@ class Category extends DataClass implements Insertable<Category> {
     colorValue: colorValue ?? this.colorValue,
     enabled: enabled ?? this.enabled,
     isSystem: isSystem ?? this.isSystem,
+    pinned: pinned ?? this.pinned,
+    coverMediaStoreId: coverMediaStoreId ?? this.coverMediaStoreId,
     sortOrder: sortOrder ?? this.sortOrder,
     updatedAt: updatedAt ?? this.updatedAt,
   );
@@ -1742,6 +1809,10 @@ class Category extends DataClass implements Insertable<Category> {
           : this.colorValue,
       enabled: data.enabled.present ? data.enabled.value : this.enabled,
       isSystem: data.isSystem.present ? data.isSystem.value : this.isSystem,
+      pinned: data.pinned.present ? data.pinned.value : this.pinned,
+      coverMediaStoreId: data.coverMediaStoreId.present
+          ? data.coverMediaStoreId.value
+          : this.coverMediaStoreId,
       sortOrder: data.sortOrder.present ? data.sortOrder.value : this.sortOrder,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
     );
@@ -1761,6 +1832,8 @@ class Category extends DataClass implements Insertable<Category> {
           ..write('colorValue: $colorValue, ')
           ..write('enabled: $enabled, ')
           ..write('isSystem: $isSystem, ')
+          ..write('pinned: $pinned, ')
+          ..write('coverMediaStoreId: $coverMediaStoreId, ')
           ..write('sortOrder: $sortOrder, ')
           ..write('updatedAt: $updatedAt')
           ..write(')'))
@@ -1780,6 +1853,8 @@ class Category extends DataClass implements Insertable<Category> {
     colorValue,
     enabled,
     isSystem,
+    pinned,
+    coverMediaStoreId,
     sortOrder,
     updatedAt,
   );
@@ -1798,6 +1873,8 @@ class Category extends DataClass implements Insertable<Category> {
           other.colorValue == this.colorValue &&
           other.enabled == this.enabled &&
           other.isSystem == this.isSystem &&
+          other.pinned == this.pinned &&
+          other.coverMediaStoreId == this.coverMediaStoreId &&
           other.sortOrder == this.sortOrder &&
           other.updatedAt == this.updatedAt);
 }
@@ -1814,6 +1891,8 @@ class CategoriesCompanion extends UpdateCompanion<Category> {
   final Value<int> colorValue;
   final Value<bool> enabled;
   final Value<bool> isSystem;
+  final Value<bool> pinned;
+  final Value<String> coverMediaStoreId;
   final Value<int> sortOrder;
   final Value<int> updatedAt;
   final Value<int> rowid;
@@ -1829,6 +1908,8 @@ class CategoriesCompanion extends UpdateCompanion<Category> {
     this.colorValue = const Value.absent(),
     this.enabled = const Value.absent(),
     this.isSystem = const Value.absent(),
+    this.pinned = const Value.absent(),
+    this.coverMediaStoreId = const Value.absent(),
     this.sortOrder = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -1845,6 +1926,8 @@ class CategoriesCompanion extends UpdateCompanion<Category> {
     required int colorValue,
     this.enabled = const Value.absent(),
     this.isSystem = const Value.absent(),
+    this.pinned = const Value.absent(),
+    this.coverMediaStoreId = const Value.absent(),
     this.sortOrder = const Value.absent(),
     required int updatedAt,
     this.rowid = const Value.absent(),
@@ -1864,6 +1947,8 @@ class CategoriesCompanion extends UpdateCompanion<Category> {
     Expression<int>? colorValue,
     Expression<bool>? enabled,
     Expression<bool>? isSystem,
+    Expression<bool>? pinned,
+    Expression<String>? coverMediaStoreId,
     Expression<int>? sortOrder,
     Expression<int>? updatedAt,
     Expression<int>? rowid,
@@ -1882,6 +1967,8 @@ class CategoriesCompanion extends UpdateCompanion<Category> {
       if (colorValue != null) 'color_value': colorValue,
       if (enabled != null) 'enabled': enabled,
       if (isSystem != null) 'is_system': isSystem,
+      if (pinned != null) 'pinned': pinned,
+      if (coverMediaStoreId != null) 'cover_media_store_id': coverMediaStoreId,
       if (sortOrder != null) 'sort_order': sortOrder,
       if (updatedAt != null) 'updated_at': updatedAt,
       if (rowid != null) 'rowid': rowid,
@@ -1900,6 +1987,8 @@ class CategoriesCompanion extends UpdateCompanion<Category> {
     Value<int>? colorValue,
     Value<bool>? enabled,
     Value<bool>? isSystem,
+    Value<bool>? pinned,
+    Value<String>? coverMediaStoreId,
     Value<int>? sortOrder,
     Value<int>? updatedAt,
     Value<int>? rowid,
@@ -1916,6 +2005,8 @@ class CategoriesCompanion extends UpdateCompanion<Category> {
       colorValue: colorValue ?? this.colorValue,
       enabled: enabled ?? this.enabled,
       isSystem: isSystem ?? this.isSystem,
+      pinned: pinned ?? this.pinned,
+      coverMediaStoreId: coverMediaStoreId ?? this.coverMediaStoreId,
       sortOrder: sortOrder ?? this.sortOrder,
       updatedAt: updatedAt ?? this.updatedAt,
       rowid: rowid ?? this.rowid,
@@ -1962,6 +2053,12 @@ class CategoriesCompanion extends UpdateCompanion<Category> {
     if (isSystem.present) {
       map['is_system'] = Variable<bool>(isSystem.value);
     }
+    if (pinned.present) {
+      map['pinned'] = Variable<bool>(pinned.value);
+    }
+    if (coverMediaStoreId.present) {
+      map['cover_media_store_id'] = Variable<String>(coverMediaStoreId.value);
+    }
     if (sortOrder.present) {
       map['sort_order'] = Variable<int>(sortOrder.value);
     }
@@ -1988,6 +2085,8 @@ class CategoriesCompanion extends UpdateCompanion<Category> {
           ..write('colorValue: $colorValue, ')
           ..write('enabled: $enabled, ')
           ..write('isSystem: $isSystem, ')
+          ..write('pinned: $pinned, ')
+          ..write('coverMediaStoreId: $coverMediaStoreId, ')
           ..write('sortOrder: $sortOrder, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('rowid: $rowid')
@@ -3923,6 +4022,8 @@ typedef $$CategoriesTableCreateCompanionBuilder =
       required int colorValue,
       Value<bool> enabled,
       Value<bool> isSystem,
+      Value<bool> pinned,
+      Value<String> coverMediaStoreId,
       Value<int> sortOrder,
       required int updatedAt,
       Value<int> rowid,
@@ -3940,6 +4041,8 @@ typedef $$CategoriesTableUpdateCompanionBuilder =
       Value<int> colorValue,
       Value<bool> enabled,
       Value<bool> isSystem,
+      Value<bool> pinned,
+      Value<String> coverMediaStoreId,
       Value<int> sortOrder,
       Value<int> updatedAt,
       Value<int> rowid,
@@ -4006,6 +4109,16 @@ class $$CategoriesTableFilterComposer
 
   ColumnFilters<bool> get isSystem => $composableBuilder(
     column: $table.isSystem,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get pinned => $composableBuilder(
+    column: $table.pinned,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get coverMediaStoreId => $composableBuilder(
+    column: $table.coverMediaStoreId,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -4084,6 +4197,16 @@ class $$CategoriesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<bool> get pinned => $composableBuilder(
+    column: $table.pinned,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get coverMediaStoreId => $composableBuilder(
+    column: $table.coverMediaStoreId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get sortOrder => $composableBuilder(
     column: $table.sortOrder,
     builder: (column) => ColumnOrderings(column),
@@ -4149,6 +4272,14 @@ class $$CategoriesTableAnnotationComposer
   GeneratedColumn<bool> get isSystem =>
       $composableBuilder(column: $table.isSystem, builder: (column) => column);
 
+  GeneratedColumn<bool> get pinned =>
+      $composableBuilder(column: $table.pinned, builder: (column) => column);
+
+  GeneratedColumn<String> get coverMediaStoreId => $composableBuilder(
+    column: $table.coverMediaStoreId,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<int> get sortOrder =>
       $composableBuilder(column: $table.sortOrder, builder: (column) => column);
 
@@ -4195,6 +4326,8 @@ class $$CategoriesTableTableManager
                 Value<int> colorValue = const Value.absent(),
                 Value<bool> enabled = const Value.absent(),
                 Value<bool> isSystem = const Value.absent(),
+                Value<bool> pinned = const Value.absent(),
+                Value<String> coverMediaStoreId = const Value.absent(),
                 Value<int> sortOrder = const Value.absent(),
                 Value<int> updatedAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
@@ -4210,6 +4343,8 @@ class $$CategoriesTableTableManager
                 colorValue: colorValue,
                 enabled: enabled,
                 isSystem: isSystem,
+                pinned: pinned,
+                coverMediaStoreId: coverMediaStoreId,
                 sortOrder: sortOrder,
                 updatedAt: updatedAt,
                 rowid: rowid,
@@ -4227,6 +4362,8 @@ class $$CategoriesTableTableManager
                 required int colorValue,
                 Value<bool> enabled = const Value.absent(),
                 Value<bool> isSystem = const Value.absent(),
+                Value<bool> pinned = const Value.absent(),
+                Value<String> coverMediaStoreId = const Value.absent(),
                 Value<int> sortOrder = const Value.absent(),
                 required int updatedAt,
                 Value<int> rowid = const Value.absent(),
@@ -4242,6 +4379,8 @@ class $$CategoriesTableTableManager
                 colorValue: colorValue,
                 enabled: enabled,
                 isSystem: isSystem,
+                pinned: pinned,
+                coverMediaStoreId: coverMediaStoreId,
                 sortOrder: sortOrder,
                 updatedAt: updatedAt,
                 rowid: rowid,

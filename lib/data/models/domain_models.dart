@@ -13,6 +13,8 @@ class CategoryRuleModel {
     required this.colorValue,
     this.enabled = true,
     this.isSystem = false,
+    this.pinned = false,
+    this.coverMediaStoreId = '',
     required this.sortOrder,
     required this.updatedAt,
   });
@@ -28,6 +30,8 @@ class CategoryRuleModel {
   final int colorValue;
   final bool enabled;
   final bool isSystem;
+  final bool pinned;
+  final String coverMediaStoreId;
   final int sortOrder;
   final DateTime updatedAt;
 
@@ -45,6 +49,8 @@ class CategoryRuleModel {
     int? colorValue,
     bool? enabled,
     bool? isSystem,
+    bool? pinned,
+    String? coverMediaStoreId,
     int? sortOrder,
     DateTime? updatedAt,
   }) {
@@ -60,6 +66,8 @@ class CategoryRuleModel {
       colorValue: colorValue ?? this.colorValue,
       enabled: enabled ?? this.enabled,
       isSystem: isSystem ?? this.isSystem,
+      pinned: pinned ?? this.pinned,
+      coverMediaStoreId: coverMediaStoreId ?? this.coverMediaStoreId,
       sortOrder: sortOrder ?? this.sortOrder,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -289,4 +297,70 @@ enum RuleRerunScope {
   newOnly,
   uncategorizedAndLowConfidence,
   allExceptManual,
+}
+
+enum PhotoSortOrder {
+  newestFirst,
+  oldestFirst,
+  largestFirst,
+  confidenceDesc,
+}
+
+class PhotoSearchFilter {
+  const PhotoSearchFilter({
+    this.query = '',
+    this.startTimeMs,
+    this.endTimeMs,
+    this.hasOcrOnly = false,
+    this.orientation,
+    this.mediaKind,
+    this.sourceAlbum,
+  });
+
+  final String query;
+  final int? startTimeMs;
+  final int? endTimeMs;
+  final bool hasOcrOnly;
+
+  /// 'portrait' | 'landscape' | 'square'
+  final String? orientation;
+
+  /// 'gif' | 'screenshot'
+  final String? mediaKind;
+  final String? sourceAlbum;
+
+  bool get hasAnyCriteria =>
+      query.trim().isNotEmpty ||
+      startTimeMs != null ||
+      endTimeMs != null ||
+      hasOcrOnly ||
+      (orientation != null && orientation!.isNotEmpty) ||
+      (mediaKind != null && mediaKind!.isNotEmpty) ||
+      (sourceAlbum != null && sourceAlbum!.isNotEmpty);
+
+  PhotoSearchFilter copyWith({
+    String? query,
+    int? startTimeMs,
+    int? endTimeMs,
+    bool clearTime = false,
+    bool? hasOcrOnly,
+    String? orientation,
+    bool clearOrientation = false,
+    String? mediaKind,
+    bool clearMediaKind = false,
+    String? sourceAlbum,
+    bool clearSourceAlbum = false,
+  }) {
+    return PhotoSearchFilter(
+      query: query ?? this.query,
+      startTimeMs: clearTime ? null : (startTimeMs ?? this.startTimeMs),
+      endTimeMs: clearTime ? null : (endTimeMs ?? this.endTimeMs),
+      hasOcrOnly: hasOcrOnly ?? this.hasOcrOnly,
+      orientation:
+          clearOrientation ? null : (orientation ?? this.orientation),
+      mediaKind: clearMediaKind ? null : (mediaKind ?? this.mediaKind),
+      sourceAlbum:
+          clearSourceAlbum ? null : (sourceAlbum ?? this.sourceAlbum),
+    );
+  }
 }

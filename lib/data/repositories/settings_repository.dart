@@ -32,6 +32,7 @@ class AppSettings {
     this.backgroundScanEnabled = false,
     this.backgroundAutoClassify = false,
     this.backgroundIntervalHours = 6,
+    this.searchHistory = const [],
   });
 
   final String baseUrl;
@@ -57,6 +58,7 @@ class AppSettings {
   final bool backgroundScanEnabled;
   final bool backgroundAutoClassify;
   final int backgroundIntervalHours;
+  final List<String> searchHistory;
 
   bool get hasApiKey => apiKey.trim().isNotEmpty;
 
@@ -101,6 +103,7 @@ class AppSettings {
     bool? backgroundScanEnabled,
     bool? backgroundAutoClassify,
     int? backgroundIntervalHours,
+    List<String>? searchHistory,
   }) {
     return AppSettings(
       baseUrl: baseUrl ?? this.baseUrl,
@@ -131,6 +134,7 @@ class AppSettings {
           backgroundAutoClassify ?? this.backgroundAutoClassify,
       backgroundIntervalHours:
           backgroundIntervalHours ?? this.backgroundIntervalHours,
+      searchHistory: searchHistory ?? this.searchHistory,
     );
   }
 }
@@ -167,6 +171,7 @@ class SettingsRepository {
   static const _kBgScanEnabled = 'background_scan_enabled';
   static const _kBgAutoClassify = 'background_auto_classify';
   static const _kBgIntervalHours = 'background_interval_hours';
+  static const _kSearchHistory = 'search_history';
 
   Future<SharedPreferences> _ensurePrefs() async {
     return _prefs ??= await SharedPreferences.getInstance();
@@ -236,6 +241,7 @@ class SettingsRepository {
       backgroundAutoClassify: prefs.getBool(_kBgAutoClassify) ?? false,
       backgroundIntervalHours:
           (prefs.getInt(_kBgIntervalHours) ?? 6).clamp(1, 24),
+      searchHistory: _decodeStringList(prefs.getString(_kSearchHistory)),
     );
   }
 
@@ -267,6 +273,7 @@ class SettingsRepository {
     await prefs.setBool(_kBgScanEnabled, settings.backgroundScanEnabled);
     await prefs.setBool(_kBgAutoClassify, settings.backgroundAutoClassify);
     await prefs.setInt(_kBgIntervalHours, settings.backgroundIntervalHours);
+    await prefs.setString(_kSearchHistory, jsonEncode(settings.searchHistory));
   }
 
   List<String> _decodeStringList(String? raw) {
@@ -344,5 +351,19 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
         estimatedCostCny: 0.0,
       ),
     );
+  }
+
+  Future<void> addSearchHistory(String rawQuery) async {
+    final trimmed = rawQuery.trim();
+    if (trimmed.isEmpty) return;
+    final next = <String>[
+      trimmed,
+      ...state.searchHistory.where((e) => e != trimmed),
+    ].take(10).toList(growable: false);
+    await update(state.copyWith(searchHistory: next));
+  }
+
+  Future<void> clearSearchHistory() async {
+    await update(state.copyWith(searchHistory: const []));
   }
 }

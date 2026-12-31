@@ -16,7 +16,7 @@ class AppDatabase extends _$AppDatabase {
       : super(executor ?? driftDatabase(name: 'starfolio_db'));
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -42,6 +42,10 @@ class AppDatabase extends _$AppDatabase {
             await m.addColumn(photos, photos.duplicateKind);
             await m.addColumn(photos, photos.duplicateIgnored);
             await _seedSystemCategories();
+          }
+          if (from < 3) {
+            await m.addColumn(categories, categories.pinned);
+            await m.addColumn(categories, categories.coverMediaStoreId);
           }
         },
         beforeOpen: (details) async {
@@ -150,6 +154,8 @@ class AppDatabase extends _$AppDatabase {
       colorValue: row.colorValue,
       enabled: row.enabled,
       isSystem: row.isSystem,
+      pinned: row.pinned,
+      coverMediaStoreId: row.coverMediaStoreId,
       sortOrder: row.sortOrder,
       updatedAt: DateTime.fromMillisecondsSinceEpoch(row.updatedAt),
     );
@@ -164,6 +170,7 @@ class AppDatabase extends _$AppDatabase {
     }
     query.orderBy([
       (tbl) => OrderingTerm.asc(tbl.isSystem),
+      (tbl) => OrderingTerm.desc(tbl.pinned),
       (tbl) => OrderingTerm.asc(tbl.priority),
       (tbl) => OrderingTerm.asc(tbl.sortOrder),
     ]);
@@ -199,8 +206,30 @@ class AppDatabase extends _$AppDatabase {
         colorValue: model.colorValue,
         enabled: Value(model.enabled),
         isSystem: const Value(false),
+        pinned: Value(model.pinned),
+        coverMediaStoreId: Value(model.coverMediaStoreId.trim()),
         sortOrder: Value(model.sortOrder),
         updatedAt: model.updatedAt.millisecondsSinceEpoch,
+      ),
+    );
+  }
+
+  Future<void> setCategoryPinned(String id, bool pinned) async {
+    if (SystemCategories.isSystemId(id)) return;
+    await (update(categories)..where((t) => t.id.equals(id))).write(
+      CategoriesCompanion(
+        pinned: Value(pinned),
+        updatedAt: Value(DateTime.now().millisecondsSinceEpoch),
+      ),
+    );
+  }
+
+  Future<void> setCategoryCover(String id, String coverMediaStoreId) async {
+    if (SystemCategories.isSystemId(id)) return;
+    await (update(categories)..where((t) => t.id.equals(id))).write(
+      CategoriesCompanion(
+        coverMediaStoreId: Value(coverMediaStoreId.trim()),
+        updatedAt: Value(DateTime.now().millisecondsSinceEpoch),
       ),
     );
   }
@@ -326,7 +355,9 @@ class AppDatabase extends _$AppDatabase {
           CategorySummary(
             category: cat,
             photoCount: row.read<int>('cnt'),
-            coverMediaStoreId: row.readNullable<String>('cover_id'),
+            coverMediaStoreId: cat.coverMediaStoreId.trim().isNotEmpty
+                ? cat.coverMediaStoreId.trim()
+                : row.readNullable<String>('cover_id'),
           ),
         );
       }
@@ -1011,9 +1042,36 @@ class AppDatabase extends _$AppDatabase {
   // Queries: Category Listing, Full-Text Search & Stats
   // ---------------------------------------------------------------------------
 
+  Future<List<PhotoWithClassification>> getAllIndexedPhotos() async {
+    final rows = await customSelect(
+      '''
+      SELECT p.*,
+             c.category_id,
+             cat.name AS category_name,
+             cat.color_value AS category_color_value,
+             c.confidence,
+             c.secondary_category_id,
+             c.suggested_name,
+             c.reason,
+             c.tags_json,
+             c.is_manual_override,
+             c.model_name
+        FROM photos p
+        LEFT JOIN classifications c ON c.photo_id = p.id
+        LEFT JOIN categories cat ON cat.id = c.category_id
+       WHERE p.status != 'missing'
+       ORDER BY COALESCE(p.date_taken, p.date_modified) DESC, p.date_modified DESC
+      ''',
+    ).get();
+    return rows.map(_mapJoinedPhoto).toList(growable: false);
+  }
+
   Future<List<PhotoWithClassification>> getPhotosByCategory(
     String categoryId,
   ) async {
+    if (categoryId == SystemCategories.allPhotos) {
+      return getAllIndexedPhotos();
+    }
     final sql = categoryId == SystemCategories.excluded
         ? '''
           SELECT p.*,
@@ -1031,7 +1089,7 @@ class AppDatabase extends _$AppDatabase {
             LEFT JOIN classifications c ON c.photo_id = p.id
             LEFT JOIN categories cat ON cat.id = c.category_id
            WHERE p.status IN ('excluded', 'sensitive')
-           ORDER BY p.date_modified DESC
+           ORDER BY COALESCE(p.date_taken, p.date_modified) DESC, p.date_modified DESC
           '''
         : '''
           SELECT p.*,
@@ -1050,7 +1108,7 @@ class AppDatabase extends _$AppDatabase {
             LEFT JOIN categories cat ON cat.id = c.category_id
            WHERE c.category_id = ?
              AND p.status NOT IN ('missing', 'excluded', 'sensitive')
-           ORDER BY p.date_modified DESC
+           ORDER BY COALESCE(p.date_taken, p.date_modified) DESC, p.date_modified DESC
           ''';
 
     final rows = await customSelect(
@@ -1062,57 +1120,139 @@ class AppDatabase extends _$AppDatabase {
     return rows.map(_mapJoinedPhoto).toList(growable: false);
   }
 
-  Future<List<PhotoWithClassification>> searchPhotos(String rawQuery) async {
-    final trimmed = rawQuery.trim();
-    if (trimmed.isEmpty) return const [];
-
-    final tokens = trimmed
-        .split(RegExp(r'\s+'))
-        .where((e) => e.isNotEmpty)
-        .toList(growable: false);
-    if (tokens.isEmpty) return const [];
-
-    final ftsTokens = <String>[];
-    final shortTokens = <String>[];
-    for (final token in tokens) {
-      if (token.runes.length >= 3) {
-        ftsTokens.add(token);
-      } else {
-        shortTokens.add(token);
+  Future<List<String>> getTopTags({int limit = 12}) async {
+    final rows = await customSelect(
+      '''
+      SELECT c.tags_json
+        FROM classifications c
+        JOIN photos p ON p.id = c.photo_id
+       WHERE p.status != 'missing'
+         AND c.tags_json IS NOT NULL
+         AND c.tags_json != ''
+         AND c.tags_json != '[]'
+      ''',
+    ).get();
+    final counts = <String, int>{};
+    for (final row in rows) {
+      final raw = row.readNullable<String>('tags_json');
+      if (raw == null || raw.isEmpty) continue;
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          for (final item in decoded) {
+            final tag = item.toString().trim();
+            if (tag.isNotEmpty) {
+              counts[tag] = (counts[tag] ?? 0) + 1;
+            }
+          }
+        }
+      } catch (_) {
+        // 忽略损坏的标签 JSON
       }
     }
+    final sorted = counts.entries.toList()
+      ..sort((a, b) {
+        final cmp = b.value.compareTo(a.value);
+        return cmp != 0 ? cmp : a.key.compareTo(b.key);
+      });
+    return sorted.take(limit).map((e) => e.key).toList(growable: false);
+  }
+
+  Future<List<PhotoWithClassification>> searchPhotos(String rawQuery) {
+    return searchPhotosAdvanced(PhotoSearchFilter(query: rawQuery));
+  }
+
+  Future<List<PhotoWithClassification>> searchPhotosAdvanced(
+    PhotoSearchFilter filter,
+  ) async {
+    if (!filter.hasAnyCriteria) return const [];
 
     final conditions = <String>["p.status != 'missing'"];
     final variables = <Variable<Object>>[];
 
-    if (ftsTokens.isNotEmpty) {
-      final ftsExpr = ftsTokens
-          .map((t) => '"${t.replaceAll('"', '""')}"')
-          .join(' AND ');
-      conditions.add(
-        'p.id IN (SELECT photo_id FROM photos_fts WHERE photos_fts MATCH ?)',
-      );
-      variables.add(Variable.withString(ftsExpr));
+    final trimmed = filter.query.trim();
+    if (trimmed.isNotEmpty) {
+      final tokens = trimmed
+          .split(RegExp(r'\s+'))
+          .where((e) => e.isNotEmpty)
+          .toList(growable: false);
+
+      final ftsTokens = <String>[];
+      final shortTokens = <String>[];
+      for (final token in tokens) {
+        if (token.runes.length >= 3) {
+          ftsTokens.add(token);
+        } else {
+          shortTokens.add(token);
+        }
+      }
+
+      if (ftsTokens.isNotEmpty) {
+        final ftsExpr = ftsTokens
+            .map((t) => '"${t.replaceAll('"', '""')}"')
+            .join(' AND ');
+        conditions.add(
+          'p.id IN (SELECT photo_id FROM photos_fts WHERE photos_fts MATCH ?)',
+        );
+        variables.add(Variable.withString(ftsExpr));
+      }
+
+      for (final token in shortTokens) {
+        final escaped = token
+            .replaceAll(r'\', r'\\')
+            .replaceAll('%', r'\%')
+            .replaceAll('_', r'\_');
+        final pattern = '%$escaped%';
+        conditions.add('''
+          (
+            COALESCE(c.suggested_name, '') LIKE ? ESCAPE '\\'
+            OR COALESCE(c.tags_json, '') LIKE ? ESCAPE '\\'
+            OR p.ocr_text LIKE ? ESCAPE '\\'
+            OR COALESCE(c.reason, '') LIKE ? ESCAPE '\\'
+            OR p.display_name LIKE ? ESCAPE '\\'
+          )
+        ''');
+        for (var i = 0; i < 5; i++) {
+          variables.add(Variable.withString(pattern));
+        }
+      }
     }
 
-    for (final token in shortTokens) {
-      final escaped = token
+    if (filter.startTimeMs != null) {
+      conditions.add('COALESCE(p.date_taken, p.date_modified) >= ?');
+      variables.add(Variable.withInt(filter.startTimeMs!));
+    }
+    if (filter.endTimeMs != null) {
+      conditions.add('COALESCE(p.date_taken, p.date_modified) <= ?');
+      variables.add(Variable.withInt(filter.endTimeMs!));
+    }
+    if (filter.hasOcrOnly) {
+      conditions.add("TRIM(p.ocr_text) != ''");
+    }
+    if (filter.orientation == 'portrait') {
+      conditions.add('p.height > p.width AND p.width > 0');
+    } else if (filter.orientation == 'landscape') {
+      conditions.add('p.width > p.height AND p.height > 0');
+    } else if (filter.orientation == 'square') {
+      conditions.add('p.width = p.height AND p.width > 0');
+    }
+    if (filter.mediaKind == 'gif') {
+      conditions.add(
+        "(LOWER(p.mime_type) LIKE '%gif%' OR LOWER(p.display_name) LIKE '%.gif')",
+      );
+    } else if (filter.mediaKind == 'screenshot') {
+      conditions.add(
+        "(LOWER(p.relative_path) LIKE '%screenshot%' OR LOWER(p.display_name) LIKE '%screenshot%' OR LOWER(p.relative_path) LIKE '%截图%' OR LOWER(p.relative_path) LIKE '%截屏%')",
+      );
+    }
+    if (filter.sourceAlbum != null && filter.sourceAlbum!.trim().isNotEmpty) {
+      final escaped = filter.sourceAlbum!
+          .trim()
           .replaceAll(r'\', r'\\')
           .replaceAll('%', r'\%')
           .replaceAll('_', r'\_');
-      final pattern = '%$escaped%';
-      conditions.add('''
-        (
-          COALESCE(c.suggested_name, '') LIKE ? ESCAPE '\\'
-          OR COALESCE(c.tags_json, '') LIKE ? ESCAPE '\\'
-          OR p.ocr_text LIKE ? ESCAPE '\\'
-          OR COALESCE(c.reason, '') LIKE ? ESCAPE '\\'
-          OR p.display_name LIKE ? ESCAPE '\\'
-        )
-      ''');
-      for (var i = 0; i < 5; i++) {
-        variables.add(Variable.withString(pattern));
-      }
+      conditions.add("p.relative_path LIKE ? ESCAPE '\\'");
+      variables.add(Variable.withString('%$escaped%'));
     }
 
     final rows = await customSelect(
@@ -1132,8 +1272,8 @@ class AppDatabase extends _$AppDatabase {
         LEFT JOIN classifications c ON c.photo_id = p.id
         LEFT JOIN categories cat ON cat.id = c.category_id
        WHERE ${conditions.join(' AND ')}
-       ORDER BY p.date_modified DESC
-       LIMIT 120
+       ORDER BY COALESCE(p.date_taken, p.date_modified) DESC, p.date_modified DESC
+       LIMIT 200
       ''',
       variables: variables,
     ).get();

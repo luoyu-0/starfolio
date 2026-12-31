@@ -42,6 +42,9 @@ class Categories extends Table {
   IntColumn get colorValue => integer()();
   BoolColumn get enabled => boolean().withDefault(const Constant(true))();
   BoolColumn get isSystem => boolean().withDefault(const Constant(false))();
+  BoolColumn get pinned => boolean().withDefault(const Constant(false))();
+  TextColumn get coverMediaStoreId =>
+      text().withDefault(const Constant(''))();
   IntColumn get sortOrder => integer().withDefault(const Constant(0))();
   IntColumn get updatedAt => integer()();
 
