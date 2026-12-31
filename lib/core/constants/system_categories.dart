@@ -39,6 +39,9 @@ abstract final class AppDefaults {
   static const int defaultConcurrency = 3;
   static const int minConcurrency = 1;
   static const int maxConcurrency = 5;
+  static const int maxDryRunSamples = 20;
+  static const int maxReferenceImagesPerRule = 9;
+  static const int maxVerifyRefImagesPerCandidate = 4;
   static const double defaultBudgetLimitCny = 0.0;
   static const String defaultNamingTemplate = '{YYYYMMDD}_{分类}_{AI标题}';
   static const String defaultTargetFolderRoot = 'Pictures/Sorted';

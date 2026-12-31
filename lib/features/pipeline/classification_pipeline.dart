@@ -129,6 +129,14 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
   final Ref _ref;
   CancelToken? _cancelToken;
   int _generation = 0;
+  Timer? _revisionThrottleTimer;
+  DateTime _lastRevisionBump = DateTime.fromMillisecondsSinceEpoch(0);
+
+  @override
+  void dispose() {
+    _revisionThrottleTimer?.cancel();
+    super.dispose();
+  }
 
   AppDatabase get _db => _ref.read(appDatabaseProvider);
   MediaScanService get _scanner => _ref.read(mediaScanServiceProvider);
@@ -140,8 +148,30 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
       _ref.read(physicalOrganizerServiceProvider);
   AppSettings get _settings => _ref.read(settingsProvider);
 
-  void _bumpDataRevision() {
-    _ref.read(dataRevisionProvider.notifier).state++;
+  void _bumpDataRevision({bool immediate = false}) {
+    if (immediate) {
+      _revisionThrottleTimer?.cancel();
+      _revisionThrottleTimer = null;
+      _lastRevisionBump = DateTime.now();
+      _ref.read(dataRevisionProvider.notifier).state++;
+      return;
+    }
+    final now = DateTime.now();
+    final elapsed = now.difference(_lastRevisionBump);
+    if (elapsed >= const Duration(milliseconds: 800)) {
+      _lastRevisionBump = now;
+      _ref.read(dataRevisionProvider.notifier).state++;
+      return;
+    }
+    _revisionThrottleTimer ??= Timer(
+      const Duration(milliseconds: 800) - elapsed,
+      () {
+        _revisionThrottleTimer = null;
+        if (!mounted) return;
+        _lastRevisionBump = DateTime.now();
+        _ref.read(dataRevisionProvider.notifier).state++;
+      },
+    );
   }
 
   /// 第 1 步：增量扫描新图直入「待归类」，聚类「重复与相似」；
@@ -173,7 +203,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
         },
       );
       if (gen != _generation) return;
-      _bumpDataRevision();
+      _bumpDataRevision(immediate: true);
 
       final dupText = summary.duplicatePhotoCount > 0
           ? '，检出 ${summary.duplicatePhotoCount} 张重复或相似图'
@@ -589,7 +619,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
 
     if (gen != _generation) return;
     _cancelToken = null;
-    _bumpDataRevision();
+    _bumpDataRevision(immediate: true);
 
     if (budgetHit) {
       state = state.copyWith(
@@ -638,7 +668,8 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
       final rule = ruleMap[id];
       if (rule == null || rule.referenceImages.isEmpty) continue;
       final imgs = <Uint8List>[];
-      for (final path in rule.referenceImages.take(2)) {
+      for (final path in rule.referenceImages
+          .take(AppDefaults.maxVerifyRefImagesPerCandidate)) {
         final f = File(path);
         if (!f.existsSync()) continue;
         try {
@@ -674,7 +705,10 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
   }
 
   /// 效果试测（Dry-Run）：不写入正式数据库。
-  Future<List<DryRunResult>> runDryRun(List<AssetEntity> samples) async {
+  Future<List<DryRunResult>> runDryRun(
+    List<AssetEntity> samples, {
+    void Function(int done, int total)? onProgress,
+  }) async {
     final settings = _settings;
     if (!settings.hasApiKey) {
       throw BailianApiException('请先在「设置」填入 API Key');
@@ -802,6 +836,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
           ),
         );
       }
+      onProgress?.call(results.length, samples.length);
     }
     return results;
   }
@@ -816,7 +851,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
       throw BailianApiException('请先在「设置」填入 API Key');
     }
     final images = <File>[
-      for (final p in imagePaths.take(3))
+      for (final p in imagePaths.take(AppDefaults.maxReferenceImagesPerRule))
         if (File(p).existsSync()) File(p),
     ];
     if (images.isEmpty) {

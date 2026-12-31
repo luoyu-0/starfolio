@@ -87,10 +87,15 @@ class _RuleEditorPageState extends ConsumerState<RuleEditorPage> {
   }
 
   Future<void> _pickReferenceImages() async {
-    final remaining = 3 - _referenceImages.length;
+    final remaining =
+        AppDefaults.maxReferenceImagesPerRule - _referenceImages.length;
     if (remaining <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('每个分类最多添加 3 张参考样图')),
+        const SnackBar(
+          content: Text(
+            '每个分类最多添加 ${AppDefaults.maxReferenceImagesPerRule} 张参考样图',
+          ),
+        ),
       );
       return;
     }
@@ -121,7 +126,11 @@ class _RuleEditorPageState extends ConsumerState<RuleEditorPage> {
   Future<void> _extractAnchorSummary() async {
     if (_referenceImages.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('请先添加 1~3 张参考样图')),
+        const SnackBar(
+          content: Text(
+            '请先添加 1~${AppDefaults.maxReferenceImagesPerRule} 张参考样图',
+          ),
+        ),
       );
       return;
     }
@@ -385,13 +394,14 @@ class _RuleEditorPageState extends ConsumerState<RuleEditorPage> {
                                 children: [
                                   Expanded(
                                     child: Text(
-                                      '参考样图（0~3 张，用于特定角色或物体）',
+                                      '参考样图（0~${AppDefaults.maxReferenceImagesPerRule} 张，用于特定角色或物体）',
                                       style:
                                           Theme.of(context).textTheme.bodySmall,
                                     ),
                                   ),
                                   OutlinedButton.icon(
-                                    onPressed: _referenceImages.length >= 3
+                                    onPressed: _referenceImages.length >=
+                                            AppDefaults.maxReferenceImagesPerRule
                                         ? null
                                         : _pickReferenceImages,
                                     icon: const Icon(

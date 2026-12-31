@@ -186,7 +186,7 @@ class BailianApiClient {
     );
   }
 
-  /// 根据 1~3 张参考样图一次性提炼高密度视觉锚点文本。
+  /// 根据多张参考样图一次性提炼高密度视觉锚点文本。
   Future<String> extractVisualAnchorSummary({
     required String baseUrl,
     required String apiKey,
@@ -256,7 +256,7 @@ class BailianApiClient {
         'type': 'text',
         'text': '候选分类「${candidate.categoryName}」(id="${candidate.categoryId}") 的参考样图如下：',
       });
-      for (final img in candidate.images.take(2)) {
+      for (final img in candidate.images.take(4)) {
         userContent.add({
           'type': 'image_url',
           'image_url': {

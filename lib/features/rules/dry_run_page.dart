@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:photo_manager/photo_manager.dart';
 
+import '../../core/constants/system_categories.dart';
 import '../../data/models/domain_models.dart';
 import '../../shared/widgets/asset_thumbnail.dart';
 import '../../shared/widgets/liquid_glass.dart';
@@ -19,18 +20,20 @@ class _DryRunPageState extends ConsumerState<DryRunPage> {
   List<AssetEntity> _samples = const [];
   List<DryRunResult>? _results;
   bool _running = false;
+  int _doneCount = 0;
   String? _error;
 
   Future<void> _pickSamples() async {
     final picked = await showGalleryAssetPicker(
       context: context,
-      maxSelection: 5,
-      title: '选择 1~5 张样图试测',
+      maxSelection: AppDefaults.maxDryRunSamples,
+      title: '选择 1~${AppDefaults.maxDryRunSamples} 张样图试测',
     );
     if (picked.isEmpty || !mounted) return;
     setState(() {
       _samples = picked;
       _results = null;
+      _doneCount = 0;
       _error = null;
     });
   }
@@ -39,12 +42,19 @@ class _DryRunPageState extends ConsumerState<DryRunPage> {
     if (_samples.isEmpty) return;
     setState(() {
       _running = true;
+      _doneCount = 0;
       _error = null;
     });
     try {
       final results = await ref
           .read(classificationPipelineProvider.notifier)
-          .runDryRun(_samples);
+          .runDryRun(
+            _samples,
+            onProgress: (done, _) {
+              if (!mounted) return;
+              setState(() => _doneCount = done);
+            },
+          );
       if (!mounted) return;
       setState(() {
         _results = results;
@@ -75,7 +85,7 @@ class _DryRunPageState extends ConsumerState<DryRunPage> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(
-                      '选择 1~5 张样图预览效果',
+                      '选择 1~${AppDefaults.maxDryRunSamples} 张样图预览效果',
                       style: Theme.of(context).textTheme.titleSmall?.copyWith(
                             fontWeight: FontWeight.w700,
                           ),
@@ -131,7 +141,11 @@ class _DryRunPageState extends ConsumerState<DryRunPage> {
                                   ),
                                 )
                               : const Icon(Icons.play_arrow_rounded, size: 18),
-                          label: Text(_running ? '试测中…' : '开始试测'),
+                          label: Text(
+                            _running
+                                ? '试测中 ($_doneCount/${_samples.length})…'
+                                : '开始试测',
+                          ),
                         ),
                       ],
                     ),
