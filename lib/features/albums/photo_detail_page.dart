@@ -12,6 +12,7 @@ import '../../shared/widgets/asset_thumbnail.dart';
 import '../../shared/widgets/liquid_glass.dart';
 import '../../shared/widgets/section_card.dart';
 import '../pipeline/classification_pipeline.dart';
+import '../settings/character_glossary_sheet.dart';
 
 /// 原生级全屏沉浸式大图浏览器：
 /// - 支持整相簿左右滑切图、双击/双指缩放、下拉跟手关闭、上滑打开 AI 详情抽屉；
@@ -373,6 +374,26 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
     );
   }
 
+  Future<void> _addCurrentToCharacterGlossary() async {
+    final photo = _currentPhoto;
+    if (photo == null) return;
+    final asset = await AssetEntity.fromId(photo.mediaStoreId);
+    if (!mounted) return;
+    if (asset == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('原图不可访问，无法提取角色特征')),
+      );
+      return;
+    }
+    await showCharacterProfileEditorDialog(
+      context,
+      initialAsset: asset,
+      initialHintName: photo.suggestedName?.trim().isNotEmpty == true
+          ? photo.suggestedName!.trim()
+          : null,
+    );
+  }
+
   Future<void> _showDetailsSheet() async {
     final photo = _currentPhoto;
     if (photo == null) return;
@@ -391,6 +412,10 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
         onChangeCategory: () {
           Navigator.of(ctx).pop();
           _changeCategory();
+        },
+        onAddToGlossary: () {
+          Navigator.of(ctx).pop();
+          _addCurrentToCharacterGlossary();
         },
       ),
     );
@@ -564,6 +589,14 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                                           ),
                                         ),
                                       ],
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: '记入角色词典',
+                                    onPressed: _addCurrentToCharacterGlossary,
+                                    icon: const Icon(
+                                      Icons.person_add_alt_1_outlined,
+                                      color: Colors.white,
                                     ),
                                   ),
                                   IconButton(
@@ -798,12 +831,14 @@ class _PhotoMetaSheet extends StatelessWidget {
     required this.namingTemplate,
     required this.onRequeueAi,
     required this.onChangeCategory,
+    required this.onAddToGlossary,
   });
 
   final PhotoWithClassification photo;
   final String namingTemplate;
   final VoidCallback onRequeueAi;
   final VoidCallback onChangeCategory;
+  final VoidCallback onAddToGlossary;
 
   @override
   Widget build(BuildContext context) {
@@ -899,6 +934,12 @@ class _PhotoMetaSheet extends StatelessWidget {
                   avatar: const Icon(Icons.auto_awesome_outlined, size: 15),
                   label: const Text('重新 AI 分类'),
                   onPressed: onRequeueAi,
+                ),
+                ActionChip(
+                  visualDensity: VisualDensity.compact,
+                  avatar: const Icon(Icons.person_add_alt_1_outlined, size: 15),
+                  label: const Text('记入角色词典'),
+                  onPressed: onAddToGlossary,
                 ),
               ],
             ),

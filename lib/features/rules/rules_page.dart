@@ -146,7 +146,9 @@ class _RulesPageState extends ConsumerState<RulesPage>
     super.build(context);
     final rulesAsync = ref.watch(customCategoriesProvider);
     final useBottomInset = MediaQuery.sizeOf(context).width < 720;
-    final bottomPad = useBottomInset ? 104.0 : 32.0;
+    final bottomSafe = MediaQuery.paddingOf(context).bottom;
+    final bottomPad =
+        useBottomInset ? (116.0 + bottomSafe) : (32.0 + bottomSafe);
 
     return SafeArea(
       bottom: false,

@@ -11,7 +11,9 @@ import '../../core/utils/naming_formatter.dart';
 import '../../data/repositories/settings_repository.dart';
 import '../../data/services/ai_trace_logger.dart';
 import '../../shared/widgets/liquid_glass.dart';
+import 'character_glossary_sheet.dart';
 import 'move_ledger_page.dart';
+import 'usage_stats_page.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key});
@@ -284,53 +286,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
     }
   }
 
-  void _showUsageDetails(BuildContext context, AppSettings settings) {
-    final stats = ref.read(libraryStatsProvider).valueOrNull;
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                '索引与花费明细',
-                style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                '累计估算费用：¥${settings.estimatedCostCny.toStringAsFixed(4)}',
-                style: Theme.of(ctx).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-              ),
-              const SizedBox(height: 6),
-              Text('Prompt Tokens：${settings.totalPromptTokens}'),
-              Text('Completion Tokens：${settings.totalCompletionTokens}'),
-              if (stats != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  '已索引 ${stats.totalPhotos} 张 · 已分类 ${stats.classifiedCount} · 待归类 ${stats.pendingCount} · 重复与相似 ${stats.duplicateCount} · 隐私拦截 ${stats.sensitiveCount}',
-                  style: Theme.of(ctx).textTheme.bodySmall,
-                ),
-              ],
-              const SizedBox(height: 16),
-              OutlinedButton(
-                onPressed: () {
-                  ref.read(settingsProvider.notifier).resetUsageStats();
-                  Navigator.of(ctx).pop();
-                },
-                child: const Text('清零花费统计'),
-              ),
-            ],
-          ),
-        ),
-      ),
+  void _openUsageStats(BuildContext context) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(builder: (_) => const UsageStatsPage()),
     );
   }
 
@@ -342,7 +300,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
     final notifier = ref.read(settingsProvider.notifier);
     final g = StarfolioGlassTheme.of(context);
     final useBottomInset = MediaQuery.sizeOf(context).width < 720;
-    final baseBottomPad = useBottomInset ? 104.0 : 32.0;
+    final bottomSafe = MediaQuery.paddingOf(context).bottom;
+    final baseBottomPad =
+        useBottomInset ? (116.0 + bottomSafe) : (32.0 + bottomSafe);
 
     ref.listen<AppSettings>(settingsProvider, (prev, next) {
       if (prev?.apiKey != next.apiKey && _apiKeyController.text.isEmpty) {
@@ -737,6 +697,23 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                         ),
                         ListTile(
                           contentPadding: EdgeInsets.zero,
+                          title: const Text('常驻角色词典'),
+                          subtitle: const Text('边缘角色与 OC 特征参考，支持看图提取'),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                '${settings.characterGlossary.length} 个',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                              const Icon(Icons.chevron_right_rounded),
+                            ],
+                          ),
+                          onTap: () => showCharacterGlossarySheet(context),
+                        ),
+                        const Divider(),
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
                           title: const Text('整理记录与一键撤销'),
                           trailing: const Icon(Icons.chevron_right_rounded),
                           onTap: () => Navigator.of(context).push<void>(
@@ -802,6 +779,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                               ),
                             ],
                           ),
+                          Text(
+                            '低于此值将退回「待归类」',
+                            style: Theme.of(context)
+                                .textTheme
+                                .labelSmall
+                                ?.copyWith(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant,
+                                ),
+                          ),
                           Slider(
                             value: settings.confidenceThreshold,
                             min: 0.4,
@@ -809,6 +797,40 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                             divisions: 11,
                             onChanged: (v) => notifier.update(
                               settings.copyWith(confidenceThreshold: v),
+                            ),
+                          ),
+                          Row(
+                            children: [
+                              const Expanded(child: Text('样图复判上限')),
+                              Text(
+                                settings.referenceVerifyMaxConfidence
+                                    .toStringAsFixed(2),
+                              ),
+                            ],
+                          ),
+                          Text(
+                            '首轮低于此值才走 768px 样图复核；1.00 为强制全核验',
+                            style: Theme.of(context)
+                                .textTheme
+                                .labelSmall
+                                ?.copyWith(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant,
+                                ),
+                          ),
+                          Slider(
+                            value: settings.referenceVerifyMaxConfidence.clamp(
+                              AppDefaults.minReferenceVerifySkipThreshold,
+                              AppDefaults.maxReferenceVerifySkipThreshold,
+                            ),
+                            min: AppDefaults.minReferenceVerifySkipThreshold,
+                            max: AppDefaults.maxReferenceVerifySkipThreshold,
+                            divisions: 8,
+                            onChanged: (v) => notifier.update(
+                              settings.copyWith(
+                                referenceVerifyMaxConfidence: v,
+                              ),
                             ),
                           ),
                           Row(
@@ -916,7 +938,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                       horizontal: 16,
                       vertical: 14,
                     ),
-                    onTap: () => _showUsageDetails(context, settings),
+                    onTap: () => _openUsageStats(context),
                     child: Row(
                       children: [
                         Text(
@@ -928,7 +950,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                         ),
                         const Spacer(),
                         Text(
-                          '累计估算 ¥${settings.estimatedCostCny.toStringAsFixed(4)}',
+                          '用量与模型对比 · ¥${settings.estimatedCostCny.toStringAsFixed(4)}',
                           style: Theme.of(context)
                               .textTheme
                               .bodySmall
