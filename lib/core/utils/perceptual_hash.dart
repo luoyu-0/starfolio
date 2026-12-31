@@ -24,7 +24,8 @@ class DuplicateAssignment {
   final String kind;
 }
 
-/// 零依赖 64-bit 差异感知哈希（dHash）与重复/相似图聚类工具。
+/// 零依赖 64-bit 差异感知哈希（dHash）与高性能多索引分桶（MIH）聚类工具。
+/// 全程采用 32-bit 双字整数与 SWAR popcount，避免 BigInt 分配与 O(n²) 阻塞。
 abstract final class PerceptualHash {
   static const int _gridW = 9;
   static const int _gridH = 8;
@@ -39,7 +40,7 @@ abstract final class PerceptualHash {
       return '';
     }
 
-    final gray = List<double>.filled(_gridW * _gridH, 0.0);
+    final gray = Float64List(_gridW * _gridH);
     for (var gy = 0; gy < _gridH; gy++) {
       final y0 = (gy * height) ~/ _gridH;
       final y1 = (((gy + 1) * height) ~/ _gridH).clamp(y0 + 1, height);
@@ -49,12 +50,12 @@ abstract final class PerceptualHash {
         var sum = 0.0;
         var count = 0;
         for (var y = y0; y < y1; y++) {
+          var rowIdx = (y * width + x0) * 4;
           for (var x = x0; x < x1; x++) {
-            final idx = (y * width + x) * 4;
-            final r = rgba[idx];
-            final g = rgba[idx + 1];
-            final b = rgba[idx + 2];
-            sum += 0.299 * r + 0.587 * g + 0.114 * b;
+            sum += 0.299 * rgba[rowIdx] +
+                0.587 * rgba[rowIdx + 1] +
+                0.114 * rgba[rowIdx + 2];
+            rowIdx += 4;
             count++;
           }
         }
@@ -62,41 +63,44 @@ abstract final class PerceptualHash {
       }
     }
 
-    var hash = BigInt.zero;
+    var hi = 0;
+    var lo = 0;
+    var bitIndex = 0;
     for (var gy = 0; gy < _gridH; gy++) {
       final rowOffset = gy * _gridW;
       for (var gx = 0; gx < _gridW - 1; gx++) {
-        hash = hash << 1;
-        if (gray[rowOffset + gx] > gray[rowOffset + gx + 1]) {
-          hash |= BigInt.one;
+        final bit = gray[rowOffset + gx] > gray[rowOffset + gx + 1] ? 1 : 0;
+        if (bitIndex < 32) {
+          hi = (hi << 1) | bit;
+        } else {
+          lo = (lo << 1) | bit;
         }
+        bitIndex++;
       }
     }
 
-    return hash.toRadixString(16).padLeft(16, '0');
+    return '${(hi & 0xFFFFFFFF).toRadixString(16).padLeft(8, '0')}'
+        '${(lo & 0xFFFFFFFF).toRadixString(16).padLeft(8, '0')}';
   }
 
   /// 计算两个 16 位十六进制 dHash 的汉明距离（0~64）。
   static int hammingDistance(String hexA, String hexB) {
-    final a = BigInt.tryParse(hexA.trim(), radix: 16);
-    final b = BigInt.tryParse(hexB.trim(), radix: 16);
-    if (a == null || b == null || hexA.length != 16 || hexB.length != 16) {
-      return 64;
-    }
-    var xor = a ^ b;
-    var count = 0;
-    while (xor > BigInt.zero) {
-      if ((xor & BigInt.one) == BigInt.one) count++;
-      xor = xor >> 1;
-    }
-    return count;
+    final trimmedA = hexA.trim();
+    final trimmedB = hexB.trim();
+    if (trimmedA.length != 16 || trimmedB.length != 16) return 64;
+    final hiA = int.tryParse(trimmedA.substring(0, 8), radix: 16);
+    final loA = int.tryParse(trimmedA.substring(8, 16), radix: 16);
+    final hiB = int.tryParse(trimmedB.substring(0, 8), radix: 16);
+    final loB = int.tryParse(trimmedB.substring(8, 16), radix: 16);
+    if (hiA == null || loA == null || hiB == null || loB == null) return 64;
+    return _popCount32(hiA ^ hiB) + _popCount32(loA ^ loB);
   }
 
   static int similarityPercent(int distance) {
     return (((64 - distance.clamp(0, 64)) * 100) / 64).round();
   }
 
-  /// 按完全相同 `fileHash` + 感知哈希汉明距离 `<= maxHamming` 使用并查集聚类。
+  /// 按完全相同 `fileHash` + 感知哈希汉明距离 `<= maxHamming` 使用鸽巢分桶与并查集聚类。
   static Map<String, DuplicateAssignment> clusterDuplicates(
     List<DuplicateCandidate> candidates, {
     int maxHamming = AppDefaults.nearDuplicateMaxHamming,
@@ -104,7 +108,11 @@ abstract final class PerceptualHash {
     final n = candidates.length;
     if (n < 2) return const {};
 
-    final parent = List<int>.generate(n, (i) => i);
+    final parent = Int32List(n);
+    for (var i = 0; i < n; i++) {
+      parent[i] = i;
+    }
+
     int find(int x) {
       var cur = x;
       while (parent[cur] != cur) {
@@ -138,22 +146,82 @@ abstract final class PerceptualHash {
       }
     }
 
-    // 2. 再聚合 dHash 极其接近的照片（汉明距离 <= maxHamming）。
-    final withPhash = <int>[];
+    // 2. 预解析全部 64-bit dHash 为双 32-bit 整数数组，避免内层重复解析字符串。
+    final validIdx = <int>[];
+    final hiList = <int>[];
+    final loList = <int>[];
     for (var i = 0; i < n; i++) {
-      if (candidates[i].perceptualHash.trim().length == 16) {
-        withPhash.add(i);
-      }
+      final trimmed = candidates[i].perceptualHash.trim();
+      if (trimmed.length != 16) continue;
+      final hi = int.tryParse(trimmed.substring(0, 8), radix: 16);
+      final lo = int.tryParse(trimmed.substring(8, 16), radix: 16);
+      if (hi == null || lo == null) continue;
+      validIdx.add(i);
+      hiList.add(hi & 0xFFFFFFFF);
+      loList.add(lo & 0xFFFFFFFF);
     }
-    for (var i = 0; i < withPhash.length; i++) {
-      final idxA = withPhash[i];
-      final hashA = candidates[idxA].perceptualHash;
-      for (var j = i + 1; j < withPhash.length; j++) {
-        final idxB = withPhash[j];
-        if (find(idxA) == find(idxB)) continue;
-        if (hammingDistance(hashA, candidates[idxB].perceptualHash) <=
-            maxHamming) {
-          union(idxA, idxB);
+
+    final m = validIdx.length;
+    if (m >= 2) {
+      if (maxHamming <= 0) {
+        final exactPhash = <int, int>{};
+        for (var k = 0; k < m; k++) {
+          final key = (hiList[k] << 32) | loList[k];
+          final first = exactPhash[key];
+          if (first != null) {
+            union(validIdx[first], validIdx[k]);
+          } else {
+            exactPhash[key] = k;
+          }
+        }
+      } else if (maxHamming <= 8) {
+        // 鸽巢原理多索引分桶（MIH）：maxHamming + 1 个互不重叠位段，必至少一段完全相同。
+        final bands = maxHamming + 1;
+        final baseWidth = 64 ~/ bands;
+        final remainder = 64 % bands;
+        var bitOffset = 0;
+        for (var b = 0; b < bands; b++) {
+          final width = baseWidth + (b < remainder ? 1 : 0);
+          final mask = (1 << width) - 1;
+          final buckets = <int, List<int>>{};
+          for (var k = 0; k < m; k++) {
+            final key = _extractBits64(hiList[k], loList[k], bitOffset, width, mask);
+            final bucket = buckets[key];
+            if (bucket == null) {
+              buckets[key] = [k];
+            } else {
+              final idxA = validIdx[k];
+              final hiA = hiList[k];
+              final loA = loList[k];
+              for (var j = 0; j < bucket.length; j++) {
+                final other = bucket[j];
+                final idxB = validIdx[other];
+                if (find(idxA) == find(idxB)) continue;
+                final dist =
+                    _popCount32(hiA ^ hiList[other]) + _popCount32(loA ^ loList[other]);
+                if (dist <= maxHamming) {
+                  union(idxA, idxB);
+                }
+              }
+              bucket.add(k);
+            }
+          }
+          bitOffset += width;
+        }
+      } else {
+        for (var a = 0; a < m; a++) {
+          final idxA = validIdx[a];
+          final hiA = hiList[a];
+          final loA = loList[a];
+          for (var b = a + 1; b < m; b++) {
+            final idxB = validIdx[b];
+            if (find(idxA) == find(idxB)) continue;
+            final dist =
+                _popCount32(hiA ^ hiList[b]) + _popCount32(loA ^ loList[b]);
+            if (dist <= maxHamming) {
+              union(idxA, idxB);
+            }
+          }
         }
       }
     }
@@ -173,9 +241,10 @@ abstract final class PerceptualHash {
           .map((i) => candidates[i].fileHash.trim())
           .where((h) => h.isNotEmpty)
           .toSet();
-      final allHaveSameFileHash =
-          hashes.length == 1 && members.every((i) => candidates[i].fileHash.trim().isNotEmpty);
-      final kind = allHaveSameFileHash ? DuplicateKind.exact : DuplicateKind.similar;
+      final allHaveSameFileHash = hashes.length == 1 &&
+          members.every((i) => candidates[i].fileHash.trim().isNotEmpty);
+      final kind =
+          allHaveSameFileHash ? DuplicateKind.exact : DuplicateKind.similar;
       for (final idx in members) {
         assignments[candidates[idx].photoId] = DuplicateAssignment(
           groupId: groupId,
@@ -184,5 +253,25 @@ abstract final class PerceptualHash {
       }
     }
     return assignments;
+  }
+
+  static int _extractBits64(int hi, int lo, int bitOffset, int width, int mask) {
+    if (bitOffset + width <= 32) {
+      return (lo >>> bitOffset) & mask;
+    }
+    if (bitOffset >= 32) {
+      return (hi >>> (bitOffset - 32)) & mask;
+    }
+    final lowPart = lo >>> bitOffset;
+    final highPart = hi << (32 - bitOffset);
+    return (lowPart | highPart) & mask;
+  }
+
+  static int _popCount32(int x) {
+    var v = x & 0xFFFFFFFF;
+    v = v - ((v >>> 1) & 0x55555555);
+    v = (v & 0x33333333) + ((v >>> 2) & 0x33333333);
+    v = (v + (v >>> 4)) & 0x0F0F0F0F;
+    return ((v * 0x01010101) & 0xFFFFFFFF) >>> 24;
   }
 }

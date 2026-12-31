@@ -145,6 +145,17 @@ class AssetThumbImageProvider extends ImageProvider<AssetThumbKey> {
   final bool fullResolution;
 
   @override
+  bool operator ==(Object other) {
+    return other is AssetThumbImageProvider &&
+        other.mediaStoreId == mediaStoreId &&
+        other.size == size &&
+        other.fullResolution == fullResolution;
+  }
+
+  @override
+  int get hashCode => Object.hash(mediaStoreId, size, fullResolution);
+
+  @override
   Future<AssetThumbKey> obtainKey(ImageConfiguration configuration) {
     return SynchronousFuture(
       AssetThumbKey(

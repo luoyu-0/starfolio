@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -100,6 +101,8 @@ class MediaScanService {
 
     final allPath = paths.firstWhere((e) => e.isAll, orElse: () => paths.first);
     final total = await allPath.assetCountAsync;
+    // 一次性预加载轻量扫描索引，避免大相册逐张查询 SQLite。
+    final existingIndex = await _db.getPhotoScanIndex();
     final activeIds = <String>{};
     var scanned = 0;
     var changed = 0;
@@ -118,13 +121,16 @@ class MediaScanService {
       if (assets.isEmpty) break;
       for (final asset in assets) {
         scanned++;
+        if (scanned % 30 == 0) {
+          await Future<void>.delayed(Duration.zero);
+        }
         activeIds.add(asset.id);
         final relativePath = asset.relativePath ?? '';
         final albumName = _extractAlbumName(relativePath);
         final isExcluded = normalizedExcluded.contains(albumName.toLowerCase()) ||
             normalizedExcluded.contains(relativePath.trim().toLowerCase());
 
-        final existing = await _db.getPhotoByMediaStoreId(asset.id);
+        final existing = existingIndex[asset.id];
         final dateModifiedMs = asset.modifiedDateTime.millisecondsSinceEpoch;
         final dateTakenMs = asset.createDateTime.millisecondsSinceEpoch;
         final displayName = asset.title?.trim().isNotEmpty == true
@@ -244,12 +250,15 @@ class MediaScanService {
     );
   }
 
-  /// 重新聚类全库完全相同（fileHash）与极其接近（dHash 汉明距离 <= 5）的照片。
+  /// 在后台 Isolate 重新聚类全库完全相同（fileHash）与极其接近（dHash 汉明距离 <= 5）的照片。
   Future<int> rebuildDuplicateClusters() async {
     final candidates = await _db.getDuplicateCandidates();
-    final assignments = PerceptualHash.clusterDuplicates(
-      candidates,
-      maxHamming: AppDefaults.nearDuplicateMaxHamming,
+    const maxHamming = AppDefaults.nearDuplicateMaxHamming;
+    final assignments = await Isolate.run(
+      () => PerceptualHash.clusterDuplicates(
+        candidates,
+        maxHamming: maxHamming,
+      ),
     );
     await _db.applyDuplicateAssignments(assignments);
     return assignments.length;

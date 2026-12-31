@@ -104,6 +104,28 @@ class ParsedAiClassification {
   final List<String> tags;
 }
 
+class PhotoScanSnapshot {
+  const PhotoScanSnapshot({
+    required this.id,
+    required this.mediaStoreId,
+    required this.dateModified,
+    required this.fileSize,
+    required this.fileHash,
+    required this.perceptualHash,
+    required this.status,
+    required this.contentUri,
+  });
+
+  final String id;
+  final String mediaStoreId;
+  final int dateModified;
+  final int fileSize;
+  final String fileHash;
+  final String perceptualHash;
+  final String status;
+  final String contentUri;
+}
+
 class PhotoWithClassification {
   const PhotoWithClassification({
     required this.photoId,

@@ -369,6 +369,38 @@ class AppDatabase extends _$AppDatabase {
   // Photos Incremental Sync & Scan-to-Uncategorized
   // ---------------------------------------------------------------------------
 
+  /// 轻量预加载扫描索引表（单条 SQL 避免扫描 3000+ 图时逐张查询数据库）。
+  Future<Map<String, PhotoScanSnapshot>> getPhotoScanIndex() async {
+    final rows = await customSelect(
+      '''
+      SELECT id,
+             media_store_id,
+             date_modified,
+             file_size,
+             file_hash,
+             perceptual_hash,
+             status,
+             content_uri
+        FROM photos
+      ''',
+    ).get();
+    final map = <String, PhotoScanSnapshot>{};
+    for (final r in rows) {
+      final snap = PhotoScanSnapshot(
+        id: r.read<String>('id'),
+        mediaStoreId: r.read<String>('media_store_id'),
+        dateModified: r.read<int>('date_modified'),
+        fileSize: r.read<int>('file_size'),
+        fileHash: r.read<String>('file_hash'),
+        perceptualHash: r.read<String>('perceptual_hash'),
+        status: r.read<String>('status'),
+        contentUri: r.read<String>('content_uri'),
+      );
+      map[snap.mediaStoreId] = snap;
+    }
+    return map;
+  }
+
   Future<Photo?> getPhotoByMediaStoreId(String mediaStoreId) {
     return (select(photos)..where((t) => t.mediaStoreId.equals(mediaStoreId)))
         .getSingleOrNull();
@@ -408,21 +440,29 @@ class AppDatabase extends _$AppDatabase {
   }
 
   Future<void> markMissingPhotosNotIn(Set<String> activeMediaStoreIds) async {
-    final existing = await (select(photos)
-          ..where((t) => t.status.equals(PhotoStatus.missing).not()))
-        .get();
+    final rows = await customSelect(
+      "SELECT id, media_store_id FROM photos WHERE status != 'missing'",
+    ).get();
+    final missingIds = <String>[];
+    for (final r in rows) {
+      final msId = r.read<String>('media_store_id');
+      if (!activeMediaStoreIds.contains(msId)) {
+        missingIds.add(r.read<String>('id'));
+      }
+    }
+    if (missingIds.isEmpty) return;
     final now = DateTime.now().millisecondsSinceEpoch;
-    await transaction(() async {
-      for (final row in existing) {
-        if (!activeMediaStoreIds.contains(row.mediaStoreId)) {
-          await (update(photos)..where((t) => t.id.equals(row.id))).write(
-            PhotosCompanion(
-              status: const Value(PhotoStatus.missing),
-              duplicateGroupId: const Value(null),
-              updatedAt: Value(now),
-            ),
-          );
-        }
+    await batch((b) {
+      for (final id in missingIds) {
+        b.update(
+          photos,
+          PhotosCompanion(
+            status: const Value(PhotoStatus.missing),
+            duplicateGroupId: const Value(null),
+            updatedAt: Value(now),
+          ),
+          where: (t) => t.id.equals(id),
+        );
       }
     });
   }
@@ -505,14 +545,19 @@ class AppDatabase extends _$AppDatabase {
                duplicate_kind = ''
          WHERE duplicate_ignored = 0
       ''');
-      for (final entry in assignments.entries) {
-        await (update(photos)..where((t) => t.id.equals(entry.key))).write(
-          PhotosCompanion(
-            duplicateGroupId: Value(entry.value.groupId),
-            duplicateKind: Value(entry.value.kind),
-          ),
-        );
-      }
+      if (assignments.isEmpty) return;
+      await batch((b) {
+        for (final entry in assignments.entries) {
+          b.update(
+            photos,
+            PhotosCompanion(
+              duplicateGroupId: Value(entry.value.groupId),
+              duplicateKind: Value(entry.value.kind),
+            ),
+            where: (t) => t.id.equals(entry.key),
+          );
+        }
+      });
     });
   }
 
