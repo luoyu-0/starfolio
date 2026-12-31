@@ -32,7 +32,10 @@ class AlbumsPage extends ConsumerStatefulWidget {
 }
 
 class _AlbumsPageState extends ConsumerState<AlbumsPage>
-    with AutomaticKeepAliveClientMixin, SingleTickerProviderStateMixin {
+    with
+        AutomaticKeepAliveClientMixin,
+        SingleTickerProviderStateMixin,
+        WidgetsBindingObserver {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
   late final AnimationController _dropdownController;
@@ -43,7 +46,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
   String _query = '';
   bool _searching = false;
   bool _searchFocused = false;
-  double _lastKeyboardInset = 0.0;
+  double _peakKeyboardInset = 0.0;
   List<PhotoWithClassification> _searchHits = const [];
   String? _quickDim; // 'week' | 'month' | 'ocr' | 'screenshot' | 'gif' | 'portrait' | 'landscape'
 
@@ -53,10 +56,11 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _dropdownController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 260),
-      reverseDuration: const Duration(milliseconds: 200),
+      duration: const Duration(milliseconds: 240),
+      reverseDuration: const Duration(milliseconds: 160),
     );
     _dropdownAnim = CurvedAnimation(
       parent: _dropdownController,
@@ -70,18 +74,27 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
     _searchFocus.addListener(_handleSearchFocus);
   }
 
+  /// 零重建监听系统键盘高度：一旦开始收回立即首帧收起搜索框与下拉区，消除延迟与掉帧。
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final inset = MediaQuery.viewInsetsOf(context).bottom;
-    if (_lastKeyboardInset > 0 && inset == 0 && _searchFocus.hasFocus) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _searchFocus.hasFocus) {
-          _searchFocus.unfocus();
-        }
-      });
+  void didChangeMetrics() {
+    if (!mounted) return;
+    final view = WidgetsBinding.instance.platformDispatcher.views.firstOrNull;
+    if (view == null) return;
+    final inset = view.viewInsets.bottom / view.devicePixelRatio;
+    if (inset > _peakKeyboardInset) {
+      _peakKeyboardInset = inset;
+    } else if (_peakKeyboardInset > 0 &&
+        (inset == 0 || inset < _peakKeyboardInset - 16)) {
+      if (_searchFocus.hasFocus) {
+        _searchFocus.unfocus();
+      }
+      if (inset == 0) {
+        _peakKeyboardInset = 0.0;
+      }
     }
-    _lastKeyboardInset = inset;
+    if (inset == 0 && _peakKeyboardInset != 0) {
+      _peakKeyboardInset = 0.0;
+    }
   }
 
   void _handleSearchFocus() {
@@ -100,6 +113,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _debounce?.cancel();
     _searchFocus.removeListener(_handleSearchFocus);
     _searchFocus.dispose();
@@ -772,7 +786,6 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                 ),
               ),
             SliverToBoxAdapter(child: SizedBox(height: bottomPadding)),
-            const SliverToBoxAdapter(child: KeyboardInsetSpacer()),
           ],
         ),
       ),
@@ -845,7 +858,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
     ];
     final chips = [
       for (final (key, label) in dims)
-        _CompactSearchPill(
+        CompactGlassPill(
           label: label,
           selected: _quickDim == key,
           onTap: () {
@@ -930,7 +943,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
               runSpacing: 6,
               children: [
                 for (final term in history)
-                  _CompactSearchPill(
+                  CompactGlassPill(
                     label: term,
                     selected: false,
                     onTap: () {
@@ -1099,62 +1112,6 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
             ),
             const SizedBox(height: 14),
           ],
-          GlassSurfaceCard(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            onTap: _openAllPhotos,
-            child: Row(
-              children: [
-                Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: Theme.of(context)
-                        .colorScheme
-                        .primary
-                        .withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(11),
-                  ),
-                  child: Icon(
-                    Icons.photo_library_outlined,
-                    size: 19,
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '全部照片',
-                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w700,
-                            ),
-                      ),
-                      Text(
-                        '按时间最新置顶 · 支持筛选、排序与快速拖动',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant,
-                            ),
-                      ),
-                    ],
-                  ),
-                ),
-                Text(
-                  '$totalPhotos',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                ),
-                const Icon(Icons.chevron_right_rounded, size: 18),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
           Row(
             children: [
               Expanded(
@@ -1263,6 +1220,62 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                 ],
               );
             },
+          ),
+          const SizedBox(height: 10),
+          GlassSurfaceCard(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            onTap: _openAllPhotos,
+            child: Row(
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: Theme.of(context)
+                        .colorScheme
+                        .primary
+                        .withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: Icon(
+                    Icons.photo_library_outlined,
+                    size: 19,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '全部照片',
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                      ),
+                      Text(
+                        '按时间最新置顶 · 支持筛选、排序与快速拖动',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant,
+                            ),
+                      ),
+                    ],
+                  ),
+                ),
+                Text(
+                  '$totalPhotos',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+                const Icon(Icons.chevron_right_rounded, size: 18),
+              ],
+            ),
           ),
           const SizedBox(height: 14),
           Text(
@@ -1868,59 +1881,6 @@ class _PipelineBanner extends StatelessWidget {
             ],
           ),
         ],
-      ),
-    );
-  }
-}
-
-/// 紧凑无边框搜索胶囊：未选中为轻柔半透明底色，选中态无勾勾直接切为强调色实底。
-class _CompactSearchPill extends StatelessWidget {
-  const _CompactSearchPill({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final g = StarfolioGlassTheme.of(context);
-    final scheme = Theme.of(context).colorScheme;
-    final bgColor = selected
-        ? g.accent
-        : (g.isDark
-            ? Colors.white.withValues(alpha: 0.08)
-            : Colors.black.withValues(alpha: 0.055));
-    final fgColor = selected
-        ? Colors.white
-        : scheme.onSurface.withValues(alpha: 0.88);
-
-    return Material(
-      type: MaterialType.transparency,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(99),
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeOutCubic,
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5.5),
-          decoration: BoxDecoration(
-            color: bgColor,
-            borderRadius: BorderRadius.circular(99),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 12,
-              height: 1.2,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-              color: fgColor,
-            ),
-          ),
-        ),
       ),
     );
   }

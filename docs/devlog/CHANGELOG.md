@@ -39,6 +39,9 @@
 - **孤儿照片幂等自愈与「待归类」`LEFT JOIN` 兜底**：
   - `AppDatabase.beforeOpen` 新增幂等自愈方法 `healOrphanClassifications()`，启动时自动将 `status NOT IN ('missing', 'excluded', 'sensitive')` 且在 `classifications` 表中无记录的历史孤儿照片补写为 `category_id = 'uncategorized'`。
   - `getCategorySummaries` 与 `getPhotosByCategory` 的 `uncategorized` 分支统一改为 `LEFT JOIN` 并兜底 `c.photo_id IS NULL`。
+- **「全部照片」位置调整、键盘性能根治与胶囊样式统一**：
+  - 抽离公开复用组件 `CompactGlassPill`（无外框、选中态无勾勾实色底），统一应用于 `AlbumsPage` 搜索下拉与 `CategoryPhotosPage` 顶部筛选行；`SettingsPage` 4 个命名模板 `ChoiceChip` 统一设置 `showCheckmark: false`。
+  - `AlbumsPage` 将「全部照片」入口移至「其他相簿」（「隐私与排除」）正下方；移除 `didChangeDependencies` 中的 `MediaQuery.viewInsetsOf` 订阅与冗余 `KeyboardInsetSpacer`，改用 `WidgetsBindingObserver.didChangeMetrics()` 零重建监听键盘高度，键盘开始收回瞬间立即 `unfocus()` 并快速收拢下拉区（160ms）。
 
 ## 2026-12-31（第九轮）— 全仓审计 P0/P1 根治、底栏红屏/键盘卡顿修复与相册内页精修
 

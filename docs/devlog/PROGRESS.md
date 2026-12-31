@@ -25,12 +25,13 @@
 - [x] `CategoryPhotosPage` 多选角标切换为 `PhotoSelectionBadge`，统一白边外圈与选中勾标样式
 - [x] 角色词典顶部补充复判模型提示小字；搜索下拉移除「高频标签」、改为紧凑无边框微胶囊（选中无勾勾实色底）并加变速弹出/收回动效；`AppShell` 三主视图切换升级变速曲线与无回弹阻尼物理
 - [x] `AppDatabase.beforeOpen` 补充幂等自愈 SQL `healOrphanClassifications()` 并为 `getCategorySummaries` / `getPhotosByCategory` 的「待归类」分支补充 `LEFT JOIN` + `c.photo_id IS NULL` 兜底
+- [x] 抽离 `CompactGlassPill` 统一相册筛选与搜索下拉胶囊（无边框、无勾勾）；命名模板 4 项去勾勾；「全部照片」移至「其他相簿」下方；`AlbumsPage` 改用 `WidgetsBindingObserver.didChangeMetrics()` 零重建监听键盘实现零延迟同步收回
 
 ## 最新验证基线
 
-- `flutter analyze`：`No issues found!`（4.3s）
-- `flutter test --no-pub`：74/74 全部通过（新增孤儿照片 `beforeOpen` 幂等自愈与 `LEFT JOIN` 兜底 SQLite 真库回归测试）
-- APK 构建：`build/app/outputs/flutter-apk/app-debug.apk` 成功（33.6s），已覆盖安装并冷启真机 `2710407a`
+- `flutter analyze`：`No issues found!`（4.0s）
+- `flutter test --no-pub`：74/74 全部通过
+- APK 构建：`build/app/outputs/flutter-apk/app-debug.apk` 成功（33.4s），已覆盖安装并冷启真机 `2710407a`
 
 ## 下一步建议
 

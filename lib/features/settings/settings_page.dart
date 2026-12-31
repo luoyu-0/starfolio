@@ -749,6 +749,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                           children: [
                             for (final (label, tpl) in _namingPresets)
                               ChoiceChip(
+                                showCheckmark: false,
                                 label: Text(label),
                                 selected: !_customTemplateOpen &&
                                     settings.namingTemplate == tpl,
@@ -761,6 +762,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                                 },
                               ),
                             ChoiceChip(
+                              showCheckmark: false,
                               label: const Text('自定义'),
                               selected:
                                   _customTemplateOpen || !isPresetSelected,

@@ -210,6 +210,60 @@ class GlassSurfaceCard extends StatelessWidget {
   }
 }
 
+/// 紧凑无边框液态微胶囊：未选中为轻柔半透明底色，选中态无勾勾直接切为强调色实底。
+class CompactGlassPill extends StatelessWidget {
+  const CompactGlassPill({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = StarfolioGlassTheme.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final bgColor = selected
+        ? g.accent
+        : (g.isDark
+            ? Colors.white.withValues(alpha: 0.08)
+            : Colors.black.withValues(alpha: 0.055));
+    final fgColor = selected
+        ? Colors.white
+        : scheme.onSurface.withValues(alpha: 0.88);
+
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(99),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5.5),
+          decoration: BoxDecoration(
+            color: bgColor,
+            borderRadius: BorderRadius.circular(99),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              height: 1.2,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+              color: fgColor,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 隔离式软键盘底部避让占位组件：避免 `viewInsets.bottom` 动画期间重建整个父表单树。
 class KeyboardInsetSpacer extends StatelessWidget {
   const KeyboardInsetSpacer({super.key, this.extra = 0});

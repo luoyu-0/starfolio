@@ -973,12 +973,10 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
                                           (_PhotoQuickFilter.portrait, '竖屏'),
                                           (_PhotoQuickFilter.landscape, '横屏'),
                                         ]) ...[
-                                          ChoiceChip(
-                                            visualDensity:
-                                                VisualDensity.compact,
-                                            label: Text(label),
+                                          CompactGlassPill(
+                                            label: label,
                                             selected: _quickFilter == f,
-                                            onSelected: (_) => setState(
+                                            onTap: () => setState(
                                               () => _quickFilter = f,
                                             ),
                                           ),
