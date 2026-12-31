@@ -61,7 +61,7 @@ final backgroundSyncServiceProvider = Provider<BackgroundSyncService>((ref) {
   return const BackgroundSyncService();
 });
 
-/// 触发全局数据刷新的轻量版本号（分类、审阅、规则、去重、物理账本变动后递增）。
+/// 触发全局数据刷新的轻量版本号（分类、规则、去重、物理账本变动后递增）。
 final dataRevisionProvider = StateProvider<int>((ref) => 0);
 
 final customCategoriesProvider =
@@ -89,12 +89,7 @@ final currentRuleSetHashProvider = FutureProvider<String>((ref) async {
 
 final libraryStatsProvider = FutureProvider<LibraryStats>((ref) async {
   ref.watch(dataRevisionProvider);
-  final threshold = ref.watch(
-    settingsProvider.select((s) => s.confidenceThreshold),
-  );
-  return ref.watch(appDatabaseProvider).getLibraryStats(
-        confidenceThreshold: threshold,
-      );
+  return ref.watch(appDatabaseProvider).getLibraryStats();
 });
 
 final duplicateGroupsProvider =

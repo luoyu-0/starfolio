@@ -1008,7 +1008,7 @@ class AppDatabase extends _$AppDatabase {
   }
 
   // ---------------------------------------------------------------------------
-  // Queries: Category Listing, Inbox, Full-Text Search & Stats
+  // Queries: Category Listing, Full-Text Search & Stats
   // ---------------------------------------------------------------------------
 
   Future<List<PhotoWithClassification>> getPhotosByCategory(
@@ -1058,55 +1058,6 @@ class AppDatabase extends _$AppDatabase {
       variables: categoryId == SystemCategories.excluded
           ? const []
           : [Variable.withString(categoryId)],
-    ).get();
-    return rows.map(_mapJoinedPhoto).toList(growable: false);
-  }
-
-  Future<List<PhotoWithClassification>> getInboxPhotos({
-    required double confidenceThreshold,
-    bool? sensitiveOnly,
-  }) async {
-    final whereExtra = sensitiveOnly == true
-        ? "AND (p.status = 'sensitive' OR p.privacy_flag = 1)"
-        : sensitiveOnly == false
-            ? "AND p.status != 'sensitive' AND p.privacy_flag = 0"
-            : '';
-
-    final rows = await customSelect(
-      '''
-      SELECT p.*,
-             c.category_id,
-             cat.name AS category_name,
-             cat.color_value AS category_color_value,
-             c.confidence,
-             c.secondary_category_id,
-             c.suggested_name,
-             c.reason,
-             c.tags_json,
-             c.is_manual_override,
-             c.model_name
-        FROM photos p
-        LEFT JOIN classifications c ON c.photo_id = p.id
-        LEFT JOIN categories cat ON cat.id = c.category_id
-       WHERE p.status NOT IN ('missing', 'excluded')
-         AND (
-           p.status = 'sensitive'
-           OR p.privacy_flag = 1
-           OR (
-             COALESCE(c.is_manual_override, 0) = 0
-             AND (
-               c.category_id = ?
-               OR (c.category_id IS NOT NULL AND c.confidence < ?)
-             )
-           )
-         )
-         $whereExtra
-       ORDER BY p.privacy_flag DESC, p.date_modified DESC
-      ''',
-      variables: [
-        Variable.withString(SystemCategories.uncategorized),
-        Variable.withReal(confidenceThreshold),
-      ],
     ).get();
     return rows.map(_mapJoinedPhoto).toList(growable: false);
   }
@@ -1215,9 +1166,7 @@ class AppDatabase extends _$AppDatabase {
     return _mapJoinedPhoto(rows.first);
   }
 
-  Future<LibraryStats> getLibraryStats({
-    required double confidenceThreshold,
-  }) async {
+  Future<LibraryStats> getLibraryStats() async {
     final row = await customSelect(
       '''
       SELECT
@@ -1227,37 +1176,17 @@ class AppDatabase extends _$AppDatabase {
         SUM(CASE WHEN p.status = 'sensitive' OR p.privacy_flag = 1 THEN 1 ELSE 0 END) AS sensitive_count,
         SUM(CASE WHEN p.status = 'excluded' THEN 1 ELSE 0 END) AS excluded_count,
         SUM(CASE WHEN p.duplicate_group_id IS NOT NULL AND p.duplicate_ignored = 0 AND p.status != 'missing' THEN 1 ELSE 0 END) AS duplicate_count,
-        SUM(
-          CASE WHEN p.status NOT IN ('missing', 'excluded')
-            AND (
-              p.status = 'sensitive'
-              OR p.privacy_flag = 1
-              OR (
-                COALESCE(c.is_manual_override, 0) = 0
-                AND (
-                  c.category_id = ?
-                  OR (c.category_id IS NOT NULL AND c.confidence < ?)
-                )
-              )
-            )
-          THEN 1 ELSE 0 END
-        ) AS inbox_count,
         COALESCE(SUM(c.prompt_tokens), 0) AS total_prompt_tokens,
         COALESCE(SUM(c.completion_tokens), 0) AS total_completion_tokens
       FROM photos p
       LEFT JOIN classifications c ON c.photo_id = p.id
       ''',
-      variables: [
-        Variable.withString(SystemCategories.uncategorized),
-        Variable.withReal(confidenceThreshold),
-      ],
     ).getSingle();
 
     return LibraryStats(
       totalPhotos: row.readNullable<int>('total_photos') ?? 0,
       classifiedCount: row.readNullable<int>('classified_count') ?? 0,
       pendingCount: row.readNullable<int>('pending_count') ?? 0,
-      inboxCount: row.readNullable<int>('inbox_count') ?? 0,
       sensitiveCount: row.readNullable<int>('sensitive_count') ?? 0,
       excludedCount: row.readNullable<int>('excluded_count') ?? 0,
       duplicateCount: row.readNullable<int>('duplicate_count') ?? 0,

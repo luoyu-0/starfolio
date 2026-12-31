@@ -3,11 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/theme/app_theme.dart';
 import '../features/albums/albums_page.dart';
-import '../features/inbox/inbox_page.dart';
 import '../features/rules/rules_page.dart';
 import '../features/settings/settings_page.dart';
 import '../shared/widgets/liquid_glass.dart';
-import 'providers.dart';
 
 class AppShell extends ConsumerStatefulWidget {
   const AppShell({super.key});
@@ -48,9 +46,6 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   @override
   Widget build(BuildContext context) {
-    final inboxCount = ref.watch(
-      libraryStatsProvider.select((a) => a.valueOrNull?.inboxCount ?? 0),
-    );
     final width = MediaQuery.sizeOf(context).width;
     final useRail = width >= 720;
 
@@ -60,7 +55,6 @@ class _AppShellState extends ConsumerState<AppShell> {
       onPageChanged: _onPageChanged,
       children: [
         AlbumsPage(onNavigateTab: _navigateTo),
-        InboxPage(onNavigateTab: _navigateTo),
         const RulesPage(),
         const SettingsPage(),
       ],
@@ -79,7 +73,6 @@ class _AppShellState extends ConsumerState<AppShell> {
                   padding: const EdgeInsets.fromLTRB(12, 12, 8, 12),
                   child: _FloatingGlassRail(
                     selectedIndex: _selectedIndex,
-                    inboxCount: inboxCount,
                     onSelect: _navigateTo,
                   ),
                 ),
@@ -117,7 +110,6 @@ class _AppShellState extends ConsumerState<AppShell> {
                     },
                     child: _FloatingGlassBottomBar(
                       selectedIndex: _selectedIndex,
-                      inboxCount: inboxCount,
                       onSelect: _navigateTo,
                     ),
                   ),
@@ -141,7 +133,6 @@ class _NavSpec {
 
 const _navItems = <_NavSpec>[
   _NavSpec('相册', Icons.photo_library_outlined, Icons.photo_library_rounded),
-  _NavSpec('待审', Icons.fact_check_outlined, Icons.fact_check_rounded),
   _NavSpec('规则', Icons.tune_outlined, Icons.tune_rounded),
   _NavSpec('设置', Icons.settings_outlined, Icons.settings_rounded),
 ];
@@ -149,12 +140,10 @@ const _navItems = <_NavSpec>[
 class _FloatingGlassBottomBar extends StatelessWidget {
   const _FloatingGlassBottomBar({
     required this.selectedIndex,
-    required this.inboxCount,
     required this.onSelect,
   });
 
   final int selectedIndex;
-  final int inboxCount;
   final ValueChanged<int> onSelect;
 
   @override
@@ -174,7 +163,6 @@ class _FloatingGlassBottomBar extends StatelessWidget {
                 child: _GlassNavButton(
                   spec: _navItems[i],
                   selected: selectedIndex == i,
-                  badgeCount: i == 1 ? inboxCount : 0,
                   activeBg: g.navActiveBg,
                   activeColor: g.accent,
                   inactiveColor: scheme.onSurfaceVariant,
@@ -191,12 +179,10 @@ class _FloatingGlassBottomBar extends StatelessWidget {
 class _FloatingGlassRail extends StatelessWidget {
   const _FloatingGlassRail({
     required this.selectedIndex,
-    required this.inboxCount,
     required this.onSelect,
   });
 
   final int selectedIndex;
-  final int inboxCount;
   final ValueChanged<int> onSelect;
 
   @override
@@ -239,7 +225,6 @@ class _FloatingGlassRail extends StatelessWidget {
                 child: _GlassNavButton(
                   spec: _navItems[i],
                   selected: selectedIndex == i,
-                  badgeCount: i == 1 ? inboxCount : 0,
                   activeBg: g.navActiveBg,
                   activeColor: g.accent,
                   inactiveColor: scheme.onSurfaceVariant,
@@ -259,7 +244,6 @@ class _GlassNavButton extends StatelessWidget {
   const _GlassNavButton({
     required this.spec,
     required this.selected,
-    required this.badgeCount,
     required this.activeBg,
     required this.activeColor,
     required this.inactiveColor,
@@ -268,7 +252,6 @@ class _GlassNavButton extends StatelessWidget {
 
   final _NavSpec spec;
   final bool selected;
-  final int badgeCount;
   final Color activeBg;
   final Color activeColor;
   final Color inactiveColor;
@@ -277,11 +260,6 @@ class _GlassNavButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final fg = selected ? activeColor : inactiveColor;
-    final iconWidget = Icon(
-      selected ? spec.selectedIcon : spec.icon,
-      size: 20,
-      color: fg,
-    );
 
     return Material(
       type: MaterialType.transparency,
@@ -298,9 +276,11 @@ class _GlassNavButton extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              badgeCount > 0
-                  ? Badge.count(count: badgeCount, child: iconWidget)
-                  : iconWidget,
+              Icon(
+                selected ? spec.selectedIcon : spec.icon,
+                size: 20,
+                color: fg,
+              ),
               const SizedBox(height: 2),
               Text(
                 spec.label,

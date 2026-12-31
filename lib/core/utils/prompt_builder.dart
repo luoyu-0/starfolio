@@ -140,7 +140,7 @@ abstract final class PromptBuilder {
 
     if (!isValidPrimary || confidence < confidenceThreshold) {
       finalCategoryId = SystemCategories.uncategorized;
-      // 置信度不足但 ID 合法时保留原推荐为次选，便于审阅队列一键采纳。
+      // 置信度不足但 ID 合法时保留原推荐为次选，便于照片详情页参考。
       if (isValidPrimary) {
         finalSecondaryId = rawCategoryId;
       }

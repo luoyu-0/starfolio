@@ -239,8 +239,8 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                         onDismiss: () => ref
                             .read(classificationPipelineProvider.notifier)
                             .dismissBanner(),
-                        onOpenSettings: () => widget.onNavigateTab(3),
-                        onOpenRules: () => widget.onNavigateTab(2),
+                        onOpenSettings: () => widget.onNavigateTab(2),
+                        onOpenRules: () => widget.onNavigateTab(1),
                       ),
                     ],
                   ],
@@ -475,8 +475,8 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
               hasApiKey: hasApiKey,
               hasRules: customList.isNotEmpty,
               hasPending: hasPending,
-              onConnectAi: () => widget.onNavigateTab(3),
-              onCreateRule: () => widget.onNavigateTab(2),
+              onConnectAi: () => widget.onNavigateTab(2),
+              onCreateRule: () => widget.onNavigateTab(1),
               onScan: () => ref
                   .read(classificationPipelineProvider.notifier)
                   .scanAndPrepare(),

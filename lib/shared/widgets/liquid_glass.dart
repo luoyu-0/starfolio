@@ -91,7 +91,7 @@ class _AmbientGlow extends StatelessWidget {
   }
 }
 
-/// 真实光学液态玻璃容器（仅用于悬浮 Chrome：导航胶囊、搜索胶囊、动作胶囊、待审浮板）。
+/// 真实光学液态玻璃容器（仅用于悬浮 Chrome：导航胶囊、搜索胶囊、动作胶囊）。
 /// 自动尊重系统高对比度设置进行不透明降级。
 class LiquidGlassSurface extends StatelessWidget {
   const LiquidGlassSurface({

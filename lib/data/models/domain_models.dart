@@ -228,7 +228,6 @@ class LibraryStats {
     required this.totalPhotos,
     required this.classifiedCount,
     required this.pendingCount,
-    required this.inboxCount,
     required this.sensitiveCount,
     required this.excludedCount,
     required this.duplicateCount,
@@ -239,7 +238,6 @@ class LibraryStats {
   final int totalPhotos;
   final int classifiedCount;
   final int pendingCount;
-  final int inboxCount;
   final int sensitiveCount;
   final int excludedCount;
   final int duplicateCount;
