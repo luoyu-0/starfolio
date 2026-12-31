@@ -2,9 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/constants/system_categories.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/utils/naming_formatter.dart';
 import '../../data/repositories/settings_repository.dart';
-import '../../shared/widgets/section_card.dart';
+import '../../shared/widgets/liquid_glass.dart';
+import 'move_ledger_page.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key});
@@ -14,72 +17,77 @@ class SettingsPage extends ConsumerStatefulWidget {
 }
 
 class _SettingsPageState extends ConsumerState<SettingsPage> {
-  final _baseUrlController = TextEditingController();
+  static const _namingPresets = <(String, String)>[
+    ('日期_分类_标题', '{YYYYMMDD}_{分类}_{AI标题}'),
+    ('分类_标题', '{分类}_{AI标题}'),
+    ('极简标题', '{AI标题}'),
+  ];
+
   final _apiKeyController = TextEditingController();
+  final _baseUrlController = TextEditingController();
   final _primaryModelController = TextEditingController();
   final _secondaryModelController = TextEditingController();
-  final _templateController = TextEditingController();
   final _budgetController = TextEditingController();
-  final _keywordController = TextEditingController();
 
   bool _obscureApiKey = true;
   bool _testingConnection = false;
   String? _testMessage;
   bool _testOk = false;
+  bool _apiAdvancedOpen = false;
+  bool _classifyAdvancedOpen = false;
   bool _syncedFromSettings = false;
 
   @override
   void dispose() {
-    _baseUrlController.dispose();
     _apiKeyController.dispose();
+    _baseUrlController.dispose();
     _primaryModelController.dispose();
     _secondaryModelController.dispose();
-    _templateController.dispose();
     _budgetController.dispose();
-    _keywordController.dispose();
     super.dispose();
   }
 
   void _syncControllers(AppSettings s) {
     if (_syncedFromSettings) return;
-    _baseUrlController.text = s.baseUrl;
     _apiKeyController.text = s.apiKey;
+    _baseUrlController.text = s.baseUrl;
     _primaryModelController.text = s.primaryModel;
     _secondaryModelController.text = s.secondaryModel;
-    _templateController.text = s.namingTemplate;
     _budgetController.text =
         s.budgetLimitCny > 0 ? s.budgetLimitCny.toString() : '';
     _syncedFromSettings = true;
   }
 
-  Future<void> _saveApiAndTemplate() async {
-    final current = ref.read(settingsProvider);
-    final budget = double.tryParse(_budgetController.text.trim()) ?? 0.0;
-    await ref.read(settingsProvider.notifier).update(
-          current.copyWith(
-            baseUrl: _baseUrlController.text.trim(),
-            apiKey: _apiKeyController.text.trim(),
-            primaryModel: _primaryModelController.text.trim(),
-            secondaryModel: _secondaryModelController.text.trim(),
-            namingTemplate: _templateController.text.trim(),
-            budgetLimitCny: budget < 0 ? 0.0 : budget,
-          ),
-        );
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('配置已保存（API Key 已加密存储于 Keystore）')),
-    );
-  }
-
-  Future<void> _testConnection() async {
+  Future<void> _testAndSaveApi() async {
     setState(() {
       _testingConnection = true;
       _testMessage = null;
     });
+    final current = ref.read(settingsProvider);
+    final apiKey = _apiKeyController.text.trim();
+    final baseUrl = _baseUrlController.text.trim().isEmpty
+        ? AppDefaults.defaultBaseUrl
+        : _baseUrlController.text.trim();
+    final primaryModel = _primaryModelController.text.trim().isEmpty
+        ? AppDefaults.defaultPrimaryModel
+        : _primaryModelController.text.trim();
+    final secondaryModel = _secondaryModelController.text.trim().isEmpty
+        ? AppDefaults.defaultSecondaryModel
+        : _secondaryModelController.text.trim();
+
+    await ref.read(settingsProvider.notifier).update(
+          current.copyWith(
+            apiKey: apiKey,
+            baseUrl: baseUrl,
+            primaryModel: primaryModel,
+            secondaryModel: secondaryModel,
+          ),
+        );
+
     final result = await ref.read(bailianApiClientProvider).testConnection(
-          baseUrl: _baseUrlController.text.trim(),
-          apiKey: _apiKeyController.text.trim(),
-          model: _primaryModelController.text.trim(),
+          baseUrl: baseUrl,
+          apiKey: apiKey,
+          model: primaryModel,
         );
     if (!mounted) return;
     setState(() {
@@ -94,7 +102,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     if (!mounted) return;
     if (albums.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('未读取到相册目录（请确认相册权限）')),
+        const SnackBar(content: Text('未读取到相册目录，请先授权相册读取权限')),
       );
       return;
     }
@@ -105,7 +113,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('选择排除目录'),
+          title: const Text('排除相册'),
           content: SizedBox(
             width: 360,
             child: ListView(
@@ -136,7 +144,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             ),
             FilledButton(
               onPressed: () => Navigator.of(ctx).pop(selected),
-              child: const Text('确定'),
+              child: const Text('完成'),
             ),
           ],
         ),
@@ -148,20 +156,207 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         .update(current.copyWith(excludedAlbums: updated.toList()));
   }
 
-  void _addSensitiveKeyword() {
-    final kw = _keywordController.text.trim();
-    if (kw.isEmpty) return;
-    final current = ref.read(settingsProvider);
-    if (current.customSensitiveKeywords.contains(kw)) {
-      _keywordController.clear();
-      return;
+  Future<void> _manageSensitiveKeywords() async {
+    final ctrl = TextEditingController();
+    try {
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (ctx) => Consumer(
+          builder: (ctx, modalRef, _) {
+            final s = modalRef.watch(settingsProvider);
+            return SafeArea(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  0,
+                  16,
+                  16 + MediaQuery.viewInsetsOf(ctx).bottom,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      '自定义敏感词',
+                      style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '照片 OCR 命中以下词汇时将拦截在本地，绝不上传云端。',
+                      style: Theme.of(ctx).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: ctrl,
+                            decoration: const InputDecoration(
+                              hintText: '如：病历、合同、密码',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          onPressed: () {
+                            final kw = ctrl.text.trim();
+                            if (kw.isEmpty ||
+                                s.customSensitiveKeywords.contains(kw)) {
+                              return;
+                            }
+                            modalRef.read(settingsProvider.notifier).update(
+                                  s.copyWith(
+                                    customSensitiveKeywords: [
+                                      ...s.customSensitiveKeywords,
+                                      kw,
+                                    ],
+                                  ),
+                                );
+                            ctrl.clear();
+                          },
+                          child: const Text('添加'),
+                        ),
+                      ],
+                    ),
+                    if (s.customSensitiveKeywords.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          for (final kw in s.customSensitiveKeywords)
+                            InputChip(
+                              label: Text(kw),
+                              onDeleted: () {
+                                final next = List<String>.from(
+                                  s.customSensitiveKeywords,
+                                )..remove(kw);
+                                modalRef
+                                    .read(settingsProvider.notifier)
+                                    .update(
+                                      s.copyWith(customSensitiveKeywords: next),
+                                    );
+                              },
+                            ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      );
+    } finally {
+      ctrl.dispose();
     }
-    ref.read(settingsProvider.notifier).update(
-          current.copyWith(
-            customSensitiveKeywords: [...current.customSensitiveKeywords, kw],
+  }
+
+  Future<void> _toggleAutoPhysical(bool enabled) async {
+    final current = ref.read(settingsProvider);
+    if (enabled) {
+      final hasAccess =
+          await ref.read(nativeFileOpsServiceProvider).hasAllFilesAccess();
+      if (!mounted) return;
+      if (!hasAccess) {
+        final go = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('开启所有文件访问权限'),
+            content: const Text(
+              '开启自动整理需要文件管理权限。仅在 AI 把握度 ≥ 85% 时执行，且全程记录账本支持一键撤销。',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('暂不'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: const Text('去授权'),
+              ),
+            ],
           ),
         );
-    _keywordController.clear();
+        if (go == true) {
+          await ref.read(nativeFileOpsServiceProvider).requestAllFilesAccess();
+        }
+        return;
+      }
+    }
+    await ref
+        .read(settingsProvider.notifier)
+        .update(current.copyWith(autoPhysicalOrganize: enabled));
+  }
+
+  Future<void> _toggleBackgroundScan(bool enabled) async {
+    final current = ref.read(settingsProvider);
+    await ref
+        .read(settingsProvider.notifier)
+        .update(current.copyWith(backgroundScanEnabled: enabled));
+    try {
+      await ref.read(backgroundSyncServiceProvider).syncSchedule(
+            enabled: enabled,
+            intervalHours: current.backgroundIntervalHours,
+          );
+    } catch (_) {
+      // 忽略测试环境无平台通道
+    }
+  }
+
+  void _showUsageDetails(BuildContext context, AppSettings settings) {
+    final stats = ref.read(libraryStatsProvider).valueOrNull;
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                '索引与花费明细',
+                style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                '累计估算费用：¥${settings.estimatedCostCny.toStringAsFixed(4)}',
+                style: Theme.of(ctx).textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+              ),
+              const SizedBox(height: 6),
+              Text('Prompt Tokens：${settings.totalPromptTokens}'),
+              Text('Completion Tokens：${settings.totalCompletionTokens}'),
+              if (stats != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  '已索引 ${stats.totalPhotos} 张 · 已分类 ${stats.classifiedCount} · 待归类 ${stats.pendingCount} · 重复与相似 ${stats.duplicateCount} · 隐私拦截 ${stats.sensitiveCount}',
+                  style: Theme.of(ctx).textTheme.bodySmall,
+                ),
+              ],
+              const SizedBox(height: 16),
+              OutlinedButton(
+                onPressed: () {
+                  ref.read(settingsProvider.notifier).resetUsageStats();
+                  Navigator.of(ctx).pop();
+                },
+                child: const Text('清零花费统计'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -169,90 +364,186 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final settings = ref.watch(settingsProvider);
     final stats = ref.watch(libraryStatsProvider).valueOrNull;
     final notifier = ref.read(settingsProvider.notifier);
+    final g = StarfolioGlassTheme.of(context);
+    final useBottomInset = MediaQuery.sizeOf(context).width < 720;
+    final bottomPad =
+        (useBottomInset ? 104.0 : 32.0) + MediaQuery.viewInsetsOf(context).bottom;
 
     ref.listen<AppSettings>(settingsProvider, (prev, next) {
       if (prev?.apiKey != next.apiKey && _apiKeyController.text.isEmpty) {
         _apiKeyController.text = next.apiKey;
       }
-      if (!_syncedFromSettings) {
-        _syncControllers(next);
-      }
+      if (!_syncedFromSettings) _syncControllers(next);
     });
     _syncControllers(settings);
 
     final previewName = NamingFormatter.formatFileName(
-      template: _templateController.text.trim().isEmpty
-          ? settings.namingTemplate
-          : _templateController.text.trim(),
+      template: settings.namingTemplate,
       categoryName: '日常记录',
-      suggestedTitle: '阳光下的橘猫打盹',
-      originalFileName: 'IMG_20261230.jpg',
-      dateModified: DateTime(2026, 12, 30),
+      suggestedTitle: '阳光下打盹的橘猫',
+      originalFileName: 'IMG_20261231.jpg',
+      dateModified: DateTime(2026, 12, 31),
     );
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('设置与任务'),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: FilledButton(
-              onPressed: _saveApiAndTemplate,
-              child: const Text('保存配置'),
-            ),
-          ),
-        ],
-      ),
-      body: SafeArea(
-        top: false,
-        child: ListView(
-          padding: EdgeInsets.fromLTRB(
-            16,
-            8,
-            16,
-            32 + MediaQuery.viewInsetsOf(context).bottom,
-          ),
-          children: [
-            Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 760),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    SectionCard(
-                      title: '百炼 OpenAI 兼容 API',
-                      subtitle: '直连云端视觉模型，API Key 加密存储于设备 Keystore',
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
+    return SafeArea(
+      bottom: false,
+      child: ListView(
+        padding: EdgeInsets.fromLTRB(16, 12, 16, bottomPad),
+        children: [
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 720),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    '设置',
+                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.4,
+                        ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '常用配置一目了然，高阶参数按需展开',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                  ),
+                  const SizedBox(height: 14),
+
+                  // 1. AI 服务连接（1 个 API Key 即可开箱）
+                  GlassSurfaceCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'AI 服务连接',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .titleSmall
+                                    ?.copyWith(fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: (settings.hasApiKey
+                                        ? const Color(0xFF169963)
+                                        : Theme.of(context)
+                                            .colorScheme
+                                            .onSurfaceVariant)
+                                    .withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                              child: Text(
+                                settings.hasApiKey ? '已连接' : '未配置',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: settings.hasApiKey
+                                      ? const Color(0xFF169963)
+                                      : Theme.of(context)
+                                          .colorScheme
+                                          .onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: _apiKeyController,
+                          obscureText: _obscureApiKey,
+                          decoration: InputDecoration(
+                            labelText: '阿里云百炼 API Key',
+                            hintText: 'sk-...',
+                            isDense: true,
+                            suffixIcon: IconButton(
+                              onPressed: () => setState(
+                                () => _obscureApiKey = !_obscureApiKey,
+                              ),
+                              icon: Icon(
+                                _obscureApiKey
+                                    ? Icons.visibility_outlined
+                                    : Icons.visibility_off_outlined,
+                                size: 19,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        FilledButton.icon(
+                          onPressed: _testingConnection ? null : _testAndSaveApi,
+                          icon: _testingConnection
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Icon(Icons.check_rounded, size: 18),
+                          label: Text(_testingConnection ? '连接测试中…' : '测试并保存'),
+                        ),
+                        if (_testMessage != null) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            _testMessage!,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: _testOk
+                                  ? const Color(0xFF169963)
+                                  : Theme.of(context).colorScheme.error,
+                            ),
+                          ),
+                        ],
+                        const Divider(height: 20),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () => setState(
+                              () => _apiAdvancedOpen = !_apiAdvancedOpen),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '自定义接口与模型（高级）',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .bodySmall
+                                      ?.copyWith(
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onSurfaceVariant,
+                                      ),
+                                ),
+                              ),
+                              Icon(
+                                _apiAdvancedOpen
+                                    ? Icons.expand_less_rounded
+                                    : Icons.expand_more_rounded,
+                                size: 18,
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (_apiAdvancedOpen) ...[
+                          const SizedBox(height: 10),
                           TextField(
                             controller: _baseUrlController,
                             decoration: const InputDecoration(
                               labelText: 'Base URL',
-                              hintText:
-                                  'https://dashscope.aliyuncs.com/compatible-mode/v1',
+                              isDense: true,
                             ),
                           ),
-                          const SizedBox(height: 12),
-                          TextField(
-                            controller: _apiKeyController,
-                            obscureText: _obscureApiKey,
-                            decoration: InputDecoration(
-                              labelText: 'API Key',
-                              hintText: 'sk-...',
-                              suffixIcon: IconButton(
-                                onPressed: () => setState(
-                                  () => _obscureApiKey = !_obscureApiKey,
-                                ),
-                                icon: Icon(
-                                  _obscureApiKey
-                                      ? Icons.visibility_outlined
-                                      : Icons.visibility_off_outlined,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 12),
+                          const SizedBox(height: 10),
                           Row(
                             children: [
                               Expanded(
@@ -260,85 +551,206 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                   controller: _primaryModelController,
                                   decoration: const InputDecoration(
                                     labelText: '主力模型',
+                                    isDense: true,
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 12),
+                              const SizedBox(width: 10),
                               Expanded(
                                 child: TextField(
                                   controller: _secondaryModelController,
                                   decoration: const InputDecoration(
-                                    labelText: '复判模型（M2）',
+                                    labelText: '复判模型',
+                                    isDense: true,
                                   ),
                                 ),
                               ),
                             ],
                           ),
-                          const SizedBox(height: 12),
-                          Wrap(
-                            spacing: 10,
-                            runSpacing: 8,
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+
+                  // 2. 隐私与安全
+                  GlassSurfaceCard(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          '隐私与安全',
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleSmall
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('本地敏感图拦截'),
+                          subtitle: const Text('身份证、银行卡离线拦截不上传'),
+                          value: settings.privacyFilterEnabled,
+                          onChanged: (v) => notifier.update(
+                            settings.copyWith(privacyFilterEnabled: v),
+                          ),
+                        ),
+                        const Divider(),
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('排除相册'),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              OutlinedButton.icon(
-                                onPressed:
-                                    _testingConnection ? null : _testConnection,
-                                icon: _testingConnection
-                                    ? const SizedBox(
-                                        width: 16,
-                                        height: 16,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                        ),
-                                      )
-                                    : const Icon(Icons.wifi_tethering_rounded,
-                                        size: 18),
-                                label: Text(
-                                  _testingConnection ? '测试中…' : '连通性测试',
+                              Text(
+                                '已选 ${settings.excludedAlbums.length} 个',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                              const Icon(Icons.chevron_right_rounded),
+                            ],
+                          ),
+                          onTap: _pickExcludedAlbums,
+                        ),
+                        const Divider(),
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('自定义敏感词'),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                '${settings.customSensitiveKeywords.length} 个词',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                              const Icon(Icons.chevron_right_rounded),
+                            ],
+                          ),
+                          onTap: _manageSensitiveKeywords,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+
+                  // 3. 整理与命名（含 M2 物理整理与后台扫描）
+                  GlassSurfaceCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          '整理与命名',
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleSmall
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final (label, tpl) in _namingPresets)
+                              ChoiceChip(
+                                label: Text(label),
+                                selected: settings.namingTemplate == tpl,
+                                onSelected: (_) => notifier.update(
+                                  settings.copyWith(namingTemplate: tpl),
                                 ),
                               ),
-                              FilledButton.tonalIcon(
-                                onPressed: _saveApiAndTemplate,
-                                icon: const Icon(Icons.save_outlined, size: 18),
-                                label: const Text('保存参数'),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 7,
+                          ),
+                          decoration: BoxDecoration(
+                            color: g.accentSoft,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            previewName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: g.accent,
+                            ),
+                          ),
+                        ),
+                        const Divider(height: 20),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('高把握度自动物理整理'),
+                          subtitle: const Text('≥ 85% 自动移动改名，可一键撤销'),
+                          value: settings.autoPhysicalOrganize,
+                          onChanged: _toggleAutoPhysical,
+                        ),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('相机目录仅虚拟分类'),
+                          subtitle: const Text('保护 DCIM/Camera 避免云相册误同步'),
+                          value: settings.cameraVirtualOnly,
+                          onChanged: (v) => notifier.update(
+                            settings.copyWith(cameraVirtualOnly: v),
+                          ),
+                        ),
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('整理记录与一键撤销'),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () => Navigator.of(context).push<void>(
+                            MaterialPageRoute(
+                              builder: (_) => const MoveLedgerPage(),
+                            ),
+                          ),
+                        ),
+                        const Divider(),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('充电 + Wi-Fi 定时扫描'),
+                          subtitle: const Text('仅扫描入「待归类」与查重，不自动扣费'),
+                          value: settings.backgroundScanEnabled,
+                          onChanged: _toggleBackgroundScan,
+                        ),
+                        const Divider(height: 16),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () => setState(() =>
+                              _classifyAdvancedOpen = !_classifyAdvancedOpen),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '高级识别偏好（把握度 / 速度 / 预算保护）',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .bodySmall
+                                      ?.copyWith(
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onSurfaceVariant,
+                                      ),
+                                ),
+                              ),
+                              Icon(
+                                _classifyAdvancedOpen
+                                    ? Icons.expand_less_rounded
+                                    : Icons.expand_more_rounded,
+                                size: 18,
                               ),
                             ],
                           ),
-                          if (_testMessage != null) ...[
-                            const SizedBox(height: 10),
-                            Container(
-                              padding: const EdgeInsets.all(10),
-                              decoration: BoxDecoration(
-                                color: _testOk
-                                    ? Colors.green.withValues(alpha: 0.12)
-                                    : Theme.of(context)
-                                        .colorScheme
-                                        .errorContainer,
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Text(
-                                _testMessage!,
-                                style: Theme.of(context).textTheme.bodySmall,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    SectionCard(
-                      title: '识别阈值、并发与成本控制',
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
+                        ),
+                        if (_classifyAdvancedOpen) ...[
+                          const SizedBox(height: 10),
                           Row(
                             children: [
-                              const Expanded(child: Text('置信度阈值')),
+                              const Expanded(child: Text('判定把握度')),
                               Text(
-                                settings.confidenceThreshold
-                                    .toStringAsFixed(2),
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                ),
+                                settings.confidenceThreshold.toStringAsFixed(2),
                               ),
                             ],
                           ),
@@ -351,16 +763,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                               settings.copyWith(confidenceThreshold: v),
                             ),
                           ),
-                          const SizedBox(height: 6),
                           Row(
                             children: [
-                              const Expanded(child: Text('并发请求数')),
-                              Text(
-                                '${settings.concurrency}',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
+                              const Expanded(child: Text('并发速度')),
+                              Text('${settings.concurrency}'),
                             ],
                           ),
                           Slider(
@@ -372,220 +778,109 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                               settings.copyWith(concurrency: v.round()),
                             ),
                           ),
-                          const SizedBox(height: 8),
                           TextField(
                             controller: _budgetController,
                             keyboardType: const TextInputType.numberWithOptions(
                               decimal: true,
                             ),
                             decoration: const InputDecoration(
-                              labelText: '单次任务预算上限（元，留空或 0 不限制）',
+                              labelText: '单次预算保护上限（元，0 不限制）',
                               prefixText: '¥ ',
+                              isDense: true,
                             ),
+                            onSubmitted: (v) {
+                              final parsed = double.tryParse(v.trim()) ?? 0.0;
+                              notifier.update(
+                                settings.copyWith(
+                                  budgetLimitCny: parsed < 0 ? 0.0 : parsed,
+                                ),
+                              );
+                            },
                           ),
                         ],
-                      ),
+                      ],
                     ),
-                    const SizedBox(height: 12),
-                    SectionCard(
-                      title: '隐私防线与排除目录',
-                      subtitle: '命中排除目录或本地敏感规则的照片严禁上传云端',
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          SwitchListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title: const Text('启用本地隐私正则拦截'),
-                            subtitle: const Text('自动检测身份证校验位、银行卡 Luhn 与敏感词'),
-                            value: settings.privacyFilterEnabled,
-                            onChanged: (v) => notifier.update(
-                              settings.copyWith(privacyFilterEnabled: v),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: TextField(
-                                  controller: _keywordController,
-                                  decoration: const InputDecoration(
-                                    labelText: '新增自定义敏感词',
-                                    hintText: '例如：合同、病历、密码',
-                                  ),
-                                  onSubmitted: (_) => _addSensitiveKeyword(),
-                                ),
+                  ),
+                  const SizedBox(height: 12),
+
+                  // 4. 双色液态玻璃外观
+                  GlassSurfaceCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          '外观风格',
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleSmall
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          width: double.infinity,
+                          child: SegmentedButton<ThemeMode>(
+                            segments: const [
+                              ButtonSegment(
+                                value: ThemeMode.system,
+                                label: Text('跟随系统'),
                               ),
-                              const SizedBox(width: 8),
-                              FilledButton.tonal(
-                                onPressed: _addSensitiveKeyword,
-                                child: const Text('添加'),
+                              ButtonSegment(
+                                value: ThemeMode.light,
+                                label: Text('晴空浅玻璃'),
+                              ),
+                              ButtonSegment(
+                                value: ThemeMode.dark,
+                                label: Text('深空暗玻璃'),
                               ),
                             ],
-                          ),
-                          if (settings.customSensitiveKeywords.isNotEmpty) ...[
-                            const SizedBox(height: 10),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 6,
-                              children: [
-                                for (final kw
-                                    in settings.customSensitiveKeywords)
-                                  InputChip(
-                                    label: Text(kw),
-                                    onDeleted: () {
-                                      final next = List<String>.from(
-                                        settings.customSensitiveKeywords,
-                                      )..remove(kw);
-                                      notifier.update(
-                                        settings.copyWith(
-                                          customSensitiveKeywords: next,
-                                        ),
-                                      );
-                                    },
-                                  ),
-                              ],
+                            selected: {settings.themeMode},
+                            onSelectionChanged: (next) => notifier.update(
+                              settings.copyWith(themeMode: next.first),
                             ),
-                          ],
-                          const Divider(height: 24),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  '排除目录（${settings.excludedAlbums.length}）',
-                                  style: Theme.of(context).textTheme.titleSmall,
-                                ),
-                              ),
-                              OutlinedButton.icon(
-                                onPressed: _pickExcludedAlbums,
-                                icon: const Icon(Icons.folder_off_outlined,
-                                    size: 18),
-                                label: const Text('选择目录'),
-                              ),
-                            ],
-                          ),
-                          if (settings.excludedAlbums.isNotEmpty) ...[
-                            const SizedBox(height: 8),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 6,
-                              children: [
-                                for (final album in settings.excludedAlbums)
-                                  Chip(label: Text(album)),
-                              ],
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    SectionCard(
-                      title: '智能命名模板',
-                      subtitle: '支持占位符：{YYYYMMDD} {YYYY} {MM} {DD} {分类} {AI标题}',
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          TextField(
-                            controller: _templateController,
-                            onChanged: (_) => setState(() {}),
-                            decoration: const InputDecoration(
-                              labelText: '命名模板',
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            '预览：$previewName',
-                            style:
-                                Theme.of(context).textTheme.bodySmall?.copyWith(
-                                      fontWeight: FontWeight.w600,
-                                      color: Theme.of(context)
-                                          .colorScheme
-                                          .primary,
-                                    ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    SectionCard(
-                      title: '外观主题',
-                      child: SizedBox(
-                        width: double.infinity,
-                        child: SegmentedButton<ThemeMode>(
-                          segments: const [
-                            ButtonSegment(
-                              value: ThemeMode.system,
-                              label: Text('跟随系统'),
-                            ),
-                            ButtonSegment(
-                              value: ThemeMode.light,
-                              label: Text('浅色画廊'),
-                            ),
-                            ButtonSegment(
-                              value: ThemeMode.dark,
-                              label: Text('深色暗房'),
-                            ),
-                          ],
-                          selected: {settings.themeMode},
-                          onSelectionChanged: (next) => notifier.update(
-                            settings.copyWith(themeMode: next.first),
                           ),
                         ),
-                      ),
+                      ],
                     ),
-                    const SizedBox(height: 12),
-                    SectionCard(
-                      title: 'Token / 费用统计与索引概览',
-                      trailing: TextButton(
-                        onPressed: () => notifier.resetUsageStats(),
-                        child: const Text('清零统计'),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '累计 Prompt Tokens：${settings.totalPromptTokens}  ·  '
-                            'Completion Tokens：${settings.totalCompletionTokens}',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            '累计预估费用：¥${settings.estimatedCostCny.toStringAsFixed(4)}',
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleSmall
-                                ?.copyWith(fontWeight: FontWeight.w700),
-                          ),
-                          if (stats != null) ...[
-                            const SizedBox(height: 8),
-                            Text(
-                              '本地索引：共 ${stats.totalPhotos} 张（已分类 ${stats.classifiedCount} · 待处理 ${stats.pendingCount} · 敏感拦截 ${stats.sensitiveCount} · 已排除 ${stats.excludedCount}）',
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .bodySmall
-                                  ?.copyWith(
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .onSurfaceVariant,
-                                  ),
-                            ),
-                          ],
-                        ],
-                      ),
+                  ),
+                  const SizedBox(height: 12),
+
+                  // 5. 紧凑索引与花费概览
+                  GlassSurfaceCard(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 14,
                     ),
-                    const SizedBox(height: 12),
-                    const SectionCard(
-                      title: '物理整理与后台扫描（Milestone 2）',
-                      subtitle: '当前版本为安全虚拟索引模式，未申请全盘文件管理权限',
-                      child: Text(
-                        'Kotlin 四步原子物理移动/重命名事务、move_ledger 一键撤销及 Wi-Fi + 充电后台增量扫描将在 Milestone 2 接入。',
-                      ),
+                    onTap: () => _showUsageDetails(context, settings),
+                    child: Row(
+                      children: [
+                        Text(
+                          '已索引 ${stats?.totalPhotos ?? 0} 张',
+                          style: Theme.of(context)
+                              .textTheme
+                              .bodyMedium
+                              ?.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                        const Spacer(),
+                        Text(
+                          '累计估算 ¥${settings.estimatedCostCny.toStringAsFixed(4)}',
+                          style: Theme.of(context)
+                              .textTheme
+                              .bodySmall
+                              ?.copyWith(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                              ),
+                        ),
+                        const Icon(Icons.chevron_right_rounded, size: 18),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

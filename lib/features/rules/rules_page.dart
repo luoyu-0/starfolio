@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/utils/prompt_builder.dart';
 import '../../data/models/domain_models.dart';
+import '../../shared/widgets/liquid_glass.dart';
 import '../../shared/widgets/section_card.dart';
 import 'dry_run_page.dart';
 import 'rule_editor_page.dart';
@@ -36,7 +37,7 @@ class _RulesPageState extends ConsumerState<RulesPage> {
       builder: (ctx) => AlertDialog(
         title: const Text('分类规则已更新'),
         content: const Text(
-          '规则变更已生成新的规则集版本。请选择如何处理已分类的照片（人工覆盖结果将始终保留）：',
+          '请选择如何处理之前已归类的照片（你手动确认过的结果会始终保留）：',
         ),
         actions: [
           TextButton(
@@ -46,12 +47,12 @@ class _RulesPageState extends ConsumerState<RulesPage> {
           TextButton(
             onPressed: () => Navigator.of(ctx)
                 .pop(RuleRerunScope.uncategorizedAndLowConfidence),
-            child: const Text('重跑未分类/低置信'),
+            child: const Text('重跑待确认图'),
           ),
           FilledButton(
             onPressed: () =>
                 Navigator.of(ctx).pop(RuleRerunScope.allExceptManual),
-            child: const Text('全量重跑'),
+            child: const Text('全部重跑'),
           ),
         ],
       ),
@@ -69,7 +70,7 @@ class _RulesPageState extends ConsumerState<RulesPage> {
       ref.read(dataRevisionProvider.notifier).state++;
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已将 $count 张照片加入待重跑队列，返回相册页点击扫描或继续即可执行。')),
+        SnackBar(content: Text('已将 $count 张照片放回「待归类」，返回相册点击整理即可生效。')),
       );
     }
   }
@@ -91,7 +92,7 @@ class _RulesPageState extends ConsumerState<RulesPage> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('删除分类“${rule.name}”？'),
-        content: const Text('原归属此分类的照片不会被删除，而是自动移入「未分类」兜底类。'),
+        content: const Text('原归属此分类的照片不会被删除，而是自动移入「待归类」。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
@@ -113,228 +114,248 @@ class _RulesPageState extends ConsumerState<RulesPage> {
   @override
   Widget build(BuildContext context) {
     final rulesAsync = ref.watch(customCategoriesProvider);
-    final hashAsync = ref.watch(currentRuleSetHashProvider);
+    final useBottomInset = MediaQuery.sizeOf(context).width < 720;
+    final bottomPad = useBottomInset ? 104.0 : 32.0;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('分类规则'),
-        actions: [
-          TextButton.icon(
-            onPressed: () {
-              Navigator.of(context).push<void>(
-                MaterialPageRoute(builder: (_) => const DryRunPage()),
-              );
-            },
-            icon: const Icon(Icons.science_outlined, size: 18),
-            label: const Text('Dry-Run'),
-          ),
-          const SizedBox(width: 8),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _openEditor(),
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('新建规则'),
-      ),
-      body: SafeArea(
-        top: false,
-        child: rulesAsync.when(
-          loading: () => const Center(child: CircularProgressIndicator()),
-          error: (err, _) => EmptyStateView(
-            icon: Icons.error_outline,
-            title: '规则读取失败',
-            message: '$err',
-          ),
-          data: (rules) {
-            if (rules.isEmpty) {
-              return EmptyStateView(
-                icon: Icons.tune_rounded,
-                title: '还没有自定义分类规则',
-                message: '添加你的第一个分类（例如账单票据、表情包、猫猫日常、旅行风景）。拖拽列表可调整冲突优先级，数字越小越优先。',
-                action: FilledButton.icon(
-                  onPressed: () => _openEditor(),
-                  icon: const Icon(Icons.add_rounded),
-                  label: const Text('新建第一条规则'),
-                ),
-              );
-            }
-            return Column(
+    return SafeArea(
+      bottom: false,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: Row(
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                  child: Row(
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(
-                        child: Text(
-                          '拖拽右侧把手调整优先级（越靠前越优先）',
-                          style:
-                              Theme.of(context).textTheme.labelSmall?.copyWith(
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .onSurfaceVariant,
-                                  ),
-                        ),
+                      Text(
+                        '分类规则',
+                        style: Theme.of(context)
+                            .textTheme
+                            .headlineSmall
+                            ?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.4,
+                            ),
                       ),
-                      if (hashAsync.valueOrNull != null)
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color:
-                                Theme.of(context).colorScheme.surfaceContainer,
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            'Hash ${hashAsync.valueOrNull!.substring(0, 8)}',
-                            style: Theme.of(context).textTheme.labelSmall,
-                          ),
-                        ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '拖拽右侧把手调整优先级，越靠前越优先',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant,
+                            ),
+                      ),
                     ],
                   ),
                 ),
-                Expanded(
-                  child: ReorderableListView.builder(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
-                    buildDefaultDragHandles: false,
-                    itemCount: rules.length,
-                    onReorderItem: (oldIndex, newIndex) async {
-                      final updated = List<CategoryRuleModel>.from(rules);
-                      final moved = updated.removeAt(oldIndex);
-                      updated.insert(newIndex, moved);
-                      await ref
-                          .read(appDatabaseProvider)
-                          .reorderCustomCategories(
-                            updated.map((e) => e.id).toList(growable: false),
-                          );
-                      ref.read(dataRevisionProvider.notifier).state++;
-                      await _handleRuleChangeCheck();
-                    },
-                    itemBuilder: (context, index) {
-                      final rule = rules[index];
+                LiquidGlassSurface(
+                  borderRadius: BorderRadius.circular(99),
+                  blurSigma: 16,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(99),
+                      onTap: () => Navigator.of(context).push<void>(
+                        MaterialPageRoute(builder: (_) => const DryRunPage()),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.science_outlined,
+                              size: 16,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              '效果试测',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: Theme.of(context).colorScheme.primary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: rulesAsync.when(
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (err, _) => EmptyStateView(
+                icon: Icons.error_outline,
+                title: '规则读取失败',
+                message: '$err',
+              ),
+              data: (rules) {
+                if (rules.isEmpty) {
+                  return EmptyStateView(
+                    icon: Icons.tune_rounded,
+                    title: '还没有分类规则',
+                    message: '按照你的相册习惯创建分类，例如票据账单、宠物日常、旅行风景或特定角色。',
+                    action: FilledButton.icon(
+                      onPressed: () => _openEditor(),
+                      icon: const Icon(Icons.add_rounded),
+                      label: const Text('新建第一条分类'),
+                    ),
+                  );
+                }
+                return ReorderableListView.builder(
+                  padding: EdgeInsets.fromLTRB(16, 4, 16, bottomPad),
+                  buildDefaultDragHandles: false,
+                  itemCount: rules.length + 1,
+                  onReorderItem: (oldIndex, newIndex) async {
+                    if (oldIndex >= rules.length || newIndex >= rules.length) {
+                      return;
+                    }
+                    final updated = List<CategoryRuleModel>.from(rules);
+                    final moved = updated.removeAt(oldIndex);
+                    updated.insert(newIndex, moved);
+                    await ref
+                        .read(appDatabaseProvider)
+                        .reorderCustomCategories(
+                          updated.map((e) => e.id).toList(growable: false),
+                        );
+                    ref.read(dataRevisionProvider.notifier).state++;
+                    await _handleRuleChangeCheck();
+                  },
+                  itemBuilder: (context, index) {
+                    if (index == rules.length) {
                       return Padding(
-                        key: ValueKey(rule.id),
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: Card(
-                          clipBehavior: Clip.antiAlias,
-                          child: InkWell(
-                            onTap: () => _openEditor(rule),
-                            child: Padding(
-                              padding: const EdgeInsets.fromLTRB(12, 12, 8, 12),
-                              child: Row(
+                        key: const ValueKey('__add_rule_btn__'),
+                        padding: const EdgeInsets.only(top: 4),
+                        child: FilledButton.icon(
+                          onPressed: () => _openEditor(),
+                          icon: const Icon(Icons.add_rounded),
+                          label: const Text('新建分类规则'),
+                        ),
+                      );
+                    }
+                    final rule = rules[index];
+                    final color = Color(rule.colorValue);
+                    return Padding(
+                      key: ValueKey(rule.id),
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: GlassSurfaceCard(
+                        padding: const EdgeInsets.fromLTRB(12, 12, 6, 12),
+                        onTap: () => _openEditor(rule),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 26,
+                              height: 26,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: color.withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                '${index + 1}',
+                                style: TextStyle(
+                                  color: color,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Container(
-                                    width: 28,
-                                    height: 28,
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      color: Color(rule.colorValue)
-                                          .withValues(alpha: 0.16),
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Text(
-                                      '${index + 1}',
-                                      style: TextStyle(
-                                        color: Color(rule.colorValue),
-                                        fontWeight: FontWeight.w800,
-                                        fontSize: 13,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          children: [
-                                            Flexible(
-                                              child: Text(
-                                                rule.name,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: Theme.of(context)
-                                                    .textTheme
-                                                    .titleSmall
-                                                    ?.copyWith(
-                                                      fontWeight:
-                                                          FontWeight.w700,
-                                                    ),
-                                              ),
-                                            ),
-                                            if (rule
-                                                .referenceImages.isNotEmpty) ...[
-                                              const SizedBox(width: 6),
-                                              Icon(
-                                                Icons.collections_outlined,
-                                                size: 14,
-                                                color: Theme.of(context)
-                                                    .colorScheme
-                                                    .primary,
-                                              ),
-                                            ],
-                                          ],
-                                        ),
-                                        const SizedBox(height: 3),
-                                        Text(
-                                          rule.description,
-                                          maxLines: 2,
+                                  Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          rule.name,
+                                          maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: Theme.of(context)
                                               .textTheme
-                                              .bodySmall
+                                              .titleSmall
                                               ?.copyWith(
-                                                color: Theme.of(context)
-                                                    .colorScheme
-                                                    .onSurfaceVariant,
+                                                fontWeight: FontWeight.w600,
                                               ),
                                         ),
+                                      ),
+                                      if (rule.referenceImages.isNotEmpty) ...[
+                                        const SizedBox(width: 6),
+                                        Icon(
+                                          Icons.collections_outlined,
+                                          size: 14,
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .primary,
+                                        ),
                                       ],
-                                    ),
+                                    ],
                                   ),
-                                  Switch(
-                                    value: rule.enabled,
-                                    onChanged: (enabled) async {
-                                      await ref
-                                          .read(appDatabaseProvider)
-                                          .setCategoryEnabled(rule.id, enabled);
-                                      ref
-                                          .read(dataRevisionProvider.notifier)
-                                          .state++;
-                                      await _handleRuleChangeCheck();
-                                    },
-                                  ),
-                                  IconButton(
-                                    tooltip: '删除规则',
-                                    visualDensity: VisualDensity.compact,
-                                    onPressed: () => _confirmDelete(rule),
-                                    icon: const Icon(
-                                      Icons.delete_outline_rounded,
-                                      size: 20,
-                                    ),
-                                  ),
-                                  ReorderableDragStartListener(
-                                    index: index,
-                                    child: const Padding(
-                                      padding: EdgeInsets.all(6),
-                                      child: Icon(Icons.drag_handle_rounded),
-                                    ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    rule.description,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall
+                                        ?.copyWith(
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .onSurfaceVariant,
+                                        ),
                                   ),
                                 ],
                               ),
                             ),
-                          ),
+                            Switch(
+                              value: rule.enabled,
+                              onChanged: (enabled) async {
+                                await ref
+                                    .read(appDatabaseProvider)
+                                    .setCategoryEnabled(rule.id, enabled);
+                                ref.read(dataRevisionProvider.notifier).state++;
+                                await _handleRuleChangeCheck();
+                              },
+                            ),
+                            IconButton(
+                              tooltip: '删除规则',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => _confirmDelete(rule),
+                              icon: const Icon(
+                                Icons.delete_outline_rounded,
+                                size: 20,
+                              ),
+                            ),
+                            ReorderableDragStartListener(
+                              index: index,
+                              child: const Padding(
+                                padding: EdgeInsets.all(6),
+                                child: Icon(Icons.drag_handle_rounded),
+                              ),
+                            ),
+                          ],
                         ),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            );
-          },
-        ),
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }

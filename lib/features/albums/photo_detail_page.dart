@@ -7,6 +7,7 @@ import '../../core/constants/system_categories.dart';
 import '../../core/utils/naming_formatter.dart';
 import '../../data/models/domain_models.dart';
 import '../../shared/widgets/asset_thumbnail.dart';
+import '../../shared/widgets/liquid_glass.dart';
 import '../../shared/widgets/section_card.dart';
 
 class PhotoDetailPage extends ConsumerStatefulWidget {
@@ -42,8 +43,9 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
   Future<void> _changeCategory() async {
     final photo = _photo;
     if (photo == null) return;
-    final categories =
-        await ref.read(allCategoriesWithSystemProvider.future);
+    final categories = (await ref.read(allCategoriesWithSystemProvider.future))
+        .where((c) => c.id != SystemCategories.duplicates)
+        .toList();
     if (!mounted) return;
 
     final picked = await showModalBottomSheet<CategoryRuleModel>(
@@ -55,9 +57,9 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
           children: [
             Text(
-              '手动调整分类（将标记人工覆盖）',
+              '调整分类',
               style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w600,
                   ),
             ),
             const SizedBox(height: 8),
@@ -97,82 +99,97 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
     final isWide = MediaQuery.sizeOf(context).width >= 800;
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(photo?.displayTitle ?? '照片详情'),
-        actions: [
-          if (photo != null)
-            TextButton.icon(
-              onPressed: _changeCategory,
-              icon: const Icon(Icons.drive_file_move_outline, size: 18),
-              label: const Text('改分类'),
-            ),
-        ],
-      ),
-      body: SafeArea(
-        top: false,
-        child: _loading
-            ? const Center(child: CircularProgressIndicator())
-            : photo == null
-                ? const EmptyStateView(
-                    icon: Icons.broken_image_outlined,
-                    title: '照片记录不存在',
-                    message: '可能已被系统相册移除。',
-                  )
-                : isWide
-                    ? Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Expanded(
-                            flex: 5,
-                            child: Padding(
-                              padding: const EdgeInsets.all(16),
-                              child: _buildPreviewCard(photo),
-                            ),
-                          ),
-                          Expanded(
-                            flex: 5,
-                            child: SingleChildScrollView(
-                              padding: const EdgeInsets.fromLTRB(0, 16, 16, 24),
-                              child: _buildMetaPanels(context, photo, settings.namingTemplate),
-                            ),
-                          ),
-                        ],
+      backgroundColor: Colors.transparent,
+      body: LiquidGlassBackground(
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          appBar: AppBar(
+            title: Text(photo?.displayTitle ?? '照片详情'),
+            actions: [
+              if (photo != null)
+                TextButton.icon(
+                  onPressed: _changeCategory,
+                  icon: const Icon(Icons.drive_file_move_outline, size: 18),
+                  label: const Text('改分类'),
+                ),
+            ],
+          ),
+          body: SafeArea(
+            top: false,
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : photo == null
+                    ? const EmptyStateView(
+                        icon: Icons.broken_image_outlined,
+                        title: '照片记录不存在',
+                        message: '可能已被系统相册移除。',
                       )
-                    : SingleChildScrollView(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            ConstrainedBox(
-                              constraints: BoxConstraints(
-                                maxHeight:
-                                    MediaQuery.sizeOf(context).height * 0.42,
+                    : isWide
+                        ? Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Expanded(
+                                flex: 5,
+                                child: Padding(
+                                  padding: const EdgeInsets.all(16),
+                                  child: _buildPreviewCard(photo),
+                                ),
                               ),
-                              child: _buildPreviewCard(photo),
+                              Expanded(
+                                flex: 5,
+                                child: SingleChildScrollView(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(0, 16, 16, 24),
+                                  child: _buildMetaPanels(
+                                    context,
+                                    photo,
+                                    settings.namingTemplate,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          )
+                        : SingleChildScrollView(
+                            padding: const EdgeInsets.all(16),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxHeight:
+                                        MediaQuery.sizeOf(context).height * 0.42,
+                                  ),
+                                  child: _buildPreviewCard(photo),
+                                ),
+                                const SizedBox(height: 16),
+                                _buildMetaPanels(
+                                  context,
+                                  photo,
+                                  settings.namingTemplate,
+                                ),
+                              ],
                             ),
-                            const SizedBox(height: 16),
-                            _buildMetaPanels(
-                              context,
-                              photo,
-                              settings.namingTemplate,
-                            ),
-                          ],
-                        ),
-                      ),
+                          ),
+          ),
+        ),
       ),
     );
   }
 
   Widget _buildPreviewCard(PhotoWithClassification photo) {
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InteractiveViewer(
-        minScale: 1,
-        maxScale: 4,
-        child: AssetThumbnail(
-          mediaStoreId: photo.mediaStoreId,
-          size: 1024,
-          fit: BoxFit.contain,
+    return GlassSurfaceCard(
+      padding: EdgeInsets.zero,
+      borderRadius: BorderRadius.circular(24),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(24),
+        child: InteractiveViewer(
+          minScale: 1,
+          maxScale: 4,
+          child: AssetThumbnail(
+            mediaStoreId: photo.mediaStoreId,
+            size: 1024,
+            fit: BoxFit.contain,
+          ),
         ),
       ),
     );
@@ -198,17 +215,38 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SectionCard(
-          title: '分类与智能命名',
-          trailing: photo.isManualOverride
-              ? Chip(
-                  label: const Text('人工覆盖'),
-                  visualDensity: VisualDensity.compact,
-                )
-              : null,
+        GlassSurfaceCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '分类与命名',
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                    ),
+                  ),
+                  if (photo.isManualOverride)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: catColor.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: Text(
+                        '已手动确认',
+                        style: TextStyle(fontSize: 11, color: catColor),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
@@ -231,43 +269,25 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                       ),
                     ),
                   ),
-                  if (photo.confidence != null)
+                  if (photo.confidence != null && photo.confidence! > 0)
                     Text(
-                      '置信度 ${(photo.confidence! * 100).toStringAsFixed(0)}%',
+                      '把握度 ${(photo.confidence! * 100).toStringAsFixed(0)}%',
                       style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  if (photo.privacyFlag)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.errorContainer,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        '隐私拦截：${photo.privacyHitReason}',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Theme.of(context).colorScheme.onErrorContainer,
-                        ),
-                      ),
                     ),
                 ],
               ),
               const SizedBox(height: 12),
-              _InfoRow(label: '原始文件名', value: photo.displayName),
+              _InfoRow(label: '原文件名', value: photo.displayName),
               const SizedBox(height: 6),
-              _InfoRow(label: '虚拟标题', value: photo.displayTitle),
+              _InfoRow(label: '智能标题', value: photo.displayTitle),
               const SizedBox(height: 6),
-              _InfoRow(label: '重命名预览', value: renamedPreview),
+              _InfoRow(label: '命名预览', value: renamedPreview),
               const SizedBox(height: 6),
-              _InfoRow(label: '所在目录', value: photo.relativePath),
+              _InfoRow(label: '所在相册', value: photo.relativePath),
               if ((photo.reason ?? '').isNotEmpty) ...[
                 const SizedBox(height: 10),
                 Text(
-                  '归类依据',
+                  '归类说明',
                   style: Theme.of(context).textTheme.labelMedium?.copyWith(
                         color: Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
@@ -293,27 +313,44 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
           ),
         ),
         const SizedBox(height: 12),
-        SectionCard(
-          title: '本地离线 OCR 文本',
-          trailing: photo.ocrText.isNotEmpty
-              ? IconButton(
-                  tooltip: '复制 OCR 文本',
-                  onPressed: () {
-                    Clipboard.setData(ClipboardData(text: photo.ocrText));
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('已复制 OCR 文本')),
-                    );
-                  },
-                  icon: const Icon(Icons.copy_rounded, size: 18),
-                )
-              : null,
-          child: SelectableText(
-            photo.ocrText.isEmpty ? '（未检测到明显文字）' : photo.ocrText,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: photo.ocrText.isEmpty
-                      ? Theme.of(context).colorScheme.onSurfaceVariant
-                      : null,
-                ),
+        GlassSurfaceCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '图片文字（离线识别）',
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                    ),
+                  ),
+                  if (photo.ocrText.isNotEmpty)
+                    IconButton(
+                      tooltip: '复制文字',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: photo.ocrText));
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('已复制文字')),
+                        );
+                      },
+                      icon: const Icon(Icons.copy_rounded, size: 18),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              SelectableText(
+                photo.ocrText.isEmpty ? '（未识别到明显文字）' : photo.ocrText,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: photo.ocrText.isEmpty
+                          ? Theme.of(context).colorScheme.onSurfaceVariant
+                          : null,
+                    ),
+              ),
+            ],
           ),
         ),
       ],
@@ -333,7 +370,7 @@ class _InfoRow extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SizedBox(
-          width: 84,
+          width: 72,
           child: Text(
             label,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(

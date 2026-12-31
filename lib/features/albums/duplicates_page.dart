@@ -1,0 +1,421 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:photo_manager/photo_manager.dart';
+
+import '../../app/providers.dart';
+import '../../data/models/domain_models.dart';
+import '../../shared/widgets/asset_thumbnail.dart';
+import '../../shared/widgets/liquid_glass.dart';
+import '../../shared/widgets/section_card.dart';
+import '../pipeline/classification_pipeline.dart';
+
+/// 重复与相似图虚拟相册：展示完全相同与感知极其接近的照片分组，由用户自主决定删除或忽略。
+class DuplicatesPage extends ConsumerStatefulWidget {
+  const DuplicatesPage({super.key});
+
+  @override
+  ConsumerState<DuplicatesPage> createState() => _DuplicatesPageState();
+}
+
+class _DuplicatesPageState extends ConsumerState<DuplicatesPage> {
+  final Map<String, Set<String>> _selectedToDelete = {};
+  bool _rescanning = false;
+  bool _deleting = false;
+
+  void _ensureDefaultSelection(List<DuplicateGroup> groups) {
+    for (final group in groups) {
+      if (_selectedToDelete.containsKey(group.groupId)) continue;
+      final keepId = group.recommendedKeepPhotoId;
+      _selectedToDelete[group.groupId] = group.photos
+          .where((p) => p.photoId != keepId)
+          .map((p) => p.photoId)
+          .toSet();
+    }
+  }
+
+  int get _totalSelectedCount => _selectedToDelete.values
+      .fold<int>(0, (sum, set) => sum + set.length);
+
+  Future<void> _rescan() async {
+    setState(() => _rescanning = true);
+    try {
+      await ref.read(classificationPipelineProvider.notifier).rescanDuplicates();
+      _selectedToDelete.clear();
+    } finally {
+      if (mounted) setState(() => _rescanning = false);
+    }
+  }
+
+  Future<void> _deleteSelected(List<DuplicateGroup> groups) async {
+    final idsToDelete = <String>[];
+    final mediaIdsToDelete = <String>[];
+    for (final group in groups) {
+      final picked = _selectedToDelete[group.groupId] ?? const {};
+      for (final photo in group.photos) {
+        if (picked.contains(photo.photoId)) {
+          idsToDelete.add(photo.photoId);
+          mediaIdsToDelete.add(photo.mediaStoreId);
+        }
+      }
+    }
+    if (idsToDelete.isEmpty) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('删除所选 ${idsToDelete.length} 张照片？'),
+        content: const Text(
+          '将调用系统相册确认删除选中的副本，并保留每组未勾选的照片。此操作不可撤销。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('确认删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _deleting = true);
+    try {
+      final deletedMediaIds =
+          await PhotoManager.editor.deleteWithIds(mediaIdsToDelete);
+      if (deletedMediaIds.isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('未删除任何照片（可能已取消系统授权）')),
+          );
+        }
+        return;
+      }
+      final deletedPhotoIds = <String>[];
+      for (final group in groups) {
+        for (final photo in group.photos) {
+          if (deletedMediaIds.contains(photo.mediaStoreId)) {
+            deletedPhotoIds.add(photo.photoId);
+          }
+        }
+      }
+      await ref.read(appDatabaseProvider).deletePhotoRecords(deletedPhotoIds);
+      await ref.read(classificationPipelineProvider.notifier).rescanDuplicates();
+      _selectedToDelete.clear();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已删除 ${deletedPhotoIds.length} 张重复照片')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('删除失败：$e')),
+      );
+    } finally {
+      if (mounted) setState(() => _deleting = false);
+    }
+  }
+
+  Future<void> _ignoreGroup(String groupId) async {
+    await ref.read(appDatabaseProvider).ignoreDuplicateGroup(groupId);
+    _selectedToDelete.remove(groupId);
+    ref.read(dataRevisionProvider.notifier).state++;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final groupsAsync = ref.watch(duplicateGroupsProvider);
+
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: LiquidGlassBackground(
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          appBar: AppBar(
+            title: const Text('重复与相似'),
+            actions: [
+              TextButton.icon(
+                onPressed: _rescanning ? null : _rescan,
+                icon: _rescanning
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('重算'),
+              ),
+              const SizedBox(width: 6),
+            ],
+          ),
+          body: SafeArea(
+            top: false,
+            child: groupsAsync.when(
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (err, _) => EmptyStateView(
+                icon: Icons.error_outline,
+                title: '去重相册加载失败',
+                message: '$err',
+              ),
+              data: (groups) {
+                if (groups.isEmpty) {
+                  return const EmptyStateView(
+                    icon: Icons.verified_outlined,
+                    title: '暂未发现重复或相似照片',
+                    message: '每次扫描新图时都会自动对比文件指纹与画面相似度，发现的重复组会统一汇总到这里。',
+                  );
+                }
+                _ensureDefaultSelection(groups);
+                final selectedTotal = _totalSelectedCount;
+                return Stack(
+                  children: [
+                    ListView.separated(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 108),
+                      itemCount: groups.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 12),
+                      itemBuilder: (context, index) {
+                        final group = groups[index];
+                        final keepId = group.recommendedKeepPhotoId;
+                        final picked = _selectedToDelete[group.groupId] ??
+                            const <String>{};
+                        return _DuplicateGroupCard(
+                          group: group,
+                          recommendedKeepId: keepId,
+                          selectedDeleteIds: picked,
+                          onTogglePhoto: (photoId) {
+                            setState(() {
+                              final set = _selectedToDelete.putIfAbsent(
+                                group.groupId,
+                                () => <String>{},
+                              );
+                              if (set.contains(photoId)) {
+                                set.remove(photoId);
+                              } else {
+                                set.add(photoId);
+                              }
+                            });
+                          },
+                          onIgnore: () => _ignoreGroup(group.groupId),
+                        );
+                      },
+                    ),
+                    Positioned(
+                      left: 16,
+                      right: 16,
+                      bottom: 16,
+                      child: LiquidGlassSurface(
+                        borderRadius: BorderRadius.circular(22),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                selectedTotal > 0
+                                    ? '已选 $selectedTotal 张待清理副本'
+                                    : '点选你想删除的照片副本',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                            FilledButton.icon(
+                              onPressed: (selectedTotal == 0 || _deleting)
+                                  ? null
+                                  : () => _deleteSelected(groups),
+                              icon: const Icon(Icons.delete_outline_rounded,
+                                  size: 18),
+                              label: Text(_deleting ? '删除中…' : '删除所选'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DuplicateGroupCard extends StatelessWidget {
+  const _DuplicateGroupCard({
+    required this.group,
+    required this.recommendedKeepId,
+    required this.selectedDeleteIds,
+    required this.onTogglePhoto,
+    required this.onIgnore,
+  });
+
+  final DuplicateGroup group;
+  final String recommendedKeepId;
+  final Set<String> selectedDeleteIds;
+  final ValueChanged<String> onTogglePhoto;
+  final VoidCallback onIgnore;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final badgeColor =
+        group.isExact ? scheme.error : const Color(0xFFD97706);
+    final label = group.isExact
+        ? '完全相同'
+        : '极其接近${group.similarityPercent != null ? ' · 相似度 ${group.similarityPercent}%' : ''}';
+
+    return GlassSurfaceCard(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: badgeColor.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: badgeColor,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '${group.photos.length} 张',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+              ),
+              const Spacer(),
+              TextButton(
+                onPressed: onIgnore,
+                child: const Text('忽略此组'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 148,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: group.photos.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 10),
+              itemBuilder: (context, index) {
+                final photo = group.photos[index];
+                final isMarkedDelete = selectedDeleteIds.contains(photo.photoId);
+                final isKeepHint = photo.photoId == recommendedKeepId;
+                return GestureDetector(
+                  onTap: () => onTogglePhoto(photo.photoId),
+                  child: SizedBox(
+                    width: 116,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          child: Container(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: isMarkedDelete
+                                    ? scheme.error
+                                    : scheme.outline,
+                                width: isMarkedDelete ? 2 : 1,
+                              ),
+                            ),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(12),
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  AssetThumbnail(
+                                    mediaStoreId: photo.mediaStoreId,
+                                    size: 240,
+                                  ),
+                                  Positioned(
+                                    top: 6,
+                                    right: 6,
+                                    child: CircleAvatar(
+                                      radius: 11,
+                                      backgroundColor: isMarkedDelete
+                                          ? scheme.error
+                                          : Colors.black.withValues(alpha: 0.45),
+                                      child: Icon(
+                                        isMarkedDelete
+                                            ? Icons.delete_outline_rounded
+                                            : Icons.check_rounded,
+                                        size: 13,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                  if (isKeepHint)
+                                    Positioned(
+                                      left: 6,
+                                      bottom: 6,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: Colors.black
+                                              .withValues(alpha: 0.62),
+                                          borderRadius:
+                                              BorderRadius.circular(6),
+                                        ),
+                                        child: const Text(
+                                          '建议保留',
+                                          style: TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 10,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          _formatSize(photo.fileSize),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.labelSmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _formatSize(int bytes) {
+    if (bytes <= 0) return '未知大小';
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(0)} KB';
+    }
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+}
