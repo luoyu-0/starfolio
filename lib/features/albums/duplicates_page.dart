@@ -6,6 +6,7 @@ import '../../app/providers.dart';
 import '../../data/models/domain_models.dart';
 import '../../shared/widgets/asset_thumbnail.dart';
 import '../../shared/widgets/liquid_glass.dart';
+import '../../shared/widgets/photo_selection_badge.dart';
 import '../../shared/widgets/section_card.dart';
 import '../pipeline/classification_pipeline.dart';
 
@@ -57,12 +58,33 @@ class _DuplicatesPageState extends ConsumerState<DuplicatesPage> {
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
+  /// 将组内「建议保留」照片固定排在最左侧，其余保持原相对顺序。
+  static List<PhotoWithClassification> orderGroupPhotosForDisplay(
+    DuplicateGroup group,
+  ) {
+    final keepId = group.recommendedKeepPhotoId;
+    final ordered = List<PhotoWithClassification>.from(group.photos);
+    final keepIdx = ordered.indexWhere((p) => p.photoId == keepId);
+    if (keepIdx > 0) {
+      final keepPhoto = ordered.removeAt(keepIdx);
+      ordered.insert(0, keepPhoto);
+    }
+    return ordered;
+  }
+
   Future<void> _openCompare(DuplicateGroup group, int initialIndex) async {
+    final orderedPhotos = orderGroupPhotosForDisplay(group);
+    final orderedGroup = DuplicateGroup(
+      groupId: group.groupId,
+      kind: group.kind,
+      photos: orderedPhotos,
+      similarityPercent: group.similarityPercent,
+    );
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         fullscreenDialog: true,
         builder: (_) => _DuplicateComparePage(
-          group: group,
+          group: orderedGroup,
           initialIndex: initialIndex,
           selectedDeleteIds:
               _selectedToDelete.putIfAbsent(group.groupId, () => <String>{}),
@@ -316,6 +338,7 @@ class _DuplicateGroupCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final orderedPhotos = _DuplicatesPageState.orderGroupPhotosForDisplay(group);
     final scheme = Theme.of(context).colorScheme;
     final badgeColor = group.isExact ? scheme.error : const Color(0xFFD97706);
     final label = group.isExact
@@ -402,10 +425,10 @@ class _DuplicateGroupCard extends StatelessWidget {
             height: 148,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
-              itemCount: group.photos.length,
+              itemCount: orderedPhotos.length,
               separatorBuilder: (_, _) => const SizedBox(width: 10),
               itemBuilder: (context, index) {
-                final photo = group.photos[index];
+                final photo = orderedPhotos[index];
                 final isMarkedDelete = selectedDeleteIds.contains(photo.photoId);
                 final isKeepHint = photo.photoId == recommendedKeepId;
                 return GestureDetector(
@@ -438,40 +461,11 @@ class _DuplicateGroupCard extends StatelessWidget {
                                   ),
                                   Positioned(
                                     top: 6,
-                                    left: 6,
-                                    child: GestureDetector(
-                                      behavior: HitTestBehavior.opaque,
-                                      onTap: () => onCompare(index),
-                                      child: Container(
-                                        padding: const EdgeInsets.all(4),
-                                        decoration: BoxDecoration(
-                                          color: Colors.black
-                                              .withValues(alpha: 0.48),
-                                          shape: BoxShape.circle,
-                                        ),
-                                        child: const Icon(
-                                          Icons.zoom_in_rounded,
-                                          size: 13,
-                                          color: Colors.white,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  Positioned(
-                                    top: 6,
                                     right: 6,
-                                    child: CircleAvatar(
-                                      radius: 11,
-                                      backgroundColor: isMarkedDelete
-                                          ? scheme.error
-                                          : Colors.black.withValues(alpha: 0.45),
-                                      child: Icon(
-                                        isMarkedDelete
-                                            ? Icons.delete_outline_rounded
-                                            : Icons.check_rounded,
-                                        size: 13,
-                                        color: Colors.white,
-                                      ),
+                                    child: PhotoSelectionBadge(
+                                      selected: isMarkedDelete,
+                                      selectedColor: scheme.error,
+                                      selectedIcon: Icons.delete_outline_rounded,
                                     ),
                                   ),
                                   if (isKeepHint)

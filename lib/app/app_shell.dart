@@ -223,7 +223,9 @@ class _FloatingGlassBottomBar extends StatelessWidget {
                               proximity:
                                   (1.0 - (page - i).abs()).clamp(0.0, 1.0),
                               activeColor: g.accent,
-                              inactiveColor: scheme.onSurfaceVariant,
+                              inactiveColor: g.isDark
+                                  ? scheme.onSurfaceVariant
+                                  : scheme.onSurface.withValues(alpha: 0.76),
                               onTap: () => onSelect(i),
                             ),
                           ),
@@ -346,7 +348,9 @@ class _FloatingGlassRail extends StatelessWidget {
                   selected: selectedIndex == i,
                   activeBg: g.navActiveBg,
                   activeColor: g.accent,
-                  inactiveColor: scheme.onSurfaceVariant,
+                  inactiveColor: g.isDark
+                      ? scheme.onSurfaceVariant
+                      : scheme.onSurface.withValues(alpha: 0.76),
                   onTap: () => onSelect(i),
                 ),
               ),

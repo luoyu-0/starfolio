@@ -16,6 +16,7 @@ import '../../data/models/domain_models.dart';
 import '../../data/services/native_file_ops_service.dart';
 import '../../shared/widgets/asset_thumbnail.dart';
 import '../../shared/widgets/liquid_glass.dart';
+import '../../shared/widgets/photo_selection_badge.dart';
 import '../../shared/widgets/section_card.dart';
 import '../pipeline/classification_pipeline.dart';
 import '../rules/gallery_picker_dialog.dart';
@@ -1522,18 +1523,10 @@ class _PhotoGridTile extends StatelessWidget {
                     Positioned(
                       top: 6,
                       right: 6,
-                      child: CircleAvatar(
-                        radius: 12,
-                        backgroundColor: selected
-                            ? scheme.primary
-                            : Colors.black.withValues(alpha: 0.45),
-                        child: Icon(
-                          selected
-                              ? Icons.check_rounded
-                              : Icons.circle_outlined,
-                          size: 15,
-                          color: Colors.white,
-                        ),
+                      child: PhotoSelectionBadge(
+                        selected: selected,
+                        selectedColor: scheme.primary,
+                        selectedIcon: Icons.check_rounded,
                       ),
                     ),
                 ],

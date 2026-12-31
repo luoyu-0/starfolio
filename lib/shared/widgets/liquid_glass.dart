@@ -99,7 +99,7 @@ class LiquidGlassSurface extends StatelessWidget {
     required this.child,
     this.borderRadius = const BorderRadius.all(Radius.circular(24)),
     this.padding,
-    this.blurSigma = 16.0,
+    this.blurSigma = 20.0,
     this.enableBlur = true,
   });
 
@@ -114,16 +114,35 @@ class LiquidGlassSurface extends StatelessWidget {
     final g = StarfolioGlassTheme.of(context);
     final highContrast = MediaQuery.highContrastOf(context);
     final shouldBlur = enableBlur && !highContrast && blurSigma > 0;
-    final fillColor = highContrast
-        ? (g.isDark ? const Color(0xEB151A28) : const Color(0xF5FFFFFF))
-        : g.glassTint;
+    final solidFallbackColor =
+        g.isDark ? const Color(0xEB151A28) : const Color(0xEBFFFFFF);
 
     final inner = Container(
       padding: padding,
       decoration: BoxDecoration(
-        color: fillColor,
+        color: shouldBlur ? null : solidFallbackColor,
+        gradient: shouldBlur
+            ? LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: g.isDark
+                    ? [
+                        const Color(0x2EFFFFFF),
+                        g.glassTint,
+                        const Color(0x14FFFFFF),
+                      ]
+                    : [
+                        const Color(0x75FFFFFF),
+                        g.glassTint,
+                        const Color(0x4CEAF0FC),
+                      ],
+              )
+            : null,
         borderRadius: borderRadius,
-        border: Border.all(color: g.glassHighlightBorder, width: 1.0),
+        border: Border.all(
+          color: g.glassHighlightBorder,
+          width: shouldBlur ? 1.1 : 1.0,
+        ),
         boxShadow: [
           BoxShadow(
             color: g.glassShadowColor,
