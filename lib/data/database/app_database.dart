@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../../core/constants/system_categories.dart';
 import '../../core/utils/perceptual_hash.dart';
@@ -52,8 +53,50 @@ class AppDatabase extends _$AppDatabase {
         beforeOpen: (details) async {
           await customStatement('PRAGMA foreign_keys = ON');
           await _seedSystemCategories();
+          await healOrphanClassifications();
         },
       );
+
+  /// 幂等自愈 SQL：将历史遗留缺失 classifications 记录的非排除/非缺失/非敏感照片补写至「待归类」。
+  @visibleForTesting
+  Future<void> healOrphanClassifications() async {
+    await customStatement(
+      '''
+      INSERT OR IGNORE INTO classifications (
+        photo_id,
+        category_id,
+        confidence,
+        suggested_name,
+        reason,
+        tags_json,
+        is_manual_override,
+        rule_set_hash,
+        model_name,
+        prompt_tokens,
+        completion_tokens,
+        updated_at
+      )
+      SELECT
+        p.id,
+        ?,
+        0.0,
+        '',
+        '',
+        '[]',
+        0,
+        '',
+        '',
+        0,
+        0,
+        p.updated_at
+      FROM photos p
+      LEFT JOIN classifications c ON c.photo_id = p.id
+      WHERE c.photo_id IS NULL
+        AND p.status NOT IN ('missing', 'excluded', 'sensitive')
+      ''',
+      [SystemCategories.uncategorized],
+    );
+  }
 
   Future<void> _seedSystemCategories() async {
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -332,6 +375,33 @@ class AppDatabase extends _$AppDatabase {
             category: cat,
             photoCount: row.read<int>('cnt'),
             coverMediaStoreId: row.readNullable<String>('cover_id'),
+          ),
+        );
+      } else if (cat.id == SystemCategories.uncategorized) {
+        final row = await customSelect(
+          '''
+          SELECT COUNT(*) AS cnt,
+                 (SELECT p2.media_store_id
+                    FROM photos p2
+                    LEFT JOIN classifications c2 ON c2.photo_id = p2.id
+                   WHERE (c2.photo_id IS NULL OR c2.category_id = ?)
+                     AND p2.status NOT IN ('missing', 'excluded', 'sensitive')
+                   ORDER BY p2.date_modified DESC
+                   LIMIT 1) AS cover_id
+            FROM photos p
+            LEFT JOIN classifications c ON c.photo_id = p.id
+           WHERE (c.photo_id IS NULL OR c.category_id = ?)
+             AND p.status NOT IN ('missing', 'excluded', 'sensitive')
+          ''',
+          variables: [Variable.withString(cat.id), Variable.withString(cat.id)],
+        ).getSingle();
+        result.add(
+          CategorySummary(
+            category: cat,
+            photoCount: row.read<int>('cnt'),
+            coverMediaStoreId: cat.coverMediaStoreId.trim().isNotEmpty
+                ? cat.coverMediaStoreId.trim()
+                : row.readNullable<String>('cover_id'),
           ),
         );
       } else {
@@ -1163,8 +1233,10 @@ class AppDatabase extends _$AppDatabase {
     if (categoryId == SystemCategories.allPhotos) {
       return getAllIndexedPhotos();
     }
-    final sql = categoryId == SystemCategories.excluded
-        ? '''
+    final String sql;
+    final List<Variable<Object>> vars;
+    if (categoryId == SystemCategories.excluded) {
+      sql = '''
           SELECT p.*,
                  c.category_id,
                  cat.name AS category_name,
@@ -1181,8 +1253,37 @@ class AppDatabase extends _$AppDatabase {
             LEFT JOIN categories cat ON cat.id = c.category_id
            WHERE p.status IN ('excluded', 'sensitive')
            ORDER BY COALESCE(p.date_taken, p.date_modified) DESC, p.date_modified DESC
-          '''
-        : '''
+          ''';
+      vars = const [];
+    } else if (categoryId == SystemCategories.uncategorized) {
+      sql = '''
+          SELECT p.*,
+                 COALESCE(c.category_id, ?) AS category_id,
+                 COALESCE(cat.name, ?) AS category_name,
+                 COALESCE(cat.color_value, ?) AS category_color_value,
+                 c.confidence,
+                 c.secondary_category_id,
+                 c.suggested_name,
+                 c.reason,
+                 c.tags_json,
+                 c.is_manual_override,
+                 c.model_name
+            FROM photos p
+            LEFT JOIN classifications c ON c.photo_id = p.id
+            LEFT JOIN categories cat ON cat.id = COALESCE(c.category_id, ?)
+           WHERE (c.photo_id IS NULL OR c.category_id = ?)
+             AND p.status NOT IN ('missing', 'excluded', 'sensitive')
+           ORDER BY COALESCE(p.date_taken, p.date_modified) DESC, p.date_modified DESC
+          ''';
+      vars = [
+        Variable.withString(SystemCategories.uncategorized),
+        Variable.withString(SystemCategories.uncategorizedName),
+        Variable.withInt(SystemCategories.uncategorizedColor),
+        Variable.withString(SystemCategories.uncategorized),
+        Variable.withString(SystemCategories.uncategorized),
+      ];
+    } else {
+      sql = '''
           SELECT p.*,
                  c.category_id,
                  cat.name AS category_name,
@@ -1201,13 +1302,10 @@ class AppDatabase extends _$AppDatabase {
              AND p.status NOT IN ('missing', 'excluded', 'sensitive')
            ORDER BY COALESCE(p.date_taken, p.date_modified) DESC, p.date_modified DESC
           ''';
+      vars = [Variable.withString(categoryId)];
+    }
 
-    final rows = await customSelect(
-      sql,
-      variables: categoryId == SystemCategories.excluded
-          ? const []
-          : [Variable.withString(categoryId)],
-    ).get();
+    final rows = await customSelect(sql, variables: vars).get();
     return rows.map(_mapJoinedPhoto).toList(growable: false);
   }
 

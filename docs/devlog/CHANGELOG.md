@@ -36,6 +36,9 @@
   - `_CharacterGlossarySheet` 顶部补充说明小字，明确提示「选图 AI 提取使用复判模型（当前：`<model>`）」。
   - `AlbumsPage` 搜索下拉移除「高频标签」以防键盘遮挡，仅保留快捷维度与「最近搜索」；全部标签升级为紧凑无边框 `_CompactSearchPill`（选中态无勾勾直接切实色背景）；下拉区新增快启缓刹弹出/加速收回动效。
   - `AppShell` 3 个主视图切换升级为变速曲线（`Cubic(0.16, 1.0, 0.3, 1.0)`）与 `_DeceleratingPageScrollPhysics` 阻尼物理。
+- **孤儿照片幂等自愈与「待归类」`LEFT JOIN` 兜底**：
+  - `AppDatabase.beforeOpen` 新增幂等自愈方法 `healOrphanClassifications()`，启动时自动将 `status NOT IN ('missing', 'excluded', 'sensitive')` 且在 `classifications` 表中无记录的历史孤儿照片补写为 `category_id = 'uncategorized'`。
+  - `getCategorySummaries` 与 `getPhotosByCategory` 的 `uncategorized` 分支统一改为 `LEFT JOIN` 并兜底 `c.photo_id IS NULL`。
 
 ## 2026-12-31（第九轮）— 全仓审计 P0/P1 根治、底栏红屏/键盘卡顿修复与相册内页精修
 

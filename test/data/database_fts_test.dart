@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -448,5 +450,89 @@ void main() {
       const PhotoSearchFilter(mediaKind: 'gif', orientation: 'landscape'),
     );
     expect(gifHits.map((e) => e.photoId).toList(), ['p_new']);
+  });
+
+  test(
+      'heals orphan photos idempotently on beforeOpen and falls back via LEFT JOIN',
+      () async {
+    final now = DateTime(2027, 1, 1).millisecondsSinceEpoch;
+    final tempDir = await Directory.systemTemp.createTemp('starfolio_orphan_');
+    addTearDown(() async {
+      if (await tempDir.exists()) {
+        await tempDir.delete(recursive: true);
+      }
+    });
+    final dbFile = File('${tempDir.path}/orphan_test.sqlite');
+    final fileDb = AppDatabase(NativeDatabase(dbFile));
+
+    // 模拟历史版本遗留的 5 条无 classifications 记录的孤儿照片
+    for (final entry in const [
+      ('o_pending', 'pending'),
+      ('o_classified', 'classified'),
+      ('o_missing', 'missing'),
+      ('o_excluded', 'excluded'),
+      ('o_sensitive', 'sensitive'),
+    ]) {
+      await fileDb.upsertPhoto(
+        PhotosCompanion.insert(
+          id: entry.$1,
+          mediaStoreId: 'ms_${entry.$1}',
+          displayName: '${entry.$1}.jpg',
+          status: Value(entry.$2),
+          dateModified: now,
+          updatedAt: now,
+        ),
+      );
+    }
+
+    // 自愈前：LEFT JOIN 兜底查询与汇总仅包含 pending 与 classified 共 2 张
+    final beforeSummaries = await fileDb.getCategorySummaries();
+    final beforeUncatSummary = beforeSummaries
+        .firstWhere((e) => e.category.id == SystemCategories.uncategorized);
+    expect(beforeUncatSummary.photoCount, 2);
+    expect(beforeUncatSummary.coverMediaStoreId, isNotNull);
+
+    final beforeUncatPhotos =
+        await fileDb.getPhotosByCategory(SystemCategories.uncategorized);
+    expect(
+      beforeUncatPhotos.map((e) => e.photoId).toSet(),
+      {'o_pending', 'o_classified'},
+    );
+    expect(
+      beforeUncatPhotos.every(
+        (e) =>
+            e.categoryId == SystemCategories.uncategorized &&
+            e.categoryName == SystemCategories.uncategorizedName,
+      ),
+      isTrue,
+    );
+
+    // 关闭后重开触发 beforeOpen 幂等自愈
+    await fileDb.close();
+    final reopened = AppDatabase(NativeDatabase(dbFile));
+    addTearDown(reopened.close);
+
+    final healedRows = await reopened.customSelect(
+      'SELECT photo_id, category_id FROM classifications ORDER BY photo_id',
+    ).get();
+    expect(healedRows.length, 2);
+    expect(
+      healedRows.map((r) => r.read<String>('photo_id')).toSet(),
+      {'o_pending', 'o_classified'},
+    );
+    expect(
+      healedRows.every(
+        (r) =>
+            r.read<String>('category_id') == SystemCategories.uncategorized,
+      ),
+      isTrue,
+    );
+
+    // 重复执行幂等自愈仍保持恰好 2 条记录
+    await reopened.healOrphanClassifications();
+    final afterRepeat = await reopened.customSelect(
+      'SELECT COUNT(*) AS cnt FROM classifications',
+    ).getSingle();
+    expect(afterRepeat.read<int>('cnt'), 2);
   });
 }
