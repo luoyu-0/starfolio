@@ -52,8 +52,35 @@ abstract final class AppDefaults {
   static const int estimatedPromptTokensPerImage = 650;
   static const int estimatedCompletionTokensPerImage = 120;
 
+  /// 按模型 ID 返回百炼国内按量付费参考单价（元 / 百万 Tokens）。
+  /// 支持带日期后缀的快照名（如 `qwen3.5-flash-2026-02-23`）。
+  static ({double inputPerMillionCny, double outputPerMillionCny})
+      pricingForModel(String? model) {
+    final normalized = (model ?? '').trim().toLowerCase();
+    if (normalized.startsWith('qwen4-max')) {
+      return (inputPerMillionCny: 10.0, outputPerMillionCny: 30.0);
+    }
+    if (normalized.startsWith('qwen3.7-plus')) {
+      return (inputPerMillionCny: 2.0, outputPerMillionCny: 8.0);
+    }
+    if (normalized.startsWith('qwen3-vl-plus')) {
+      return (inputPerMillionCny: 1.0, outputPerMillionCny: 10.0);
+    }
+    if (normalized.startsWith('qwen3.8-flash')) {
+      return (inputPerMillionCny: 0.8, outputPerMillionCny: 2.7);
+    }
+    if (normalized.startsWith('qwen3.5-flash')) {
+      return (inputPerMillionCny: 0.2, outputPerMillionCny: 2.0);
+    }
+    return (
+      inputPerMillionCny: flashInputPricePerMillionCny,
+      outputPerMillionCny: flashOutputPricePerMillionCny,
+    );
+  }
+
   /// 缩略图压缩参数。
   static const int normalMaxSidePx = 512;
+  static const int verifyMaxSidePx = 768;
   static const int denseTextMaxSidePx = 768;
   static const int denseTextOcrCharThreshold = 60;
   static const int jpegQuality = 75;

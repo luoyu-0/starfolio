@@ -294,6 +294,9 @@ class DryRunResult {
     this.errorMessage,
     this.promptTokens = 0,
     this.completionTokens = 0,
+    this.wasVerified = false,
+    this.modelName,
+    this.verifyTriggerReason,
   });
 
   final String assetId;
@@ -313,6 +316,9 @@ class DryRunResult {
   final String? errorMessage;
   final int promptTokens;
   final int completionTokens;
+  final bool wasVerified;
+  final String? modelName;
+  final String? verifyTriggerReason;
 }
 
 enum RuleRerunScope {

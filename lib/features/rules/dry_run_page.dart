@@ -251,8 +251,38 @@ class _DryRunResultCard extends StatelessWidget {
                           '${(result.confidence! * 100).toStringAsFixed(0)}%',
                           style: Theme.of(context).textTheme.labelMedium,
                         ),
+                      if (result.wasVerified)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: scheme.tertiaryContainer,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            '样图复判',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: scheme.onTertiaryContainer,
+                            ),
+                          ),
+                        ),
                     ],
                   ),
+                  if ((result.modelName ?? '').isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      '模型：${result.modelName}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                    ),
+                  ],
                   if ((result.renamedPreview ?? '').isNotEmpty) ...[
                     const SizedBox(height: 4),
                     Text(

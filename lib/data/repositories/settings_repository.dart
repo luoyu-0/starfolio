@@ -33,6 +33,7 @@ class AppSettings {
     this.backgroundAutoClassify = false,
     this.backgroundIntervalHours = 6,
     this.searchHistory = const [],
+    this.aiDiagnosticLogEnabled = false,
   });
 
   final String baseUrl;
@@ -59,23 +60,28 @@ class AppSettings {
   final bool backgroundAutoClassify;
   final int backgroundIntervalHours;
   final List<String> searchHistory;
+  final bool aiDiagnosticLogEnabled;
 
   bool get hasApiKey => apiKey.trim().isNotEmpty;
 
   static double estimateCostCny({
     required int promptTokens,
     required int completionTokens,
+    String? model,
   }) {
-    return (promptTokens / 1000000.0) * AppDefaults.flashInputPricePerMillionCny +
-        (completionTokens / 1000000.0) *
-            AppDefaults.flashOutputPricePerMillionCny;
+    final pricing = AppDefaults.pricingForModel(
+      model ?? AppDefaults.defaultPrimaryModel,
+    );
+    return (promptTokens / 1000000.0) * pricing.inputPerMillionCny +
+        (completionTokens / 1000000.0) * pricing.outputPerMillionCny;
   }
 
-  static double estimateBatchCostCny(int imageCount) {
+  static double estimateBatchCostCny(int imageCount, {String? model}) {
     return estimateCostCny(
       promptTokens: imageCount * AppDefaults.estimatedPromptTokensPerImage,
       completionTokens:
           imageCount * AppDefaults.estimatedCompletionTokensPerImage,
+      model: model,
     );
   }
 
@@ -104,6 +110,7 @@ class AppSettings {
     bool? backgroundAutoClassify,
     int? backgroundIntervalHours,
     List<String>? searchHistory,
+    bool? aiDiagnosticLogEnabled,
   }) {
     return AppSettings(
       baseUrl: baseUrl ?? this.baseUrl,
@@ -135,6 +142,8 @@ class AppSettings {
       backgroundIntervalHours:
           backgroundIntervalHours ?? this.backgroundIntervalHours,
       searchHistory: searchHistory ?? this.searchHistory,
+      aiDiagnosticLogEnabled:
+          aiDiagnosticLogEnabled ?? this.aiDiagnosticLogEnabled,
     );
   }
 }
@@ -172,6 +181,7 @@ class SettingsRepository {
   static const _kBgAutoClassify = 'background_auto_classify';
   static const _kBgIntervalHours = 'background_interval_hours';
   static const _kSearchHistory = 'search_history';
+  static const _kAiDiagnosticLogEnabled = 'ai_diagnostic_log_enabled';
 
   Future<SharedPreferences> _ensurePrefs() async {
     return _prefs ??= await SharedPreferences.getInstance();
@@ -242,6 +252,8 @@ class SettingsRepository {
       backgroundIntervalHours:
           (prefs.getInt(_kBgIntervalHours) ?? 6).clamp(1, 24),
       searchHistory: _decodeStringList(prefs.getString(_kSearchHistory)),
+      aiDiagnosticLogEnabled:
+          prefs.getBool(_kAiDiagnosticLogEnabled) ?? false,
     );
   }
 
@@ -274,6 +286,10 @@ class SettingsRepository {
     await prefs.setBool(_kBgAutoClassify, settings.backgroundAutoClassify);
     await prefs.setInt(_kBgIntervalHours, settings.backgroundIntervalHours);
     await prefs.setString(_kSearchHistory, jsonEncode(settings.searchHistory));
+    await prefs.setBool(
+      _kAiDiagnosticLogEnabled,
+      settings.aiDiagnosticLogEnabled,
+    );
   }
 
   List<String> _decodeStringList(String? raw) {
@@ -329,11 +345,15 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
   Future<void> addTokenUsage({
     required int promptTokens,
     required int completionTokens,
+    String? model,
+    double? overrideCostCny,
   }) async {
-    final deltaCost = AppSettings.estimateCostCny(
-      promptTokens: promptTokens,
-      completionTokens: completionTokens,
-    );
+    final deltaCost = overrideCostCny ??
+        AppSettings.estimateCostCny(
+          promptTokens: promptTokens,
+          completionTokens: completionTokens,
+          model: model ?? state.primaryModel,
+        );
     final next = state.copyWith(
       totalPromptTokens: state.totalPromptTokens + promptTokens,
       totalCompletionTokens: state.totalCompletionTokens + completionTokens,

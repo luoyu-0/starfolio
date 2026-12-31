@@ -8,6 +8,127 @@ import '../constants/system_categories.dart';
 /// AI 动态 Prompt 编排、规则哈希与 JSON 容错解析工具。
 abstract final class PromptBuilder {
   static const int maxOcrSummaryRunes = 200;
+  static const int maxFileNameHintRunes = 40;
+  static const int maxRefVerifyOcrCompactChars = 80;
+
+  static final RegExp _noiseFileNamePattern = RegExp(
+    r'^(?:img|pxl|vid|dcim|dsc|mvimg|screenshot|screenshots|mmexport|wx_camera|micromsg|photo|save|image|pic)(?:[_-].*|\d.*)?$'
+    r'|^qq图片.*$'
+    r'|^[\d_\-\s]+$',
+    caseSensitive: false,
+  );
+  static final RegExp _hexOnlyPattern = RegExp(r'^[0-9a-f]+$', caseSensitive: false);
+  static final RegExp _stripSeparatorPattern = RegExp(r'[\s_\-]+');
+  static final RegExp _meaningfulCharPattern = RegExp(r'[\p{L}\p{N}]', unicode: true);
+
+  /// 从原始文件名提取有意义的角色/主题线索，过滤相机流水号、截图名、微信/QQ 缓存与 UUID。
+  static String extractMeaningfulFileNameHint(String displayName) {
+    var base = displayName.trim();
+    if (base.isEmpty) return '';
+    // 移除末尾扩展名
+    final dotIdx = base.lastIndexOf('.');
+    if (dotIdx > 0 && dotIdx >= base.length - 8) {
+      base = base.substring(0, dotIdx).trim();
+    }
+    if (base.isEmpty) return '';
+    if (_noiseFileNamePattern.hasMatch(base)) return '';
+
+    final compact = base.replaceAll(_stripSeparatorPattern, '');
+    if (compact.length >= 8 && _hexOnlyPattern.hasMatch(compact)) {
+      return '';
+    }
+    final meaningfulCount = _meaningfulCharPattern.allMatches(base).length;
+    if (meaningfulCount < 2) return '';
+
+    return _takeRunes(base.replaceAll(RegExp(r'\s+'), ' '), maxFileNameHintRunes);
+  }
+
+  /// 计算双向参考样图二次复判计划：
+  /// 1. 防误闯：首轮命中配有参考样图的分类时，无论置信度高低均强制复核；
+  /// 2. 次选召回：次候选分类配有参考样图时触发复核；
+  /// 3. 防漏网：非高密度文字图落入「待归类」或优先级更低的通用大类时，带上前序参考样图类对比找回。
+  static ({bool shouldVerify, String reason, List<String> candidateIds})
+      planReferenceVerification({
+    required ParsedAiClassification parsed,
+    required List<CategoryRuleModel> enabledRules,
+    required int ocrCompactLength,
+  }) {
+    final activeRules = enabledRules
+        .where((r) => r.enabled && !r.isSystem)
+        .toList(growable: false)
+      ..sort((a, b) {
+        final cmp = a.priority.compareTo(b.priority);
+        return cmp != 0 ? cmp : a.id.compareTo(b.id);
+      });
+    final refRules = activeRules
+        .where((r) => r.referenceImages.isNotEmpty)
+        .toList(growable: false);
+    if (refRules.isEmpty) {
+      return (shouldVerify: false, reason: '', candidateIds: const []);
+    }
+
+    final refIdSet = {for (final r in refRules) r.id};
+    final ruleMap = {for (final r in activeRules) r.id: r};
+
+    // 1. 防误闯：首轮主选命中参考样图分类，无视自报高置信度强制核验。
+    if (refIdSet.contains(parsed.categoryId)) {
+      final candidates = <String>[
+        parsed.categoryId,
+        if (parsed.secondaryCategoryId != null &&
+            parsed.secondaryCategoryId != parsed.categoryId &&
+            refIdSet.contains(parsed.secondaryCategoryId))
+          parsed.secondaryCategoryId!,
+      ];
+      return (
+        shouldVerify: true,
+        reason: 'strict_ref_hit',
+        candidateIds: candidates.take(2).toList(growable: false),
+      );
+    }
+
+    // 2. 次选命中参考样图分类。
+    if (parsed.secondaryCategoryId != null &&
+        refIdSet.contains(parsed.secondaryCategoryId)) {
+      final candidates = <String>[
+        parsed.secondaryCategoryId!,
+        if (refIdSet.contains(parsed.categoryId)) parsed.categoryId,
+      ];
+      return (
+        shouldVerify: true,
+        reason: 'secondary_ref_recall',
+        candidateIds: candidates.take(2).toList(growable: false),
+      );
+    }
+
+    // 3. 防漏网跨类找回：非高密度文字图且落入待归类或更低优先级通用大类。
+    if (ocrCompactLength < maxRefVerifyOcrCompactChars) {
+      if (parsed.categoryId == SystemCategories.uncategorized) {
+        return (
+          shouldVerify: true,
+          reason: 'uncategorized_ref_recall',
+          candidateIds: refRules.take(2).map((r) => r.id).toList(growable: false),
+        );
+      }
+      final selectedRule = ruleMap[parsed.categoryId];
+      if (selectedRule != null) {
+        final higherPriorityRefs = refRules
+            .where((r) => r.priority < selectedRule.priority)
+            .toList(growable: false);
+        if (higherPriorityRefs.isNotEmpty) {
+          return (
+            shouldVerify: true,
+            reason: 'higher_priority_ref_recall',
+            candidateIds: higherPriorityRefs
+                .take(2)
+                .map((r) => r.id)
+                .toList(growable: false),
+          );
+        }
+      }
+    }
+
+    return (shouldVerify: false, reason: '', candidateIds: const []);
+  }
 
   /// 计算当前启用自定义规则集的稳定哈希（SHA-256 前 16 位 hex）。
   static String computeRuleSetHash(List<CategoryRuleModel> rules) {
@@ -54,11 +175,16 @@ abstract final class PromptBuilder {
       ..writeln('1. 仅允许返回下方列表中的 category_id；若均不匹配或画面难以判定，返回 "${SystemCategories.uncategorized}"。')
       ..writeln('2. 多标签冲突时，严格按照规则 priority（数字越小越优先）选择优先级最高的匹配项，并将次匹配填入 secondary_category_id（否则填 null）。')
       ..writeln('3. 务必遵守每条规则的 negative_hint（排除边界）。')
-      ..writeln('4. suggested_name 为 4~14 字简洁有意义的中文标题，不含日期、序号或文件扩展名。')
-      ..writeln('5. reason 用一句话客观说明归类依据。')
-      ..writeln('6. tags 为 2~5 个简短中文检索关键词。')
-      ..writeln('7. 严格输出单个 JSON 对象，禁止输出 Markdown 代码块或任何额外解释：')
-      ..writeln('{"category_id":"string","confidence":0.92,"secondary_category_id":null,"suggested_name":"标题","reason":"依据","tags":["词1","词2","词3"]}')
+      ..writeln('4. 请先在 reason 中客观分析核心视觉特征与潜在跨类歧义，再给出校准后的 confidence。')
+      ..writeln('5. confidence 分级标尺（严禁习惯性一律输出 0.95）：')
+      ..writeln('   - 0.90~1.00：画面特征与唯一规则完全吻合且无任何跨类/角色混淆歧义；')
+      ..writeln('   - 0.70~0.89：较匹配，但存在换装/不同画风/主体不完整或轻微跨类歧义；')
+      ..writeln('   - 0.50~0.69：边界模糊或跨类重叠，必须填写 secondary_category_id；')
+      ..writeln('   - 0.00~0.49：难以判定，返回 "${SystemCategories.uncategorized}"。')
+      ..writeln('6. suggested_name 为 4~14 字简洁有意义的中文标题，不含日期、序号或文件扩展名。遇动漫、游戏、虚拟主播等角色时，优先结合显著身份特征（发色、瞳色、光环、发饰、标志配饰）与 OCR/文件名线索识别具体角色名与作品简称，或采用规则中指定的专属角色称呼；无法确信时客观描述外貌与动作，严禁臆造不存在的角色名或张冠李戴。')
+      ..writeln('7. tags 为 2~5 个简短中文检索关键词（如有确信角色名或作品名请一并纳入）。')
+      ..writeln('8. 严格输出单个 JSON 对象，reason 字段放在 confidence 之前，禁止输出 Markdown 代码块或任何额外解释：')
+      ..writeln('{"category_id":"string","reason":"一句话说明归类依据与潜在歧义","confidence":0.78,"secondary_category_id":null,"suggested_name":"标题","tags":["词1","词2","词3"]}')
       ..writeln()
       ..writeln('自定义分类规则（按 priority 升序）：');
 
@@ -69,7 +195,8 @@ abstract final class PromptBuilder {
         buffer.writeln(
           '- [priority=${rule.priority}] id="${rule.id}" | 名称="${rule.name}" | 判定标准="${rule.description}"'
           '${rule.negativeHint.trim().isNotEmpty ? ' | 排除边界="${rule.negativeHint.trim()}"' : ''}'
-          '${rule.visualAnchorSummary.trim().isNotEmpty ? ' | 视觉锚点="${rule.visualAnchorSummary.trim()}"' : ''}',
+          '${rule.visualAnchorSummary.trim().isNotEmpty ? ' | 视觉锚点="${rule.visualAnchorSummary.trim()}"' : ''}'
+          '${rule.referenceImages.isNotEmpty ? ' | 含参考样图=是（跨换装/背景仍以核心身份特征为准，非同一主体勿强归此类）' : ''}',
         );
       }
     }
@@ -77,18 +204,20 @@ abstract final class PromptBuilder {
     return buffer.toString().trimRight();
   }
 
-  /// 生成单图 User Prompt 文本（含元数据与最多 200 Unicode 字符的 OCR 摘要）。
+  /// 生成单图 User Prompt 文本（含元数据、有效文件名线索与最多 200 Unicode 字符的 OCR 摘要）。
   static String buildUserPromptText({
     required String sourceAlbum,
     required bool hasCameraExif,
     required double aspectRatio,
     required bool isGif,
     required String ocrText,
+    String fileName = '',
   }) {
     final normalizedOcr = ocrText
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
     final ocrSummary = _takeRunes(normalizedOcr, maxOcrSummaryRunes);
+    final fileNameHint = extractMeaningfulFileNameHint(fileName);
     final ratioText = aspectRatio.isFinite && aspectRatio > 0
         ? aspectRatio.toStringAsFixed(2)
         : 'unknown';
@@ -99,6 +228,10 @@ abstract final class PromptBuilder {
       ..writeln('- has_camera_exif: $hasCameraExif')
       ..writeln('- aspect_ratio: $ratioText')
       ..writeln('- is_gif: $isGif');
+
+    if (fileNameHint.isNotEmpty) {
+      buffer.writeln('- file_name_hint: $fileNameHint');
+    }
 
     if (ocrSummary.isNotEmpty) {
       buffer.writeln('- ocr_summary: $ocrSummary');

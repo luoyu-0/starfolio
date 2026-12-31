@@ -14,6 +14,7 @@ import '../../core/utils/prompt_builder.dart';
 import '../../data/database/app_database.dart';
 import '../../data/models/domain_models.dart';
 import '../../data/repositories/settings_repository.dart';
+import '../../data/services/ai_trace_logger.dart';
 import '../../data/services/bailian_api_client.dart';
 import '../../data/services/image_compressor.dart';
 import '../../data/services/media_scan_service.dart';
@@ -146,6 +147,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
   NativeFileOpsService get _nativeOps => _ref.read(nativeFileOpsServiceProvider);
   PhysicalOrganizerService get _organizer =>
       _ref.read(physicalOrganizerServiceProvider);
+  AiTraceLogger get _traceLogger => _ref.read(aiTraceLoggerProvider);
   AppSettings get _settings => _ref.read(settingsProvider);
 
   void _bumpDataRevision({bool immediate = false}) {
@@ -423,6 +425,12 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
                 isSensitive: true,
                 hitReason: check.joinedReason,
               );
+              await _traceLogger.logPrivacyBlocked(
+                enabled: settings.aiDiagnosticLogEnabled,
+                photoName: photo.displayName,
+                sourceAlbum: _extractAlbumName(photo.relativePath),
+                hitReason: check.joinedReason,
+              );
               state = state.copyWith(
                 processedCount: state.processedCount + 1,
                 sensitiveCount: state.sensitiveCount + 1,
@@ -441,6 +449,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
           );
 
           // 3. 缩略图压缩（普通 512px / 高密度文字 768px）。
+          final initialMaxSide = ImageCompressor.targetMaxSideForOcr(ocrText);
           final compressedBytes = await _compressor.compressAsset(
             asset: asset,
             ocrText: ocrText,
@@ -454,8 +463,11 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
             return;
           }
 
-          final userPrompt = PromptBuilder.buildUserPromptText(
+          final outcome = await _classifyAndMaybeVerify(
+            settings: settings,
+            asset: asset,
             sourceAlbum: _extractAlbumName(photo.relativePath),
+            fileName: photo.displayName,
             hasCameraExif: photo.dateTaken != null,
             aspectRatio: (photo.width > 0 && photo.height > 0)
                 ? photo.width / photo.height
@@ -463,67 +475,31 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
             isGif: photo.mimeType.toLowerCase().contains('gif') ||
                 photo.displayName.toLowerCase().endsWith('.gif'),
             ocrText: ocrText,
-          );
-
-          var completion = await _api.classifyImage(
-            baseUrl: settings.baseUrl,
-            apiKey: settings.apiKey,
-            model: settings.primaryModel,
+            compressedBytes: compressedBytes,
+            initialMaxSide: initialMaxSide,
+            enabledRules: enabledRules,
+            ruleMap: ruleMap,
+            validEnabledIds: validEnabledIds,
+            ruleSetHash: ruleSetHash,
             systemPrompt: systemPrompt,
-            userPromptText: userPrompt,
-            imageBytes: compressedBytes,
+            primaryStage: 'primary',
+            verifyStage: 'verify',
             cancelToken: cancelToken,
+            shouldAbort: () => gen != _generation || cancelToken.isCancelled,
           );
-          if (gen != _generation || cancelToken.isCancelled) return;
-
-          var totalPromptTok = completion.promptTokens;
-          var totalCompletionTok = completion.completionTokens;
-          var parsed = PromptBuilder.parseAiClassificationJson(
-            rawContent: completion.content,
-            validEnabledCategoryIds: validEnabledIds,
-            confidenceThreshold: settings.confidenceThreshold,
-          );
-          var usedModel = completion.modelName;
-
-          // 4. M2 两段式参考样图二次复判：0.50 <= confidence < 0.80 且候选类配有参考样图。
-          final shouldVerify = parsed.confidence >=
-                  AppDefaults.referenceVerifyMinConfidence &&
-              parsed.confidence < AppDefaults.referenceVerifyMaxConfidence;
-          if (shouldVerify) {
-            final candidates = await _loadReferenceCandidates(
-              parsed: parsed,
-              ruleMap: ruleMap,
-            );
-            if (candidates.isNotEmpty &&
-                gen == _generation &&
-                !cancelToken.isCancelled) {
-              try {
-                final verified = await _api.verifyWithReferenceImages(
-                  baseUrl: settings.baseUrl,
-                  apiKey: settings.apiKey,
-                  model: settings.secondaryModel.trim().isNotEmpty
-                      ? settings.secondaryModel
-                      : settings.primaryModel,
-                  systemPrompt: systemPrompt,
-                  userPromptText: userPrompt,
-                  targetImageBytes: compressedBytes,
-                  candidates: candidates,
-                  cancelToken: cancelToken,
-                );
-                totalPromptTok += verified.promptTokens;
-                totalCompletionTok += verified.completionTokens;
-                parsed = PromptBuilder.parseAiClassificationJson(
-                  rawContent: verified.content,
-                  validEnabledCategoryIds: validEnabledIds,
-                  confidenceThreshold: settings.confidenceThreshold,
-                );
-                usedModel = verified.modelName;
-                state = state.copyWith(verifiedCount: state.verifiedCount + 1);
-              } catch (_) {
-                // 二次复判失败时保留首轮结果，不中断整批任务。
-              }
-            }
+          if (outcome == null || gen != _generation || cancelToken.isCancelled) {
+            return;
           }
+
+          if (outcome.wasVerified) {
+            state = state.copyWith(verifiedCount: state.verifiedCount + 1);
+          }
+
+          final parsed = outcome.parsed;
+          final usedModel = outcome.usedModel;
+          final totalPromptTok = outcome.totalPromptTokens;
+          final totalCompletionTok = outcome.totalCompletionTokens;
+          final deltaCost = outcome.totalCostCny;
 
           await _db.saveClassificationResult(
             photoId: photo.id,
@@ -561,13 +537,11 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
             }
           }
 
-          final deltaCost = AppSettings.estimateCostCny(
-            promptTokens: totalPromptTok,
-            completionTokens: totalCompletionTok,
-          );
           await _ref.read(settingsProvider.notifier).addTokenUsage(
                 promptTokens: totalPromptTok,
                 completionTokens: totalCompletionTok,
+                model: usedModel,
+                overrideCostCny: deltaCost,
               );
 
           state = state.copyWith(
@@ -651,20 +625,250 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
     }
   }
 
+  Future<
+      ({
+        ParsedAiClassification parsed,
+        String usedModel,
+        int totalPromptTokens,
+        int totalCompletionTokens,
+        double totalCostCny,
+        bool wasVerified,
+        String? verifyTriggerReason,
+      })?> _classifyAndMaybeVerify({
+    required AppSettings settings,
+    required AssetEntity asset,
+    required String sourceAlbum,
+    required String fileName,
+    required bool hasCameraExif,
+    required double aspectRatio,
+    required bool isGif,
+    required String ocrText,
+    required Uint8List compressedBytes,
+    required int initialMaxSide,
+    required List<CategoryRuleModel> enabledRules,
+    required Map<String, CategoryRuleModel> ruleMap,
+    required Set<String> validEnabledIds,
+    required String ruleSetHash,
+    required String systemPrompt,
+    required String primaryStage,
+    required String verifyStage,
+    CancelToken? cancelToken,
+    bool Function()? shouldAbort,
+  }) async {
+    final userPrompt = PromptBuilder.buildUserPromptText(
+      sourceAlbum: sourceAlbum,
+      hasCameraExif: hasCameraExif,
+      aspectRatio: aspectRatio,
+      isGif: isGif,
+      ocrText: ocrText,
+      fileName: fileName,
+    );
+
+    final primarySw = Stopwatch()..start();
+    final AiCompletionResult completion;
+    try {
+      completion = await _api.classifyImage(
+        baseUrl: settings.baseUrl,
+        apiKey: settings.apiKey,
+        model: settings.primaryModel,
+        systemPrompt: systemPrompt,
+        userPromptText: userPrompt,
+        imageBytes: compressedBytes,
+        cancelToken: cancelToken,
+      );
+      primarySw.stop();
+    } catch (e) {
+      primarySw.stop();
+      if (!CancelToken.isCancel(e is DioException ? e : DioException(requestOptions: RequestOptions()))) {
+        await _traceLogger.logAiCall(
+          enabled: settings.aiDiagnosticLogEnabled,
+          stage: primaryStage,
+          model: settings.primaryModel,
+          photoName: fileName,
+          sourceAlbum: sourceAlbum,
+          imageBytes: compressedBytes.length,
+          imageMaxSide: initialMaxSide,
+          ruleSetHash: ruleSetHash,
+          systemPrompt: systemPrompt,
+          userPrompt: userPrompt,
+          latencyMs: primarySw.elapsedMilliseconds,
+          error: '$e',
+        );
+      }
+      rethrow;
+    }
+
+    if (shouldAbort?.call() == true) return null;
+
+    var totalPromptTok = completion.promptTokens;
+    var totalCompletionTok = completion.completionTokens;
+    final primaryCost = AppSettings.estimateCostCny(
+      promptTokens: completion.promptTokens,
+      completionTokens: completion.completionTokens,
+      model: completion.modelName,
+    );
+    var totalCostCny = primaryCost;
+    var parsed = PromptBuilder.parseAiClassificationJson(
+      rawContent: completion.content,
+      validEnabledCategoryIds: validEnabledIds,
+      confidenceThreshold: settings.confidenceThreshold,
+    );
+    var usedModel = completion.modelName;
+
+    await _traceLogger.logAiCall(
+      enabled: settings.aiDiagnosticLogEnabled,
+      stage: primaryStage,
+      model: completion.modelName,
+      photoName: fileName,
+      sourceAlbum: sourceAlbum,
+      imageBytes: compressedBytes.length,
+      imageMaxSide: initialMaxSide,
+      ruleSetHash: ruleSetHash,
+      systemPrompt: systemPrompt,
+      userPrompt: userPrompt,
+      rawResponse: completion.content,
+      parsed: parsed,
+      promptTokens: completion.promptTokens,
+      completionTokens: completion.completionTokens,
+      estimatedCostCny: primaryCost,
+      latencyMs: primarySw.elapsedMilliseconds,
+    );
+
+    final ocrCompactLen = ocrText.replaceAll(RegExp(r'\s+'), '').runes.length;
+    final verifyPlan = PromptBuilder.planReferenceVerification(
+      parsed: parsed,
+      enabledRules: enabledRules,
+      ocrCompactLength: ocrCompactLen,
+    );
+
+    var wasVerified = false;
+    String? verifyTriggerReason;
+
+    if (verifyPlan.shouldVerify && verifyPlan.candidateIds.isNotEmpty) {
+      final candidates = await _loadReferenceCandidatesByIds(
+        candidateIds: verifyPlan.candidateIds,
+        ruleMap: ruleMap,
+      );
+      if (candidates.isNotEmpty && shouldAbort?.call() != true) {
+        final verifyModel = settings.secondaryModel.trim().isNotEmpty
+            ? settings.secondaryModel
+            : settings.primaryModel;
+        final candidateNames =
+            candidates.map((c) => c.categoryName).toList(growable: false);
+        final verifySw = Stopwatch()..start();
+        try {
+          // 复判时提升目标图清晰度至 768px 以保留光环、异色瞳与发饰等关键特征。
+          var targetBytes = compressedBytes;
+          var targetMaxSide = initialMaxSide;
+          if (initialMaxSide < AppDefaults.verifyMaxSidePx) {
+            try {
+              final hiRes = await asset.thumbnailDataWithSize(
+                const ThumbnailSize(
+                  AppDefaults.verifyMaxSidePx,
+                  AppDefaults.verifyMaxSidePx,
+                ),
+                format: ThumbnailFormat.jpeg,
+                quality: AppDefaults.jpegQuality,
+              );
+              if (hiRes != null && hiRes.isNotEmpty) {
+                targetBytes = hiRes;
+                targetMaxSide = AppDefaults.verifyMaxSidePx;
+              }
+            } catch (_) {
+              // 升清晰度失败时沿用首轮缩略图。
+            }
+          }
+
+          final verified = await _api.verifyWithReferenceImages(
+            baseUrl: settings.baseUrl,
+            apiKey: settings.apiKey,
+            model: verifyModel,
+            systemPrompt: systemPrompt,
+            userPromptText: userPrompt,
+            targetImageBytes: targetBytes,
+            candidates: candidates,
+            cancelToken: cancelToken,
+          );
+          verifySw.stop();
+          final verifyCost = AppSettings.estimateCostCny(
+            promptTokens: verified.promptTokens,
+            completionTokens: verified.completionTokens,
+            model: verified.modelName,
+          );
+          totalPromptTok += verified.promptTokens;
+          totalCompletionTok += verified.completionTokens;
+          totalCostCny += verifyCost;
+          parsed = PromptBuilder.parseAiClassificationJson(
+            rawContent: verified.content,
+            validEnabledCategoryIds: validEnabledIds,
+            confidenceThreshold: settings.confidenceThreshold,
+          );
+          usedModel = verified.modelName;
+          wasVerified = true;
+          verifyTriggerReason = verifyPlan.reason;
+
+          await _traceLogger.logAiCall(
+            enabled: settings.aiDiagnosticLogEnabled,
+            stage: verifyStage,
+            model: verified.modelName,
+            photoName: fileName,
+            sourceAlbum: sourceAlbum,
+            imageBytes: targetBytes.length,
+            imageMaxSide: targetMaxSide,
+            ruleSetHash: ruleSetHash,
+            systemPrompt: systemPrompt,
+            userPrompt: userPrompt,
+            verifyTriggerReason: verifyPlan.reason,
+            verifyCandidates: candidateNames,
+            rawResponse: verified.content,
+            parsed: parsed,
+            promptTokens: verified.promptTokens,
+            completionTokens: verified.completionTokens,
+            estimatedCostCny: verifyCost,
+            latencyMs: verifySw.elapsedMilliseconds,
+          );
+        } catch (e) {
+          verifySw.stop();
+          await _traceLogger.logAiCall(
+            enabled: settings.aiDiagnosticLogEnabled,
+            stage: verifyStage,
+            model: verifyModel,
+            photoName: fileName,
+            sourceAlbum: sourceAlbum,
+            imageBytes: compressedBytes.length,
+            imageMaxSide: initialMaxSide,
+            ruleSetHash: ruleSetHash,
+            systemPrompt: systemPrompt,
+            userPrompt: userPrompt,
+            verifyTriggerReason: verifyPlan.reason,
+            verifyCandidates: candidateNames,
+            latencyMs: verifySw.elapsedMilliseconds,
+            error: '$e',
+          );
+          // 二次复判失败时保留首轮结果，不中断整批任务。
+        }
+      }
+    }
+
+    return (
+      parsed: parsed,
+      usedModel: usedModel,
+      totalPromptTokens: totalPromptTok,
+      totalCompletionTokens: totalCompletionTok,
+      totalCostCny: totalCostCny,
+      wasVerified: wasVerified,
+      verifyTriggerReason: verifyTriggerReason,
+    );
+  }
+
   Future<List<({String categoryId, String categoryName, List<Uint8List> images})>>
-      _loadReferenceCandidates({
-    required ParsedAiClassification parsed,
+      _loadReferenceCandidatesByIds({
+    required List<String> candidateIds,
     required Map<String, CategoryRuleModel> ruleMap,
   }) async {
-    final ids = <String>{
-      if (parsed.categoryId != SystemCategories.uncategorized) parsed.categoryId,
-      if (parsed.secondaryCategoryId != null &&
-          parsed.secondaryCategoryId!.isNotEmpty)
-        parsed.secondaryCategoryId!,
-    };
     final result =
         <({String categoryId, String categoryName, List<Uint8List> images})>[];
-    for (final id in ids.take(2)) {
+    for (final id in candidateIds.take(2)) {
       final rule = ruleMap[id];
       if (rule == null || rule.referenceImages.isEmpty) continue;
       final imgs = <Uint8List>[];
@@ -676,7 +880,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
           imgs.add(
             await _compressor.compressFile(
               f,
-              maxSide: AppDefaults.normalMaxSidePx,
+              maxSide: AppDefaults.verifyMaxSidePx,
             ),
           );
         } catch (_) {
@@ -719,6 +923,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
     }
     final ruleMap = {for (final r in enabledRules) r.id: r};
     final validEnabledIds = ruleMap.keys.toSet();
+    final ruleSetHash = PromptBuilder.computeRuleSetHash(enabledRules);
     final systemPrompt = PromptBuilder.buildSystemPrompt(enabledRules);
     final results = <DryRunResult>[];
 
@@ -739,6 +944,12 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
             customKeywords: settings.customSensitiveKeywords,
           );
           if (privacy.isSensitive) {
+            await _traceLogger.logPrivacyBlocked(
+              enabled: settings.aiDiagnosticLogEnabled,
+              photoName: fileName,
+              sourceAlbum: albumName,
+              hitReason: privacy.joinedReason,
+            );
             results.add(
               DryRunResult(
                 assetId: asset.id,
@@ -752,16 +963,22 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
                 reason: '检测到 ${privacy.joinedReason}，已阻断云端上传。',
               ),
             );
+            onProgress?.call(results.length, samples.length);
             continue;
           }
         }
 
+        final initialMaxSide = ImageCompressor.targetMaxSideForOcr(ocrText);
         final compressed = await _compressor.compressAsset(
           asset: asset,
           ocrText: ocrText,
         );
-        final userPrompt = PromptBuilder.buildUserPromptText(
+
+        final outcome = await _classifyAndMaybeVerify(
+          settings: settings,
+          asset: asset,
           sourceAlbum: albumName,
+          fileName: fileName,
           hasCameraExif: asset.createDateTime.millisecondsSinceEpoch > 0,
           aspectRatio: (asset.width > 0 && asset.height > 0)
               ? asset.width / asset.height
@@ -769,23 +986,21 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
           isGif: (asset.mimeType ?? '').toLowerCase().contains('gif') ||
               fileName.toLowerCase().endsWith('.gif'),
           ocrText: ocrText,
-        );
-
-        final completion = await _api.classifyImage(
-          baseUrl: settings.baseUrl,
-          apiKey: settings.apiKey,
-          model: settings.primaryModel,
+          compressedBytes: compressed,
+          initialMaxSide: initialMaxSide,
+          enabledRules: enabledRules,
+          ruleMap: ruleMap,
+          validEnabledIds: validEnabledIds,
+          ruleSetHash: ruleSetHash,
           systemPrompt: systemPrompt,
-          userPromptText: userPrompt,
-          imageBytes: compressed,
+          primaryStage: 'dry_run',
+          verifyStage: 'dry_run_verify',
         );
+        if (outcome == null) {
+          continue;
+        }
 
-        final parsed = PromptBuilder.parseAiClassificationJson(
-          rawContent: completion.content,
-          validEnabledCategoryIds: validEnabledIds,
-          confidenceThreshold: settings.confidenceThreshold,
-        );
-
+        final parsed = outcome.parsed;
         final catName = ruleMap[parsed.categoryId]?.name ??
             SystemCategories.uncategorizedName;
         final secName = parsed.secondaryCategoryId != null
@@ -801,8 +1016,10 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
         );
 
         await _ref.read(settingsProvider.notifier).addTokenUsage(
-              promptTokens: completion.promptTokens,
-              completionTokens: completion.completionTokens,
+              promptTokens: outcome.totalPromptTokens,
+              completionTokens: outcome.totalCompletionTokens,
+              model: outcome.usedModel,
+              overrideCostCny: outcome.totalCostCny,
             );
 
         results.add(
@@ -820,8 +1037,11 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
             renamedPreview: renamed,
             reason: parsed.reason,
             tags: parsed.tags,
-            promptTokens: completion.promptTokens,
-            completionTokens: completion.completionTokens,
+            promptTokens: outcome.totalPromptTokens,
+            completionTokens: outcome.totalCompletionTokens,
+            wasVerified: outcome.wasVerified,
+            modelName: outcome.usedModel,
+            verifyTriggerReason: outcome.verifyTriggerReason,
           ),
         );
       } catch (e) {
@@ -861,17 +1081,47 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
       for (final f in images)
         await _compressor.compressFile(
           f,
-          maxSide: AppDefaults.normalMaxSidePx,
+          maxSide: AppDefaults.verifyMaxSidePx,
         ),
     ];
-    return _api.extractVisualAnchorSummary(
-      baseUrl: settings.baseUrl,
-      apiKey: settings.apiKey,
-      model: settings.primaryModel,
-      categoryName: categoryName,
-      description: description,
-      referenceImages: compressed,
-    );
+    final anchorModel = settings.secondaryModel.trim().isNotEmpty
+        ? settings.secondaryModel
+        : settings.primaryModel;
+    final sw = Stopwatch()..start();
+    try {
+      final summary = await _api.extractVisualAnchorSummary(
+        baseUrl: settings.baseUrl,
+        apiKey: settings.apiKey,
+        model: anchorModel,
+        categoryName: categoryName,
+        description: description,
+        referenceImages: compressed,
+      );
+      sw.stop();
+      await _traceLogger.logAiCall(
+        enabled: settings.aiDiagnosticLogEnabled,
+        stage: 'extract_anchor',
+        model: anchorModel,
+        photoName: categoryName,
+        imageMaxSide: AppDefaults.verifyMaxSidePx,
+        userPrompt: '分类：$categoryName\n说明：$description\n样图数：${compressed.length}',
+        rawResponse: summary,
+        latencyMs: sw.elapsedMilliseconds,
+      );
+      return summary;
+    } catch (e) {
+      sw.stop();
+      await _traceLogger.logAiCall(
+        enabled: settings.aiDiagnosticLogEnabled,
+        stage: 'extract_anchor',
+        model: anchorModel,
+        photoName: categoryName,
+        imageMaxSide: AppDefaults.verifyMaxSidePx,
+        latencyMs: sw.elapsedMilliseconds,
+        error: '$e',
+      );
+      rethrow;
+    }
   }
 
   static String _extractAlbumName(String relativePath) {

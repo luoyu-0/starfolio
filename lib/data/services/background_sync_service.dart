@@ -111,6 +111,7 @@ void starfolioWorkmanagerDispatcher() {
                   : 0.0,
               isGif: photo.mimeType.toLowerCase().contains('gif'),
               ocrText: ocrText,
+              fileName: photo.displayName,
             ),
             imageBytes: compressed,
           );
@@ -135,6 +136,7 @@ void starfolioWorkmanagerDispatcher() {
           final deltaCost = AppSettings.estimateCostCny(
             promptTokens: completion.promptTokens,
             completionTokens: completion.completionTokens,
+            model: completion.modelName,
           );
           sessionCost += deltaCost;
           final latest = await repo.load();
