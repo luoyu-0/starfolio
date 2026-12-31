@@ -4,6 +4,7 @@ import '../core/utils/prompt_builder.dart';
 import '../data/database/app_database.dart';
 import '../data/models/domain_models.dart';
 import '../data/repositories/settings_repository.dart';
+import '../data/services/ai_trace_logger.dart';
 import '../data/services/background_sync_service.dart';
 import '../data/services/bailian_api_client.dart';
 import '../data/services/image_compressor.dart';
@@ -59,6 +60,10 @@ final physicalOrganizerServiceProvider =
 
 final backgroundSyncServiceProvider = Provider<BackgroundSyncService>((ref) {
   return const BackgroundSyncService();
+});
+
+final aiTraceLoggerProvider = Provider<AiTraceLogger>((ref) {
+  return AiTraceLogger();
 });
 
 /// 触发全局数据刷新的轻量版本号（分类、规则、去重、物理账本变动后递增）。
