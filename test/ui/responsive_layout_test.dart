@@ -20,6 +20,7 @@ import 'package:starfolio/features/rules/rules_page.dart';
 import 'package:starfolio/features/settings/move_ledger_page.dart';
 import 'package:starfolio/features/settings/settings_page.dart';
 import 'package:starfolio/features/settings/usage_stats_page.dart';
+import 'package:starfolio/shared/widgets/photo_selection_badge.dart';
 
 class _FakeScanningPipeline extends ClassificationPipelineNotifier {
   _FakeScanningPipeline(super.ref) {
@@ -669,5 +670,112 @@ void main() {
     expect(find.text('含截图/文字 · 请核对'), findsOneWidget);
     expect(find.text('忽略此组'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('DuplicatesPage places recommended keep leftmost, removes zoom button, and uses unified badges',
+      (tester) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    final now = DateTime(2026, 12, 31).millisecondsSinceEpoch;
+    // 第一张文件更小（应被默认选中删除），第二张文件更大（应为建议保留且排到最左侧）
+    await db.upsertScannedPhotoAsUncategorized(
+      photoId: 'dup_small',
+      photoCompanion: PhotosCompanion.insert(
+        id: 'dup_small',
+        mediaStoreId: 'ms_small',
+        displayName: 'small.jpg',
+        relativePath: const Value('Pictures/Bili'),
+        fileSize: const Value(1000 * 1024),
+        width: const Value(1080),
+        height: const Value(1080),
+        dateModified: now + 1000,
+        updatedAt: now + 1000,
+      ),
+    );
+    await db.upsertScannedPhotoAsUncategorized(
+      photoId: 'dup_large',
+      photoCompanion: PhotosCompanion.insert(
+        id: 'dup_large',
+        mediaStoreId: 'ms_large',
+        displayName: 'large.jpg',
+        relativePath: const Value('Pictures/Bili'),
+        fileSize: const Value(2500 * 1024),
+        width: const Value(1080),
+        height: const Value(1080),
+        dateModified: now,
+        updatedAt: now,
+      ),
+    );
+    await db.applyDuplicateAssignments({
+      'dup_small': const DuplicateAssignment(
+        groupId: 'g_order',
+        kind: DuplicateKind.similar,
+      ),
+      'dup_large': const DuplicateAssignment(
+        groupId: 'g_order',
+        kind: DuplicateKind.similar,
+      ),
+    });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const DuplicatesPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byIcon(Icons.zoom_in_rounded), findsNothing);
+    expect(find.byType(PhotoSelectionBadge), findsNWidgets(2));
+
+    final keepRect = tester.getRect(find.text('建议保留'));
+    final badges = tester.widgetList<PhotoSelectionBadge>(
+      find.byType(PhotoSelectionBadge),
+    ).toList();
+    expect(badges.first.selected, isFalse);
+    expect(badges.last.selected, isTrue);
+
+    final firstMetaRect = tester.getRect(find.text('2.4 MB · Bili'));
+    final secondMetaRect = tester.getRect(find.text('1000 KB · Bili'));
+    expect(firstMetaRect.left, lessThan(secondMetaRect.left));
+    expect(keepRect.left, lessThan(secondMetaRect.left));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('PhotoSelectionBadge keeps white outer border in both selected and unselected states',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: const Scaffold(
+          body: Row(
+            children: [
+              PhotoSelectionBadge(selected: false),
+              PhotoSelectionBadge(selected: true),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    final containers = tester.widgetList<Container>(
+      find.descendant(
+        of: find.byType(PhotoSelectionBadge),
+        matching: find.byType(Container),
+      ),
+    ).toList();
+    expect(containers.length, 2);
+    for (final c in containers) {
+      final deco = c.decoration! as BoxDecoration;
+      expect(deco.shape, BoxShape.circle);
+      expect(deco.border, isA<Border>());
+      expect((deco.border! as Border).top.color, Colors.white);
+      expect((deco.border! as Border).top.width, 1.8);
+    }
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
   });
 }

@@ -2,6 +2,17 @@
 
 > 按日期倒序记录每轮迭代的核心变更、验证结果与 Commit 索引。
 
+## 2027-01-01（第十一轮）— 液态玻璃通透度升级、重复组置左与选择角标统一
+
+- **液态玻璃光学质感精修**：
+  - `StarfolioGlassTheme.light` 降低 `glassTint` 不透明度（`0xA6FFFFFF` → `0x5CFFFFFF`）并微调高光描边、阴影与激活底色。
+  - `LiquidGlassSurface` 默认 `blurSigma` 提升至 `20.0`，开启模糊时采用左上至右下的微透明镜面渐变填充；无模糊场景（如长按弹窗卡片/高对比度）保持高不透明度纯色回退。
+  - `AppShell` 底部导航栏与侧边轨提升浅色模式下未选中文字/图标对比度（`onSurface` 76% 不透明）。
+- **重复与相似页与统一选择角标**：
+  - 新增共用组件 `PhotoSelectionBadge`：固定尺寸圆形，白色 `1.8px` 外描边严格贴合阴影边界；未选中态为空心白边圆圈叠加半透明暗底，选中态填充底色并保留统一白边。
+  - `DuplicatesPage` 新增 `orderGroupPhotosForDisplay`，将「建议保留」照片固定排在最左侧（对比页同步），移除左上角放大按钮，右上角切换为 `PhotoSelectionBadge`（选中删除为红底白色垃圾桶）。
+  - `CategoryPhotosPage` 多选角标切换为 `PhotoSelectionBadge`（选中为蓝底白勾+白边）。
+
 ## 2027-01-01（第十轮）— 文件夹直达真机修复、选图器双视图与 7 项真机交互精修
 
 - **真机 `openFolder` 根治（ADR-015）**：排查确认小米 HyperOS 上 `FileOpsHandler.openFolder` 给外部 `content://com.android.externalstorage.documents/...` URI 附加 `FLAG_GRANT_READ_URI_PERMISSION` 会触发 `SecurityException` 被静默吞掉；移除该标志、补齐 `resource/folder` Intent 候选与 `<queries>` 声明，并支持单段目录名常见前缀自动探查。

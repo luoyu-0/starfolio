@@ -14,24 +14,20 @@
 - **可调复判上限（0.90）、常驻角色词典（看图提取）、用量对比图与底部遮挡修复**：已完成。
 - **路径三层防护、去重截图置顶、滑选多选、仿原生菜单、液态水滴底栏与设置页分层重组**：已完成。
 - **全仓审计 P0/P1 根治 + 7 项真机体验精修（图 1~6 + 键盘视频）**：已完成。
-- **第 10 轮真机体验精修（9 项反馈 + `openFolder` 根因修复 + 详情 Tag 重设计）**：**已完成代码与测试，待真机覆盖装包验证**。
+- **第 10 轮真机体验精修（9 项反馈 + `openFolder` 根因修复 + 详情 Tag 重设计）**：已完成代码与测试。
+- **液态玻璃通透度升级 + 重复组排序与统一白边角标**：**已完成代码与测试**。
 
 ## 本轮完成清单
 
-- [x] 修复真机点击「所在文件夹」无反应：`FileOpsHandler.openFolder` 移除非法 `FLAG_GRANT_READ_URI_PERMISSION`，补充 `resource/folder` 兼容分支与单段目录名自动探查；`AndroidManifest.xml` `<queries>` 补全 `resource/folder`
-- [x] 排除相册弹窗拆分交互：左侧点相册名/路径直接调默认文件管理器查看（`MediaScanService.fetchAlbums` 补 `relativePath`），右侧独立复选框勾选排除
-- [x] 首页搜索下拉化：快捷维度（「近7天」「含文字」等）与「最近搜索 / 高频标签」收拢至搜索框聚焦下拉卡片，键盘收起自动失焦收拢
-- [x] 修复「重复与相似」卡片头部窄屏溢出（`Wrap` + `Expanded` + 紧凑「忽略此组」）；收紧 `CategoryPhotosPage` 右侧滑条热区至滑块本体（日期气泡 `IgnorePointer`）
-- [x] `RulesPage` 拖拽 `proxyDecorator` 改用完全透明 `Material` 去除方角白底遮挡；`PhotoDetailPage` 顶部栏去除与底部/抽屉重复的「记入角色词典」「详情」按钮，并将详情抽屉 Tag 重设计为呼应分类色的轻透微胶囊（带柔和 `#` 前缀）
-- [x] 全链路移除「单次预算保护上限」；选图器升级支持「文件夹视图 / 虚拟相册视图」双视图统一样式切换与跨视图混选
-- [x] `RuleEditorPage` 移除底部重复「保存分类规则」按钮（仅留右上角「保存」）；`openFolder` 新增 MT 管理器 `OpenFileActivity`「定位所在位置」优先直达（透传 `mediaStoreId`/`mimeType`），未安装或失败回退标准目录 Intent
-- [x] 修复搜索下拉横滑标签误收键盘（下拉内改用 `Wrap` 平铺、结果态横向条阻断冒泡）；精简搜索框占位符并补齐组合示例提示；自定义命名模板 6 个占位符改为自动换行可点选插入微胶囊
+- [x] 提升浅色模式液态玻璃通透度与光学层次：`StarfolioGlassTheme.light.glassTint` 调整为 `0x5CFFFFFF`，`LiquidGlassSurface` 默认 `blurSigma` 提升至 `20.0` 并增加镜面渐变填充（无模糊弹窗保持高不透明度回退），底栏/侧边轨未选中文字与图标提升对比度
+- [x] 新增统一圆形选择角标组件 `PhotoSelectionBadge`（`borderWidth: 1.8` 白色外描边贴合阴影最外边界；未选中为空心白边圆圈叠加半透明暗底，选中填充底色并居中白图标）
+- [x] `DuplicatesPage` 组内「建议保留」照片固定排在最左侧（含对比页同步排序），移除左上角放大按钮（保留长按对比），右上角切换为统一白边角标
+- [x] `CategoryPhotosPage` 多选角标切换为 `PhotoSelectionBadge`，统一白边外圈与选中勾标样式
 
 ## 最新验证基线
 
-- `flutter analyze`：`No issues found!`（4.1s）
-- `flutter test --no-pub`：70/70 全部通过（新增 `DuplicatesPage` 窄屏防溢出、`AlbumsPage` 搜索下拉、`RulesPage` 透明拖拽代理、`SettingsPage` 去预算上限与 `PhotoDetailPage` 顶栏精简校验）
-- APK 构建：`build/app/outputs/flutter-apk/app-debug.apk` 成功（31.7s），已覆盖安装并冷启真机 `2710407a`
+- `flutter analyze`：`No issues found!`（3.8s）
+- `flutter test --no-pub`：72/72 全部通过（含新增 `DuplicatesPage` 建议保留置左/无放大镜/统一白边角标测试及 `PhotoSelectionBadge` 外描边测试）
 
 ## 下一步建议
 
