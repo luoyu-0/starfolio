@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -64,6 +65,74 @@ void main() {
       expect(assignments['b1']?.kind, DuplicateKind.similar);
       expect(assignments['b1']?.groupId, assignments['b2']?.groupId);
       expect(assignments.containsKey('unique'), isFalse);
+    });
+
+    test('clusters 4000 photos in under 500ms and finds planted duplicates', () {
+      final rng = Random(42);
+      final candidates = <DuplicateCandidate>[
+        for (var i = 0; i < 3994; i++)
+          DuplicateCandidate(
+            photoId: 'p_$i',
+            fileHash: 'fh_$i',
+            perceptualHash:
+                '${rng.nextInt(0x10000000).toRadixString(16).padLeft(7, '0')}'
+                '${rng.nextInt(0x10000000).toRadixString(16).padLeft(7, '0')}'
+                '${rng.nextInt(0x100).toRadixString(16).padLeft(2, '0')}',
+          ),
+        // 完全相同组
+        const DuplicateCandidate(
+          photoId: 'exact_1',
+          fileHash: 'same_file_x',
+          perceptualHash: '1234567890abcdef',
+        ),
+        const DuplicateCandidate(
+          photoId: 'exact_2',
+          fileHash: 'same_file_x',
+          perceptualHash: '1234567890abcdef',
+        ),
+        // 汉明距离 5（边界相似组，跨多个 bit 段）
+        const DuplicateCandidate(
+          photoId: 'sim_1',
+          fileHash: 'sim_f1',
+          perceptualHash: 'a0b0c0d0e0f01122',
+        ),
+        const DuplicateCandidate(
+          photoId: 'sim_2',
+          fileHash: 'sim_f2',
+          perceptualHash: 'a1b1c1d1e1f01122', // 5 bits flipped
+        ),
+        // 汉明距离 6（不应归为相似）
+        const DuplicateCandidate(
+          photoId: 'far_1',
+          fileHash: 'far_f1',
+          perceptualHash: '0000000000000000',
+        ),
+        const DuplicateCandidate(
+          photoId: 'far_2',
+          fileHash: 'far_f2',
+          perceptualHash: '1111110000000000', // 6 bits flipped
+        ),
+      ];
+
+      final sw = Stopwatch()..start();
+      final result = PerceptualHash.clusterDuplicates(candidates);
+      sw.stop();
+
+      expect(result['exact_1']?.kind, DuplicateKind.exact);
+      expect(result['exact_1']?.groupId, result['exact_2']?.groupId);
+      expect(result['sim_1']?.kind, DuplicateKind.similar);
+      expect(result['sim_1']?.groupId, result['sim_2']?.groupId);
+      expect(
+        result['far_1'] == null ||
+            result['far_2'] == null ||
+            result['far_1']?.groupId != result['far_2']?.groupId,
+        isTrue,
+      );
+      expect(
+        sw.elapsedMilliseconds,
+        lessThan(500),
+        reason: '4000-photo clustering took ${sw.elapsedMilliseconds}ms',
+      );
     });
   });
 }

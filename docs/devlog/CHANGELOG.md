@@ -2,6 +2,17 @@
 
 > 按日期倒序记录每轮迭代的核心变更、验证结果与 Commit 索引。
 
+## 2026-12-31（第五轮）— 根治大相册「整理新图」卡死闪退与提升样图上限
+
+- **卡死与闪退根治（ADR-010）**：
+  - `PerceptualHash` 移除 `BigInt`，改为 32-bit 双字 + SWAR popcount + 鸽巢原理 MIH 多索引分桶（4,000 张聚类由桌面 42s 降至毫秒级），并在 `MediaScanService.rebuildDuplicateClusters` 中通过 `Isolate.run` 后台执行。
+  - `AppDatabase` 新增 `getPhotoScanIndex()` 预加载扫描索引、精简 `markMissingPhotosNotIn` 查询列、`applyDuplicateAssignments` 批量写入；扫描循环每 30 张让出事件循环。
+  - `OcrService` 增加异步串行互斥锁并对 >600KB 原图降采样至 1024px 临时文件后识别与清理，避免多并发原图 OCR 引发 Native 堆 OOM。
+  - `ClassificationPipelineNotifier._bumpDataRevision` 增加 800ms 节流（终态强制刷新）；`AssetThumbImageProvider` 补齐 `==`/`hashCode`。
+- **样图上限提升**：
+  - 新增统一常量：`maxDryRunSamples = 20`（原 5）、`maxReferenceImagesPerRule = 9`（原 3）、`maxVerifyRefImagesPerCandidate = 4`（原 2）；`DryRunPage` 实时展示 `试测中 (x/y)…`。
+- **测试与文档**：新增 4,000 张聚类性能与边界回归测试（`perceptual_hash_test.dart`），补充参考样图上限断言（`responsive_layout_test.dart`），更新 `SPEC.md`、`PROMPT_AND_PIPELINE.md`、`DECISIONS.md`、`PROGRESS.md`。
+
 ## 2026-12-31（第四轮）— 原生相册体验全面升级（Phase 0–3 + QQ 风格选图器）
 
 - **Phase 0**：将 `reference/` 加入 `.gitignore`，隔离本地外部参考资料。

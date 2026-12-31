@@ -26,7 +26,7 @@
 
 ### 3.1 分类规则（`CategoryRule`）
 
-用户自定义分类字段：`id`（UUID）、`name`、`description`、`negative_hint`、`priority`（拖拽排序，数字越小越优先）、`reference_images`（0~3 张本地参考样图路径）、`visual_anchor_summary`、`target_folder`（默认 `Pictures/Sorted/<name>`）、`color`、`enabled`、`sort_order`、`updated_at`。
+用户自定义分类字段：`id`（UUID）、`name`、`description`、`negative_hint`、`priority`（拖拽排序，数字越小越优先）、`reference_images`（0~9 张本地参考样图路径）、`visual_anchor_summary`、`target_folder`（默认 `Pictures/Sorted/<name>`）、`color`、`enabled`、`sort_order`、`updated_at`。
 
 ### 3.2 系统内置不可删除兜底类（`is_system = true`）
 

@@ -417,5 +417,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('请输入分类名称'), findsOneWidget);
     expect(find.text('请填写判定标准描述'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('进阶选项（参考样图、排除边界、目标目录）'));
+    await tester.tap(find.text('进阶选项（参考样图、排除边界、目标目录）'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('0~${AppDefaults.maxReferenceImagesPerRule} 张'),
+      findsOneWidget,
+    );
   });
 }

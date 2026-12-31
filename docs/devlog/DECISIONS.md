@@ -70,3 +70,13 @@
   - **QQ 风格全屏选图器**：显式传入 `OrderOption(createDate DESC, updateDate DESC)` 保证最新照片置顶；顶部居中「最近照片 ⌄」下拉面板支持封面/数量展示与无缝切相册；右上角编号勾选与左下角/点图大图预览分离。
   - **Drift v3 与离线多维检索**：`categories` 增加 `pinned` 与 `cover_media_store_id`（严格保持数据库仅 3 个系统兜底类，「全部照片」仅作虚拟视图标识 `__all__`）；新增纯 Dart `SearchQueryParser` 离线解析中文时间词与媒体/方向维度。
 - **状态**：已采纳并由 `search_query_parser_test.dart`、`database_fts_test.dart`、`responsive_layout_test.dart` 守护。
+
+## ADR-010：大相册去重聚类多索引分桶（MIH）、OCR 串行降采样与样图上限提升
+
+- **背景**：真机 3,760 张相册点击「整理新图」后卡死并闪退。定位发现两处核心瓶颈：① `PerceptualHash.clusterDuplicates` 采用 O(n²) 双重循环 + `BigInt.tryParse` 与 64 轮移位（桌面单测 4,000 张耗时高达 **42 秒**，手机端直接触发 ANR/OOM）；② 扫描自动衔接分类时，3 个并发 worker 同时将原图直接送入同一个 ML Kit `TextRecognizer`，诱发 Native 堆峰值 OOM；此外存在逐张查库、`markMissingPhotosNotIn` 全列读 `ocr_text`、每完成 1 张即全局刷新 UI 及 `AssetThumbImageProvider` 缺 `==`/`hashCode` 问题。
+- **决策**：
+  - `PerceptualHash` 全程改用 32-bit 双字整数 + SWAR popcount（零 `BigInt` 分配），并对 `1 <= maxHamming <= 8` 使用鸽巢原理多索引分桶（`bands = maxHamming + 1`），且将聚类迁入 `Isolate.run` 后台执行。
+  - `AppDatabase` 新增轻量 `getPhotoScanIndex()` 预加载索引、`markMissingPhotosNotIn` 仅查两列、`applyDuplicateAssignments` 改 `batch` 写入；扫描循环每 30 张让出事件循环。
+  - `OcrService` 内置异步串行互斥锁，并对 >600KB 原图降采样至 1024px JPEG 临时文件供 ML Kit 识别（`finally` 清理）；`ClassificationPipelineNotifier._bumpDataRevision` 增加 800ms 节流（终态强制刷新）；`AssetThumbImageProvider` 补齐 `==`/`hashCode`。
+  - 统一抽出上限常量：`maxDryRunSamples = 20`、`maxReferenceImagesPerRule = 9`、`maxVerifyRefImagesPerCandidate = 4`，并给 Dry-Run 补齐实时进度显示。
+- **状态**：已采纳并由 `perceptual_hash_test.dart`（4,000 张 <500ms）与 `responsive_layout_test.dart` 守护。

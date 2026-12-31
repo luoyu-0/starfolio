@@ -8,23 +8,21 @@
 - **Milestone 2 + 双色液态玻璃 UX 重构 + 去重虚拟相册**：已完成。
 - **真机反馈精修（稳定性/性能根治 + 专属图标 + 缝隙补齐）**：已完成。
 - **百炼模型升级与导航精简（移除「待审」Tab）**：已完成。
-- **原生相册体验全面升级（Phase 0–3 + QQ 风格选图器）**：**已完成并覆盖安装真机**。
+- **原生相册体验全面升级（Phase 0–3 + QQ 风格选图器）**：已完成。
+- **大相册「整理新图」卡死闪退根治 + 样图上限提升**：**已完成并重新出包**。
 
 ## 本轮完成清单
 
-- [x] Phase 0：将 `reference/` 加入 `.gitignore`，隔离外部参考资料
-- [x] Drift v2 → v3 平滑升级：`categories` 新增 `pinned` / `cover_media_store_id`；新增 `getAllIndexedPhotos`、`getTopTags`、`searchPhotosAdvanced`（保留仅 3 个系统兜底类红线，「全部照片」仅作虚拟视图 `__all__`）
-- [x] Phase 1：`AssetThumbImageProvider` 接入 Flutter `imageCache`（6 并发 LIFO 可视区优先 + LRU 260 条字节缓存）；Kotlin 新增 `sharePhoto` 原生 `Intent.ACTION_SEND`；`PhotoDetailPage` 升级为全屏沉浸式大图浏览器（`PageView` 左右切图、双击/双指缩放自动锁翻页、下拉返回、上滑液态玻璃 AI 详情抽屉、分享/改分类/物理整理/重跑 AI/删除）
-- [x] QQ 风格全屏选图器（`GalleryPickerPage`）：`FilterOptionGroup` 显式最新时间置顶、顶部居中「最近照片 ⌄」相册下拉切换（含封面与数量）、右上角编号勾选与全屏大图预览勾选
-- [x] Phase 2：首页新增「全部照片」入口与长按置顶相册；`CategoryPhotosPage` 升级按月时间轴分组、右侧快速滚动条（含月份气泡）、排序与快捷筛选胶囊、全选/全选本月、底部悬浮批处理栏（改分类/物理整理/删除）与自定义封面选择
-- [x] Phase 3：新增 `SearchQueryParser` 离线解析中文时间词与媒体/方向维度、搜索历史（最多 10 条）与高频标签联想；`DuplicatesPage` 新增底部预计释放空间汇总与全屏清晰度对比页
+- [x] 根治 3,760 张相册「整理新图」主线程卡死：重写 `PerceptualHash`（32-bit SWAR popcount + 鸽巢原理 MIH 多索引分桶，零 `BigInt` 分配），桌面 4,000 张聚类从 **42s** 降至 `<500ms` 并迁入 `Isolate.run` 后台执行
+- [x] 优化扫描与 UI 刷新性能：`AppDatabase.getPhotoScanIndex()` 单条 SQL 预加载、`markMissingPhotosNotIn` 精简列、`applyDuplicateAssignments` 批量写、每 30 张让出事件循环、流水线 `_bumpDataRevision` 800ms 节流、`AssetThumbImageProvider` 补齐 `==`/`hashCode`
+- [x] 根治并发 OCR OOM：`OcrService` 内置异步串行互斥锁 + >600KB 原图降采样至 1024px 临时文件识别后清理
+- [x] 提升试测与参考样图上限：效果试测 `5 → 20` 张（带实时进度），分类规则参考样图 `3 → 9` 张，低置信度二次复判每候选类 `2 → 4` 张
 
 ## 最新验证基线
 
-- `dart run build_runner build`：通过（Drift v3 生成成功）
-- `flutter analyze`：`No issues found!`（8.0s）
-- `flutter test --no-pub`：42/42 全部通过（含 `search_query_parser_test.dart`、Drift v3 测试、3 Tab/沉浸看图/时间轴 4 视口测试）
-- APK 构建：`build/app/outputs/flutter-apk/app-debug.apk` 成功（43.7s），已覆盖安装真机并验证进程存活
+- `flutter analyze`：`No issues found!`（4.9s）
+- `flutter test --no-pub`：43/43 全部通过（4,000 张 dHash 聚类从 **42s** 降至 `<500ms` 绿灯通过）
+- APK 构建：`build/app/outputs/flutter-apk/app-debug.apk` 成功（36.0s）
 
 ## 下一步建议
 
