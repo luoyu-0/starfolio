@@ -200,7 +200,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                                           : album.name;
                                   final ok = await ref
                                       .read(nativeFileOpsServiceProvider)
-                                      .openFolder(pathToOpen);
+                                      .openFolder(
+                                        pathToOpen,
+                                        mediaStoreId: album.sampleMediaStoreId,
+                                      );
                                   if (!ok) {
                                     await Clipboard.setData(
                                       ClipboardData(text: pathToOpen),

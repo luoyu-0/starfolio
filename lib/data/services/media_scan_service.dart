@@ -19,12 +19,14 @@ class AlbumFolderInfo {
     required this.name,
     required this.assetCount,
     this.relativePath = '',
+    this.sampleMediaStoreId = '',
   });
 
   final String id;
   final String name;
   final int assetCount;
   final String relativePath;
+  final String sampleMediaStoreId;
 }
 
 class MediaScanSummary {
@@ -77,15 +79,18 @@ class MediaScanService {
       final count = await path.assetCountAsync;
       if (count <= 0) continue;
       String relativePath = '';
+      String sampleMediaStoreId = '';
       try {
         final first = await path.getAssetListPaged(page: 0, size: 1);
         if (first.isNotEmpty) {
+          sampleMediaStoreId = first.first.id;
           relativePath = (first.first.relativePath ?? '')
               .replaceAll('\\', '/')
               .replaceAll(RegExp(r'/+$'), '');
         }
       } catch (_) {
         relativePath = '';
+        sampleMediaStoreId = '';
       }
       result.add(
         AlbumFolderInfo(
@@ -93,6 +98,7 @@ class MediaScanService {
           name: path.name,
           assetCount: count,
           relativePath: relativePath,
+          sampleMediaStoreId: sampleMediaStoreId,
         ),
       );
     }

@@ -15,6 +15,9 @@
   - 全链路移除「单次预算保护上限」（`SettingsPage`、`ClassificationPipelineNotifier`、`BackgroundSyncService`、`SettingsRepository`、`AppDefaults`、`AlbumsPage`）。
 - **选图器双视图**：`GalleryPickerPage` 新增「文件夹 / 虚拟相册」双视图统一样式切换（支持 `全部照片`、自定义分类及系统兜底分类），分页按 `AssetEntity.fromId` 懒加载并支持跨视图混选。
 - **详情抽屉 Tag 轻透微胶囊重设计**：`_PhotoMetaSheet` 移除方角深灰边框，改用呼应分类色 `catColor` 的全圆角微胶囊（浅色 8% / 深色 16% 底色 + 0.8px 细描边 + 柔和 `#` 前缀），保持原有紧凑尺寸。
+- **规则编辑页精简与 MT 管理器「定位所在位置」直达**：
+  - `RuleEditorPage` 移除底部重复的「保存分类规则」按钮，仅保留右上角「保存」。
+  - `FileOpsHandler.openFolder`、`NativeFileOpsService`、`MediaScanService`、`PhotoDetailPage` 与 `SettingsPage` 协同透传 `mediaStoreId`/`mimeType`，优先调用 MT 管理器显式组件 `OpenFileActivity`（支持 `bin.mt.plus` 与 `bin.mt.plus.canary`）定位文件所在目录；未安装或失败时无缝回退标准目录 Intent（`<queries>` 同步补充包名）。
 
 ## 2026-12-31（第九轮）— 全仓审计 P0/P1 根治、底栏红屏/键盘卡顿修复与相册内页精修
 

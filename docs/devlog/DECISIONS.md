@@ -131,4 +131,5 @@
   - **搜索下拉与滑条热区**：快捷维度与高频标签仅在搜索框聚焦时以下拉卡片展现；滑条手势严格收敛在右侧滑块胶囊本身，避免吞没上下网格滚动与点击。
   - **规则透明拖拽与选图器双视图**：拖拽 `proxyDecorator` 采用 `MaterialType.transparency`；选图器保持文件夹视图默认入口，增加同构「虚拟相册」视图并共享勾选列表。
   - **精简死需求**：全链路移除「单次预算保护上限」。
+  - **MT 管理器定位优先策略**：MT 管理器（`bin.mt.plus` / `bin.mt.plus.canary`）未注册目录查看 Intent，但导出接收单张媒体 `content://` URI 的 `OpenFileActivity`（「定位所在位置」）；因此 `openFolder` 在具备 `mediaStoreId` 时优先显式唤起该组件，未安装或失败时无缝回退标准目录 Intent（不针对小米文件管理加私有直达分支）。
 - **状态**：已采纳并由 `responsive_layout_test.dart` 与真机装包实测守护。

@@ -380,11 +380,18 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
     );
   }
 
-  Future<void> _openFolder(String folderPath) async {
+  Future<void> _openFolder(
+    String folderPath, {
+    String? mediaStoreId,
+    String? mimeType,
+  }) async {
     final trimmed = folderPath.trim();
     if (trimmed.isEmpty) return;
-    final ok =
-        await ref.read(nativeFileOpsServiceProvider).openFolder(trimmed);
+    final ok = await ref.read(nativeFileOpsServiceProvider).openFolder(
+          trimmed,
+          mediaStoreId: mediaStoreId,
+          mimeType: mimeType,
+        );
     if (!mounted || ok) return;
     await Clipboard.setData(ClipboardData(text: trimmed));
     if (!mounted) return;
@@ -412,7 +419,11 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
           Navigator.of(ctx).pop();
           _addCurrentToCharacterGlossary();
         },
-        onOpenFolder: () => _openFolder(photo.relativePath),
+        onOpenFolder: () => _openFolder(
+          photo.relativePath,
+          mediaStoreId: photo.mediaStoreId,
+          mimeType: photo.mimeType,
+        ),
       ),
     );
   }

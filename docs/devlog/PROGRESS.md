@@ -24,12 +24,13 @@
 - [x] 修复「重复与相似」卡片头部窄屏溢出（`Wrap` + `Expanded` + 紧凑「忽略此组」）；收紧 `CategoryPhotosPage` 右侧滑条热区至滑块本体（日期气泡 `IgnorePointer`）
 - [x] `RulesPage` 拖拽 `proxyDecorator` 改用完全透明 `Material` 去除方角白底遮挡；`PhotoDetailPage` 顶部栏去除与底部/抽屉重复的「记入角色词典」「详情」按钮，并将详情抽屉 Tag 重设计为呼应分类色的轻透微胶囊（带柔和 `#` 前缀）
 - [x] 全链路移除「单次预算保护上限」；选图器升级支持「文件夹视图 / 虚拟相册视图」双视图统一样式切换与跨视图混选
+- [x] `RuleEditorPage` 移除底部重复「保存分类规则」按钮（仅留右上角「保存」）；`openFolder` 新增 MT 管理器 `OpenFileActivity`「定位所在位置」优先直达（透传 `mediaStoreId`/`mimeType`），未安装或失败回退标准目录 Intent
 
 ## 最新验证基线
 
 - `flutter analyze`：`No issues found!`（4.1s）
 - `flutter test --no-pub`：70/70 全部通过（新增 `DuplicatesPage` 窄屏防溢出、`AlbumsPage` 搜索下拉、`RulesPage` 透明拖拽代理、`SettingsPage` 去预算上限与 `PhotoDetailPage` 顶栏精简校验）
-- APK 构建：`build/app/outputs/flutter-apk/app-debug.apk` 成功（33.1s），已覆盖安装并冷启真机 `2710407a`
+- APK 构建：`build/app/outputs/flutter-apk/app-debug.apk` 成功（40.4s），已覆盖安装并冷启真机 `2710407a`
 
 ## 下一步建议
 

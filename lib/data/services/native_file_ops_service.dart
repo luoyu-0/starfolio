@@ -156,12 +156,22 @@ class NativeFileOpsService {
     }
   }
 
-  /// 调用系统文件管理器跳转到指定文件夹路径。
-  Future<bool> openFolder(String folderPath) async {
+  /// 调用系统文件管理器跳转到指定文件夹路径；若传入 mediaStoreId，优先尝试 MT 管理器定位文件所在位置。
+  Future<bool> openFolder(
+    String folderPath, {
+    String? mediaStoreId,
+    String? mimeType,
+  }) async {
     try {
       return await _channel.invokeMethod<bool>(
             'openFolder',
-            {'folderPath': folderPath.trim()},
+            {
+              'folderPath': folderPath.trim(),
+              if (mediaStoreId != null && mediaStoreId.trim().isNotEmpty)
+                'mediaStoreId': mediaStoreId.trim(),
+              if (mimeType != null && mimeType.trim().isNotEmpty)
+                'mimeType': mimeType.trim(),
+            },
           ) ??
           false;
     } catch (_) {

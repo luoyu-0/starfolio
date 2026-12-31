@@ -2,6 +2,7 @@ package com.starfolio.album
 
 import android.app.Activity
 import android.content.ClipData
+import android.content.ComponentName
 import android.content.ContentUris
 import android.content.Intent
 import android.media.MediaScannerConnection
@@ -67,7 +68,9 @@ class FileOpsHandler(
             }
             "openFolder" -> {
                 val folderPath = call.argument<String>("folderPath") ?: ""
-                result.success(openFolder(folderPath))
+                val mediaStoreId = call.argument<String>("mediaStoreId") ?: ""
+                val mimeType = call.argument<String>("mimeType") ?: "image/*"
+                result.success(openFolder(folderPath, mediaStoreId, mimeType))
             }
             else -> result.notImplemented()
         }
@@ -328,7 +331,38 @@ class FileOpsHandler(
         }
     }
 
-    private fun openFolder(rawPath: String): Boolean {
+    private fun openFolder(
+        rawPath: String,
+        mediaStoreId: String = "",
+        mimeType: String = "image/*",
+    ): Boolean {
+        // 优先尝试 MT 管理器「定位所在位置」能力（传入单张媒体 URI 直接高亮定位到文件所在目录）。
+        val numericId = mediaStoreId.trim().toLongOrNull()
+        if (numericId != null && numericId > 0) {
+            val mediaUri = ContentUris.withAppendedId(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                numericId,
+            )
+            val safeMime = mimeType.trim().takeIf { it.startsWith("image/") } ?: "image/*"
+            for (pkg in listOf("bin.mt.plus", "bin.mt.plus.canary")) {
+                val mtIntent = Intent(Intent.ACTION_VIEW).apply {
+                    component = ComponentName(pkg, "$pkg.OpenFileActivity")
+                    setDataAndType(mediaUri, safeMime)
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                }
+                try {
+                    if (mtIntent.resolveActivity(activity.packageManager) != null) {
+                        activity.startActivity(mtIntent)
+                        return true
+                    }
+                } catch (_: Exception) {
+                    // 未安装或系统拦截时无缝回退至标准目录 Intent
+                }
+            }
+        }
+
         val root = Environment.getExternalStorageDirectory().absolutePath.trimEnd('/')
         var cleaned = rawPath.trim().replace('\\', '/')
         if (cleaned.startsWith(root)) {
