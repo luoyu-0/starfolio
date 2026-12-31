@@ -13,7 +13,7 @@ class PrivacyCheckResult {
 /// 本地隐私拦截守卫：在上传云端视觉模型前对 OCR 文本执行离线正则与校验位检测。
 abstract final class PrivacyGuard {
   static final RegExp _idCardRegex = RegExp(
-    r'(?<!\d)(\d{17}[\dXx])(?!\d)',
+    r'(?<!\d)(?:\d[ \-]?){17}[\dXx](?!\d)',
   );
 
   static final RegExp _bankCardCandidateRegex = RegExp(
@@ -35,9 +35,10 @@ abstract final class PrivacyGuard {
 
     final reasons = <String>{};
 
-    // 1. 中国大陆 18 位身份证号（GB 11643 加权校验）
+    // 1. 中国大陆 18 位身份证号（兼容 OCR 空格/短横线分隔 + GB 11643 加权校验）
     for (final match in _idCardRegex.allMatches(text)) {
-      final candidate = match.group(1)!.toUpperCase();
+      final candidate =
+          match.group(0)!.replaceAll(RegExp(r'[\s\-]'), '').toUpperCase();
       if (_isValidChineseIdCard(candidate)) {
         reasons.add('疑似身份证号');
         break;

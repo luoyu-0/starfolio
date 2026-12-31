@@ -31,6 +31,7 @@ class FileOpOutcome {
     required this.srcPath,
     this.dstPath,
     this.originalMtime,
+    this.newMediaStoreId,
     this.error,
   });
 
@@ -39,6 +40,7 @@ class FileOpOutcome {
   final String srcPath;
   final String? dstPath;
   final int? originalMtime;
+  final String? newMediaStoreId;
   final String? error;
 }
 
@@ -47,12 +49,14 @@ class RevertOpOutcome {
     required this.ledgerId,
     required this.ok,
     this.restoredPath,
+    this.newMediaStoreId,
     this.error,
   });
 
   final String ledgerId;
   final bool ok;
   final String? restoredPath;
+  final String? newMediaStoreId;
   final String? error;
 }
 
@@ -104,6 +108,7 @@ class NativeFileOpsService {
         srcPath: map['srcPath']?.toString() ?? '',
         dstPath: map['dstPath']?.toString(),
         originalMtime: (map['originalMtime'] as num?)?.toInt(),
+        newMediaStoreId: map['newMediaStoreId']?.toString(),
         error: map['error']?.toString(),
       );
     }).toList(growable: false);
@@ -123,6 +128,7 @@ class NativeFileOpsService {
         ledgerId: map['ledgerId']?.toString() ?? '',
         ok: map['ok'] == true,
         restoredPath: map['restoredPath']?.toString(),
+        newMediaStoreId: map['newMediaStoreId']?.toString(),
         error: map['error']?.toString(),
       );
     }).toList(growable: false);

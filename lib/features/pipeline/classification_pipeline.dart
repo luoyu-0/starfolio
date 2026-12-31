@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -135,6 +136,8 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
 
   @override
   void dispose() {
+    _generation++;
+    _cancelToken?.cancel('流水线已销毁');
     _revisionThrottleTimer?.cancel();
     super.dispose();
   }
@@ -416,8 +419,13 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
             continue;
           }
 
-          // 2. 本地离线中文 OCR + 隐私硬拦截。
-          final ocrText = await _ocr.recognizeFile(file);
+          // 2. 本地离线中文 OCR + 隐私硬拦截（开启拦截时 OCR 异常走 fail-closed 保守跳过上传）。
+          final String ocrText;
+          if (settings.privacyFilterEnabled) {
+            ocrText = await _ocr.recognizeFileStrict(file);
+          } else {
+            ocrText = await _ocr.recognizeFile(file);
+          }
           if (gen != _generation || cancelToken.isCancelled) return;
 
           if (settings.privacyFilterEnabled) {
@@ -545,12 +553,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
             }
           }
 
-          await _ref.read(settingsProvider.notifier).addTokenUsage(
-                promptTokens: totalPromptTok,
-                completionTokens: totalCompletionTok,
-                model: usedModel,
-                overrideCostCny: deltaCost,
-              );
+          // 分模型用量已在 _classifyAndMaybeVerify 内按首轮与复判分别累加，此处仅更新会话显示。
 
           state = state.copyWith(
             processedCount: state.processedCount + 1,
@@ -725,6 +728,13 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
     );
     var usedModel = completion.modelName;
 
+    await _ref.read(settingsProvider.notifier).addTokenUsage(
+          promptTokens: completion.promptTokens,
+          completionTokens: completion.completionTokens,
+          model: completion.modelName,
+          overrideCostCny: primaryCost,
+        );
+
     await _traceLogger.logAiCall(
       enabled: settings.aiDiagnosticLogEnabled,
       stage: primaryStage,
@@ -814,6 +824,12 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
             completionTokens: verified.completionTokens,
             model: verified.modelName,
           );
+          await _ref.read(settingsProvider.notifier).addTokenUsage(
+                promptTokens: verified.promptTokens,
+                completionTokens: verified.completionTokens,
+                model: verified.modelName,
+                overrideCostCny: verifyCost,
+              );
           totalPromptTok += verified.promptTokens;
           totalCompletionTok += verified.completionTokens;
           totalCostCny += verifyCost;
@@ -933,10 +949,11 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
     state = const PipelineState();
   }
 
-  /// 效果试测（Dry-Run）：不写入正式数据库。
+  /// 效果试测（Dry-Run）：不写入正式数据库，支持外部 `CancelToken` 在退出页面时中止。
   Future<List<DryRunResult>> runDryRun(
     List<AssetEntity> samples, {
     void Function(int done, int total)? onProgress,
+    CancelToken? cancelToken,
   }) async {
     final settings = _settings;
     if (!settings.hasApiKey) {
@@ -959,6 +976,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
     final results = <DryRunResult>[];
 
     for (final asset in samples) {
+      if (cancelToken?.isCancelled == true) break;
       final fileName = asset.title?.trim().isNotEmpty == true
           ? asset.title!.trim()
           : '${asset.id}.jpg';
@@ -1026,6 +1044,8 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
           systemPrompt: systemPrompt,
           primaryStage: 'dry_run',
           verifyStage: 'dry_run_verify',
+          cancelToken: cancelToken,
+          shouldAbort: () => cancelToken?.isCancelled == true,
         );
         if (outcome == null) {
           continue;
@@ -1045,13 +1065,6 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
           dateTaken: asset.createDateTime,
           dateModified: asset.modifiedDateTime,
         );
-
-        await _ref.read(settingsProvider.notifier).addTokenUsage(
-              promptTokens: outcome.totalPromptTokens,
-              completionTokens: outcome.totalCompletionTokens,
-              model: outcome.usedModel,
-              overrideCostCny: outcome.totalCostCny,
-            );
 
         results.add(
           DryRunResult(
@@ -1120,7 +1133,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
         : settings.primaryModel;
     final sw = Stopwatch()..start();
     try {
-      final summary = await _api.extractVisualAnchorSummary(
+      final anchorResult = await _api.extractVisualAnchorSummary(
         baseUrl: settings.baseUrl,
         apiKey: settings.apiKey,
         model: anchorModel,
@@ -1129,17 +1142,31 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
         referenceImages: compressed,
       );
       sw.stop();
+      final anchorCost = AppSettings.estimateCostCny(
+        promptTokens: anchorResult.promptTokens,
+        completionTokens: anchorResult.completionTokens,
+        model: anchorResult.modelName,
+      );
+      await _ref.read(settingsProvider.notifier).addTokenUsage(
+            promptTokens: anchorResult.promptTokens,
+            completionTokens: anchorResult.completionTokens,
+            model: anchorResult.modelName,
+            overrideCostCny: anchorCost,
+          );
       await _traceLogger.logAiCall(
         enabled: settings.aiDiagnosticLogEnabled,
         stage: 'extract_anchor',
-        model: anchorModel,
+        model: anchorResult.modelName,
         photoName: categoryName,
         imageMaxSide: AppDefaults.verifyMaxSidePx,
         userPrompt: '分类：$categoryName\n说明：$description\n样图数：${compressed.length}',
-        rawResponse: summary,
+        rawResponse: anchorResult.content,
+        promptTokens: anchorResult.promptTokens,
+        completionTokens: anchorResult.completionTokens,
+        estimatedCostCny: anchorCost,
         latencyMs: sw.elapsedMilliseconds,
       );
-      return summary;
+      return anchorResult.content;
     } catch (e) {
       sw.stop();
       await _traceLogger.logAiCall(
@@ -1255,6 +1282,17 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
 
   static List<String> _decodeTags(String raw) {
     if (raw.isEmpty) return const [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return decoded
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .toList(growable: false);
+      }
+    } catch (_) {
+      // 兼容旧格式兜底
+    }
     return raw
         .replaceAll('[', '')
         .replaceAll(']', '')

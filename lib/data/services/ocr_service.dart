@@ -21,7 +21,12 @@ class OcrService {
   }
 
   Future<String> recognizeFile(File file) {
-    return _runSerialized(() => _recognizeFileInternal(file));
+    return _runSerialized(() => _recognizeFileInternal(file, throwOnError: false));
+  }
+
+  /// 严格模式 OCR：识别异常时抛出错误，供隐私硬拦截开启时执行 fail-closed 保护。
+  Future<String> recognizeFileStrict(File file) {
+    return _runSerialized(() => _recognizeFileInternal(file, throwOnError: true));
   }
 
   Future<T> _runSerialized<T>(Future<T> Function() action) {
@@ -31,7 +36,10 @@ class OcrService {
     return next;
   }
 
-  Future<String> _recognizeFileInternal(File file) async {
+  Future<String> _recognizeFileInternal(
+    File file, {
+    required bool throwOnError,
+  }) async {
     if (!await file.exists()) return '';
     File? tempFile;
     try {
@@ -61,7 +69,8 @@ class OcrService {
       final recognized = await _ensureRecognizer().processImage(inputImage);
       return recognized.text.trim();
     } catch (_) {
-      // 单图 OCR 失败时降级为空文本，避免阻断分类流水线。
+      if (throwOnError) rethrow;
+      // 非严格模式单图 OCR 失败时降级为空文本，避免阻断非敏感场景。
       return '';
     } finally {
       if (tempFile != null) {

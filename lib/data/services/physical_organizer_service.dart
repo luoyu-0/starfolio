@@ -87,9 +87,17 @@ class PhysicalOrganizerService {
       final cat = categoryMap[photo.categoryId ?? ''];
       final catName = cat?.name ?? SystemCategories.uncategorizedName;
       final srcDir = p.dirname(srcPath);
-      final targetRelFolder = (cat?.targetFolder.trim().isNotEmpty == true)
+      final rawTargetRel = (cat?.targetFolder.trim().isNotEmpty == true)
           ? cat!.targetFolder.trim()
           : '${AppDefaults.defaultTargetFolderRoot}/$catName';
+      final safeSegments = rawTargetRel
+          .replaceAll('\\', '/')
+          .split('/')
+          .where((s) => s.isNotEmpty && s != '.' && s != '..')
+          .toList(growable: false);
+      final targetRelFolder = safeSegments.isEmpty
+          ? '${AppDefaults.defaultTargetFolderRoot}/$catName'
+          : safeSegments.join('/');
       final dstDir = actionType == PhysicalActionType.rename
           ? srcDir
           : p.join(storageRoot, targetRelFolder);
@@ -162,6 +170,7 @@ class PhysicalOrganizerService {
         newPath: outcome.dstPath!,
         newRelativePath: newRelative,
         newDisplayName: p.basename(outcome.dstPath!),
+        newMediaStoreId: outcome.newMediaStoreId,
       );
     }
 
@@ -217,6 +226,7 @@ class PhysicalOrganizerService {
           newPath: restoredPath,
           newRelativePath: _toRelativePath(restoredPath, storageRoot),
           newDisplayName: p.basename(restoredPath),
+          newMediaStoreId: outcome.newMediaStoreId,
         );
       }
     }

@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:photo_manager/photo_manager.dart';
@@ -22,6 +23,13 @@ class _DryRunPageState extends ConsumerState<DryRunPage> {
   bool _running = false;
   int _doneCount = 0;
   String? _error;
+  CancelToken? _cancelToken;
+
+  @override
+  void dispose() {
+    _cancelToken?.cancel('离开效果试测页面');
+    super.dispose();
+  }
 
   Future<void> _pickSamples() async {
     final picked = await showGalleryAssetPicker(
@@ -45,11 +53,15 @@ class _DryRunPageState extends ConsumerState<DryRunPage> {
       _doneCount = 0;
       _error = null;
     });
+    _cancelToken?.cancel('重新发起试测');
+    final token = CancelToken();
+    _cancelToken = token;
     try {
       final results = await ref
           .read(classificationPipelineProvider.notifier)
           .runDryRun(
             _samples,
+            cancelToken: token,
             onProgress: (done, _) {
               if (!mounted) return;
               setState(() => _doneCount = done);

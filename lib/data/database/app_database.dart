@@ -1026,18 +1026,55 @@ class AppDatabase extends _$AppDatabase {
     );
   }
 
+  /// 将单张照片安全退回「待归类」并置为 pending，供 AI 重新分类拾取（修复 P0-3）。
+  Future<void> requeuePhotoForAi(String photoId) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await transaction(() async {
+      await (update(photos)..where((t) => t.id.equals(photoId))).write(
+        PhotosCompanion(
+          status: const Value(PhotoStatus.pending),
+          errorMessage: const Value(null),
+          updatedAt: Value(now),
+        ),
+      );
+      await into(classifications).insertOnConflictUpdate(
+        ClassificationsCompanion.insert(
+          photoId: photoId,
+          categoryId: SystemCategories.uncategorized,
+          confidence: const Value(0.0),
+          secondaryCategoryId: const Value(null),
+          suggestedName: const Value(''),
+          reason: const Value('等待重新 AI 分类'),
+          tagsJson: const Value('[]'),
+          isManualOverride: const Value(false),
+          ruleSetHash: const Value(''),
+          modelName: const Value(''),
+          promptTokens: const Value(0),
+          completionTokens: const Value(0),
+          updatedAt: now,
+        ),
+      );
+      await _syncFtsForPhoto(photoId);
+    });
+  }
+
   Future<void> updatePhotoLocationAfterPhysicalOp({
     required String photoId,
     required String newPath,
     required String newRelativePath,
     required String newDisplayName,
+    String? newMediaStoreId,
   }) async {
+    final trimmedMediaId = newMediaStoreId?.trim() ?? '';
     await transaction(() async {
       await (update(photos)..where((t) => t.id.equals(photoId))).write(
         PhotosCompanion(
           contentUri: Value(newPath),
           relativePath: Value(newRelativePath),
           displayName: Value(newDisplayName),
+          mediaStoreId: trimmedMediaId.isNotEmpty
+              ? Value(trimmedMediaId)
+              : const Value.absent(),
           updatedAt: Value(DateTime.now().millisecondsSinceEpoch),
         ),
       );

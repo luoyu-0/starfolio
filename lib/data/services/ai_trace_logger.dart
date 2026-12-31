@@ -43,6 +43,13 @@ class AiTraceLogger {
 
   final Future<Directory> Function() _directoryProvider;
   final int maxEntries;
+  Future<void> _writeLock = Future<void>.value();
+
+  Future<void> _runSerialized(Future<void> Function() op) {
+    final next = _writeLock.catchError((_) {}).then((_) => op());
+    _writeLock = next.then((_) {}, onError: (_) {});
+    return next;
+  }
 
   /// 脱敏文本：打码潜在 API Key 与内联图片 Base64。
   static String sanitizeText(String input) {
@@ -92,51 +99,53 @@ class AiTraceLogger {
     String? error,
   }) async {
     if (!enabled) return;
-    try {
-      final file = await _resolveLogFile();
-      final existingLines = await _readLinesSafe(file);
-      final hasSystemPrompt = ruleSetHash.isNotEmpty &&
-          _containsSystemPromptHash(existingLines, ruleSetHash);
+    await _runSerialized(() async {
+      try {
+        final file = await _resolveLogFile();
+        final existingLines = await _readLinesSafe(file);
+        final hasSystemPrompt = ruleSetHash.isNotEmpty &&
+            _containsSystemPromptHash(existingLines, ruleSetHash);
 
-      final record = <String, dynamic>{
-        'ts': DateTime.now().toIso8601String(),
-        'stage': stage,
-        'model': sanitizeText(model),
-        if (photoName.isNotEmpty) 'photo_name': sanitizeText(photoName),
-        if (sourceAlbum.isNotEmpty) 'source_album': sanitizeText(sourceAlbum),
-        'image_bytes': ?imageBytes,
-        'image_max_side': ?imageMaxSide,
-        if (ruleSetHash.isNotEmpty) 'rule_set_hash': ruleSetHash,
-        if (systemPrompt.isNotEmpty)
-          if (hasSystemPrompt)
-            'system_prompt_ref': ruleSetHash
-          else
-            'system_prompt': sanitizeText(systemPrompt),
-        if (userPrompt.isNotEmpty) 'user_prompt': sanitizeText(userPrompt),
-        if (verifyTriggerReason != null && verifyTriggerReason.isNotEmpty)
-          'verify_trigger_reason': verifyTriggerReason,
-        if (verifyCandidates.isNotEmpty) 'verify_candidates': verifyCandidates,
-        if (rawResponse != null) 'raw_response': sanitizeText(rawResponse),
-        if (parsed != null)
-          'parsed': {
-            'category_id': parsed.categoryId,
-            'confidence': parsed.confidence,
-            'secondary_category_id': parsed.secondaryCategoryId,
-            'suggested_name': sanitizeText(parsed.suggestedName),
-            'reason': sanitizeText(parsed.reason),
-            'tags': parsed.tags.map(sanitizeText).toList(growable: false),
-          },
-        'prompt_tokens': promptTokens,
-        'completion_tokens': completionTokens,
-        'estimated_cost_cny': double.parse(estimatedCostCny.toStringAsFixed(6)),
-        'latency_ms': latencyMs,
-        if (error != null && error.isNotEmpty) 'error': sanitizeText(error),
-      };
+        final record = <String, dynamic>{
+          'ts': DateTime.now().toIso8601String(),
+          'stage': stage,
+          'model': sanitizeText(model),
+          if (photoName.isNotEmpty) 'photo_name': sanitizeText(photoName),
+          if (sourceAlbum.isNotEmpty) 'source_album': sanitizeText(sourceAlbum),
+          'image_bytes': ?imageBytes,
+          'image_max_side': ?imageMaxSide,
+          if (ruleSetHash.isNotEmpty) 'rule_set_hash': ruleSetHash,
+          if (systemPrompt.isNotEmpty)
+            if (hasSystemPrompt)
+              'system_prompt_ref': ruleSetHash
+            else
+              'system_prompt': sanitizeText(systemPrompt),
+          if (userPrompt.isNotEmpty) 'user_prompt': sanitizeText(userPrompt),
+          if (verifyTriggerReason != null && verifyTriggerReason.isNotEmpty)
+            'verify_trigger_reason': verifyTriggerReason,
+          if (verifyCandidates.isNotEmpty) 'verify_candidates': verifyCandidates,
+          if (rawResponse != null) 'raw_response': sanitizeText(rawResponse),
+          if (parsed != null)
+            'parsed': {
+              'category_id': parsed.categoryId,
+              'confidence': parsed.confidence,
+              'secondary_category_id': parsed.secondaryCategoryId,
+              'suggested_name': sanitizeText(parsed.suggestedName),
+              'reason': sanitizeText(parsed.reason),
+              'tags': parsed.tags.map(sanitizeText).toList(growable: false),
+            },
+          'prompt_tokens': promptTokens,
+          'completion_tokens': completionTokens,
+          'estimated_cost_cny': double.parse(estimatedCostCny.toStringAsFixed(6)),
+          'latency_ms': latencyMs,
+          if (error != null && error.isNotEmpty) 'error': sanitizeText(error),
+        };
 
-      await _appendWithRotation(file, existingLines, jsonEncode(record));
-    } catch (_) {
-      // 诊断日志异常绝不中断主分类流程。
-    }
+        await _appendWithRotation(file, existingLines, jsonEncode(record));
+      } catch (_) {
+        // 诊断日志异常绝不中断主分类流程。
+      }
+    });
   }
 
   /// 记录本地隐私拦截事件（仅含命中规则类型，严禁传入或写入 OCR 原文）。
@@ -147,20 +156,22 @@ class AiTraceLogger {
     required String hitReason,
   }) async {
     if (!enabled) return;
-    try {
-      final file = await _resolveLogFile();
-      final existingLines = await _readLinesSafe(file);
-      final record = <String, dynamic>{
-        'ts': DateTime.now().toIso8601String(),
-        'stage': 'privacy_blocked',
-        'photo_name': sanitizeText(photoName),
-        'source_album': sanitizeText(sourceAlbum),
-        'hit_reason': sanitizeText(hitReason),
-      };
-      await _appendWithRotation(file, existingLines, jsonEncode(record));
-    } catch (_) {
-      // 静默忽略写盘错误。
-    }
+    await _runSerialized(() async {
+      try {
+        final file = await _resolveLogFile();
+        final existingLines = await _readLinesSafe(file);
+        final record = <String, dynamic>{
+          'ts': DateTime.now().toIso8601String(),
+          'stage': 'privacy_blocked',
+          'photo_name': sanitizeText(photoName),
+          'source_album': sanitizeText(sourceAlbum),
+          'hit_reason': sanitizeText(hitReason),
+        };
+        await _appendWithRotation(file, existingLines, jsonEncode(record));
+      } catch (_) {
+        // 静默忽略写盘错误。
+      }
+    });
   }
 
   Future<List<Map<String, dynamic>>> readRecentEntries({

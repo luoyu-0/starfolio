@@ -13,10 +13,17 @@ import android.provider.Settings
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 class FileOpsHandler(
     private val activity: Activity,
 ) : MethodChannel.MethodCallHandler {
+
+    // 所有物理文件事务严格串行执行，杜绝并发 worker 同名目标文件竞态误删。
+    private val ioExecutor = Executors.newSingleThreadExecutor()
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
@@ -32,17 +39,25 @@ class FileOpsHandler(
             }
             "executeBatchOperations" -> {
                 val ops = call.argument<List<Map<String, Any?>>>("ops") ?: emptyList()
-                Thread {
+                ioExecutor.execute {
                     val outcomes = ops.map { executeSingleMoveOrRename(it) }
-                    activity.runOnUiThread { result.success(outcomes) }
-                }.start()
+                    activity.runOnUiThread {
+                        if (!activity.isFinishing && !activity.isDestroyed) {
+                            result.success(outcomes)
+                        }
+                    }
+                }
             }
             "revertBatchOperations" -> {
                 val ops = call.argument<List<Map<String, Any?>>>("ops") ?: emptyList()
-                Thread {
+                ioExecutor.execute {
                     val outcomes = ops.map { revertSingleOperation(it) }
-                    activity.runOnUiThread { result.success(outcomes) }
-                }.start()
+                    activity.runOnUiThread {
+                        if (!activity.isFinishing && !activity.isDestroyed) {
+                            result.success(outcomes)
+                        }
+                    }
+                }
             }
             "sharePhoto" -> {
                 val mediaStoreId = call.argument<String>("mediaStoreId") ?: ""
@@ -99,28 +114,44 @@ class FileOpsHandler(
                 return errorOutcome(photoId, srcPath, "源文件不存在")
             }
             val originalMtime = requestedMtime?.takeIf { it > 0L } ?: src.lastModified()
+            val storageCanonical = Environment.getExternalStorageDirectory().canonicalFile
             val dstDir = File(dstDirPath)
+            val dstDirCanonical = dstDir.canonicalPath
+            if (dstDirCanonical != storageCanonical.path &&
+                !dstDirCanonical.startsWith("${storageCanonical.path}${File.separator}")
+            ) {
+                return errorOutcome(photoId, srcPath, "目标目录越界，已安全拦截：$dstDirPath")
+            }
             if (!dstDir.exists() && !dstDir.mkdirs()) {
                 return errorOutcome(photoId, srcPath, "无法创建目标目录：$dstDirPath")
             }
 
-            // 步骤 1：冲突检测与自动重名后缀处理
+            // 步骤 1：冲突检测与原子占位，防止并发覆写
             val directTarget = File(dstDir, dstFileName)
             if (src.canonicalPath == directTarget.canonicalPath) {
+                val sameId = queryMediaStoreId(src.absolutePath)
                 return mapOf(
                     "photoId" to photoId,
                     "ok" to true,
                     "srcPath" to srcPath,
                     "dstPath" to src.absolutePath,
                     "originalMtime" to originalMtime,
+                    "newMediaStoreId" to sameId,
                     "error" to null,
                 )
             }
-            val dst = resolveConflictFile(dstDir, dstFileName)
+            val dst = reserveUniqueFile(dstDir, dstFileName)
 
-            // 步骤 2：复制并校验字节数一致后删除源文件
+            // 步骤 2：写入占位目标并校验字节数一致后删除源文件
             val srcLength = src.length()
-            src.copyTo(dst, overwrite = false)
+            try {
+                src.inputStream().use { input ->
+                    dst.outputStream().use { output -> input.copyTo(output) }
+                }
+            } catch (e: Exception) {
+                if (dst.exists()) dst.delete()
+                return errorOutcome(photoId, srcPath, "复制失败，已保留原文件：${e.message ?: "未知异常"}")
+            }
             if (!dst.exists() || dst.length() != srcLength) {
                 if (dst.exists()) dst.delete()
                 return errorOutcome(photoId, srcPath, "复制校验失败，已保留原文件")
@@ -133,13 +164,8 @@ class FileOpsHandler(
             // 步骤 3：回写原时间戳，避免系统相册时间线错乱
             dst.setLastModified(originalMtime)
 
-            // 步骤 4：刷新新旧路径 MediaStore
-            MediaScannerConnection.scanFile(
-                activity.applicationContext,
-                arrayOf(src.absolutePath, dst.absolutePath),
-                null,
-                null,
-            )
+            // 步骤 4：刷新新旧路径 MediaStore 并同步解析新 _ID
+            val newMediaId = scanAndResolveMediaId(src.absolutePath, dst.absolutePath)
 
             mapOf(
                 "photoId" to photoId,
@@ -147,6 +173,7 @@ class FileOpsHandler(
                 "srcPath" to src.absolutePath,
                 "dstPath" to dst.absolutePath,
                 "originalMtime" to originalMtime,
+                "newMediaStoreId" to newMediaId,
                 "error" to null,
             )
         } catch (e: Exception) {
@@ -179,12 +206,19 @@ class FileOpsHandler(
             val restoredTarget = if (currentFile.canonicalPath == origFile.canonicalPath) {
                 origFile
             } else {
-                resolveConflictFile(origDir, origFile.name)
+                reserveUniqueFile(origDir, origFile.name)
             }
 
             if (currentFile.canonicalPath != restoredTarget.canonicalPath) {
                 val len = currentFile.length()
-                currentFile.copyTo(restoredTarget, overwrite = false)
+                try {
+                    currentFile.inputStream().use { input ->
+                        restoredTarget.outputStream().use { output -> input.copyTo(output) }
+                    }
+                } catch (e: Exception) {
+                    if (restoredTarget.exists()) restoredTarget.delete()
+                    return mapOf("ledgerId" to ledgerId, "ok" to false, "error" to "撤销复制失败：${e.message ?: "未知异常"}")
+                }
                 if (!restoredTarget.exists() || restoredTarget.length() != len) {
                     if (restoredTarget.exists()) restoredTarget.delete()
                     return mapOf("ledgerId" to ledgerId, "ok" to false, "error" to "撤销复制校验失败")
@@ -198,17 +232,13 @@ class FileOpsHandler(
             if (originalMtime > 0L) {
                 restoredTarget.setLastModified(originalMtime)
             }
-            MediaScannerConnection.scanFile(
-                activity.applicationContext,
-                arrayOf(currentFile.absolutePath, restoredTarget.absolutePath),
-                null,
-                null,
-            )
+            val newMediaId = scanAndResolveMediaId(currentFile.absolutePath, restoredTarget.absolutePath)
 
             mapOf(
                 "ledgerId" to ledgerId,
                 "ok" to true,
                 "restoredPath" to restoredTarget.absolutePath,
+                "newMediaStoreId" to newMediaId,
                 "error" to null,
             )
         } catch (e: Exception) {
@@ -216,17 +246,62 @@ class FileOpsHandler(
         }
     }
 
-    private fun resolveConflictFile(dir: File, fileName: String): File {
+    private fun reserveUniqueFile(dir: File, fileName: String): File {
         val candidate = File(dir, fileName)
-        if (!candidate.exists()) return candidate
+        if (candidate.createNewFile()) return candidate
         val dotIndex = fileName.lastIndexOf('.')
         val stem = if (dotIndex > 0) fileName.substring(0, dotIndex) else fileName
         val ext = if (dotIndex > 0) fileName.substring(dotIndex) else ""
         for (i in 1..999) {
             val numbered = File(dir, "${stem}_${i.toString().padStart(2, '0')}$ext")
-            if (!numbered.exists()) return numbered
+            if (numbered.createNewFile()) return numbered
         }
-        return File(dir, "${stem}_${System.currentTimeMillis()}$ext")
+        val fallback = File(dir, "${stem}_${System.currentTimeMillis()}$ext")
+        fallback.createNewFile()
+        return fallback
+    }
+
+    private fun scanAndResolveMediaId(oldPath: String, newPath: String): String? {
+        val latch = CountDownLatch(1)
+        val resolved = AtomicReference<String?>(null)
+        MediaScannerConnection.scanFile(
+            activity.applicationContext,
+            arrayOf(oldPath, newPath),
+            null,
+        ) { path, uri ->
+            if (path == newPath && uri != null) {
+                try {
+                    resolved.set(ContentUris.parseId(uri).toString())
+                } catch (_: Exception) {
+                    // 回退到按路径查询
+                }
+                latch.countDown()
+            }
+        }
+        try {
+            latch.await(5, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+        return resolved.get() ?: queryMediaStoreId(newPath)
+    }
+
+    private fun queryMediaStoreId(filePath: String): String? {
+        return try {
+            val projection = arrayOf(MediaStore.Images.Media._ID)
+            val selection = "${MediaStore.Images.Media.DATA} = ?"
+            activity.applicationContext.contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                selection,
+                arrayOf(filePath),
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getLong(0).toString() else null
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun sharePhoto(mediaStoreId: String, mimeType: String, title: String): Boolean {
@@ -280,10 +355,6 @@ class FileOpsHandler(
             Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(docUri, "vnd.android.document/directory")
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            },
-            Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(Uri.fromFile(File(root, cleaned)), "resource/folder")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             },
             Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(

@@ -28,7 +28,10 @@ class _RulesPageState extends ConsumerState<RulesPage>
     final db = ref.read(appDatabaseProvider);
     final settings = ref.read(settingsProvider);
     final rules = await db.getAllCategories(includeSystem: false);
-    final newHash = PromptBuilder.computeRuleSetHash(rules);
+    final newHash = PromptBuilder.computeRuleSetHash(
+      rules,
+      characterGlossary: ref.read(settingsProvider).characterGlossary,
+    );
 
     if (newHash == settings.lastRuleSetHash) return;
     final hasClassified = await db.hasAnyClassifiedPhotos();
@@ -104,7 +107,10 @@ class _RulesPageState extends ConsumerState<RulesPage>
       final rules = await ref
           .read(appDatabaseProvider)
           .getAllCategories(includeSystem: false);
-      final newHash = PromptBuilder.computeRuleSetHash(rules);
+      final newHash = PromptBuilder.computeRuleSetHash(
+      rules,
+      characterGlossary: ref.read(settingsProvider).characterGlossary,
+    );
       await ref
           .read(settingsProvider.notifier)
           .update(settings.copyWith(lastRuleSetHash: newHash));
@@ -146,7 +152,7 @@ class _RulesPageState extends ConsumerState<RulesPage>
     super.build(context);
     final rulesAsync = ref.watch(customCategoriesProvider);
     final useBottomInset = MediaQuery.sizeOf(context).width < 720;
-    final bottomSafe = MediaQuery.paddingOf(context).bottom;
+    final bottomSafe = MediaQuery.viewPaddingOf(context).bottom;
     final bottomPad =
         useBottomInset ? (116.0 + bottomSafe) : (32.0 + bottomSafe);
 

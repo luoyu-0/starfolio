@@ -362,6 +362,22 @@ class SettingsRepository {
     );
   }
 
+  /// 仅持久化 Token 与费用统计字段，避免高频分类时重复写入 Android Keystore。
+  Future<void> saveUsageOnly(AppSettings settings) async {
+    final prefs = await _ensurePrefs();
+    await prefs.setInt(_kPromptTokens, settings.totalPromptTokens);
+    await prefs.setInt(_kCompletionTokens, settings.totalCompletionTokens);
+    await prefs.setDouble(_kEstimatedCost, settings.estimatedCostCny);
+    await prefs.setString(
+      _kModelUsageStats,
+      jsonEncode(
+        settings.modelUsageStats.values
+            .map((e) => e.toJson())
+            .toList(growable: false),
+      ),
+    );
+  }
+
   List<CharacterProfile> _decodeCharacterGlossary(String? raw) {
     if (raw == null || raw.isEmpty) return const [];
     try {
@@ -431,19 +447,26 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
 
   final SettingsRepository _repository;
   bool _hydrated = false;
+  Future<void> _writeChain = Future<void>.value();
 
   bool get isHydrated => _hydrated;
+
+  Future<void> _enqueueWrite(Future<void> Function() op) {
+    final next = _writeChain.catchError((_) {}).then((_) => op());
+    _writeChain = next.then((_) {}, onError: (_) {});
+    return next;
+  }
 
   Future<void> _hydrate() async {
     final loaded = await _repository.load();
     if (!mounted) return;
-    state = loaded;
     _hydrated = true;
+    state = loaded;
   }
 
   Future<void> update(AppSettings next) async {
     state = next;
-    await _repository.save(next);
+    await _enqueueWrite(() => _repository.save(next));
   }
 
   Future<void> addTokenUsage({
@@ -477,7 +500,7 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
       modelUsageStats: updatedStats,
     );
     state = next;
-    await _repository.save(next);
+    await _enqueueWrite(() => _repository.saveUsageOnly(next));
   }
 
   Future<void> resetUsageStats() async {

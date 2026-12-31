@@ -190,6 +190,8 @@ class _RuleEditorPageState extends ConsumerState<RuleEditorPage> {
           colorValue: _colorValue,
           enabled: _enabled,
           isSystem: false,
+          pinned: widget.existing?.pinned ?? false,
+          coverMediaStoreId: widget.existing?.coverMediaStoreId ?? '',
           sortOrder: widget.existing?.sortOrder ?? nextOrder,
           updatedAt: DateTime.now(),
         ),
@@ -428,6 +430,7 @@ class _RuleEditorPageState extends ConsumerState<RuleEditorPage> {
                                               File(imgPath),
                                               width: 78,
                                               height: 78,
+                                              cacheWidth: 200,
                                               fit: BoxFit.cover,
                                               errorBuilder: (_, _, _) =>
                                                   Container(

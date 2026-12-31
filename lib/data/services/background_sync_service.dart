@@ -1,10 +1,12 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:workmanager/workmanager.dart';
 
 import '../../core/utils/privacy_guard.dart';
 import '../../core/utils/prompt_builder.dart';
 import '../database/app_database.dart';
+import '../models/domain_models.dart';
 import '../repositories/settings_repository.dart';
 import 'bailian_api_client.dart';
 import 'image_compressor.dart';
@@ -21,6 +23,7 @@ const int _kBackgroundMaxClassifyPerRun = 20;
 void starfolioWorkmanagerDispatcher() {
   Workmanager().executeTask((taskName, inputData) async {
     if (taskName != kBackgroundScanTaskName) return true;
+    WidgetsFlutterBinding.ensureInitialized();
     final db = AppDatabase();
     final ocr = OcrService();
     try {
@@ -149,13 +152,25 @@ void starfolioWorkmanagerDispatcher() {
           );
           sessionCost += deltaCost;
           final latest = await repo.load();
-          await repo.save(
+          final updatedStats =
+              Map<String, ModelUsageStat>.from(latest.modelUsageStats);
+          final prev = updatedStats[completion.modelName];
+          updatedStats[completion.modelName] = ModelUsageStat(
+            model: completion.modelName,
+            calls: (prev?.calls ?? 0) + 1,
+            promptTokens: (prev?.promptTokens ?? 0) + completion.promptTokens,
+            completionTokens:
+                (prev?.completionTokens ?? 0) + completion.completionTokens,
+            estimatedCostCny: (prev?.estimatedCostCny ?? 0.0) + deltaCost,
+          );
+          await repo.saveUsageOnly(
             latest.copyWith(
               totalPromptTokens:
                   latest.totalPromptTokens + completion.promptTokens,
               totalCompletionTokens:
                   latest.totalCompletionTokens + completion.completionTokens,
               estimatedCostCny: latest.estimatedCostCny + deltaCost,
+              modelUsageStats: updatedStats,
             ),
           );
         } catch (_) {

@@ -39,12 +39,14 @@ class _ThumbFetchScheduler {
 
   static const int _maxConcurrent = 6;
   static const int _maxCacheEntries = 260;
+  static const int _maxCacheBytes = 24 * 1024 * 1024;
 
   final LinkedHashMap<AssetThumbKey, Uint8List> _lruBytes =
       LinkedHashMap<AssetThumbKey, Uint8List>();
   final Map<AssetThumbKey, Future<Uint8List?>> _inFlight = {};
   final List<_ThumbJob> _queue = [];
   int _activeCount = 0;
+  int _cachedBytes = 0;
 
   Uint8List? getCached(AssetThumbKey key) {
     final hit = _lruBytes.remove(key);
@@ -115,12 +117,21 @@ class _ThumbFetchScheduler {
   }
 
   void _putCached(AssetThumbKey key, Uint8List bytes) {
-    // 跳过超大原图，避免挤爆缩略图字节缓存。
-    if (key.fullResolution || bytes.lengthInBytes > 2 * 1024 * 1024) return;
-    _lruBytes.remove(key);
+    // 跳过大图与超大字节，避免与引擎 ImageCache 双份常驻引发 OOM。
+    if (key.fullResolution ||
+        key.size >= 1024 ||
+        bytes.lengthInBytes > 2 * 1024 * 1024) {
+      return;
+    }
+    final removed = _lruBytes.remove(key);
+    if (removed != null) _cachedBytes -= removed.lengthInBytes;
     _lruBytes[key] = bytes;
-    while (_lruBytes.length > _maxCacheEntries) {
-      _lruBytes.remove(_lruBytes.keys.first);
+    _cachedBytes += bytes.lengthInBytes;
+    while (_lruBytes.length > _maxCacheEntries ||
+        _cachedBytes > _maxCacheBytes) {
+      final oldestKey = _lruBytes.keys.first;
+      final oldest = _lruBytes.remove(oldestKey);
+      if (oldest != null) _cachedBytes -= oldest.lengthInBytes;
     }
   }
 }

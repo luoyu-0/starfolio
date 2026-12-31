@@ -29,7 +29,9 @@ final settingsProvider =
 });
 
 final bailianApiClientProvider = Provider<BailianApiClient>((ref) {
-  return BailianApiClient();
+  final client = BailianApiClient();
+  ref.onDispose(client.close);
+  return client;
 });
 
 final ocrServiceProvider = Provider<OcrService>((ref) {

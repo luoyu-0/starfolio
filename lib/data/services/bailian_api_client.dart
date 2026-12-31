@@ -55,6 +55,8 @@ class BailianApiClient {
 
   final Dio _dio;
 
+  void close() => _dio.close();
+
   String _endpoint(String baseUrl) {
     final trimmed = baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
     if (trimmed.endsWith('/chat/completions')) return trimmed;
@@ -186,8 +188,8 @@ class BailianApiClient {
     );
   }
 
-  /// 根据多张参考样图一次性提炼高密度视觉锚点文本。
-  Future<String> extractVisualAnchorSummary({
+  /// 根据多张参考样图一次性提炼高密度视觉锚点文本（并返回完整 usage 供计费统计）。
+  Future<AiCompletionResult> extractVisualAnchorSummary({
     required String baseUrl,
     required String apiKey,
     required String model,
@@ -234,7 +236,12 @@ class BailianApiClient {
       fallbackModel: trimmedModel,
       cancelToken: cancelToken,
     );
-    return result.content.trim();
+    return AiCompletionResult(
+      content: result.content.trim(),
+      promptTokens: result.promptTokens,
+      completionTokens: result.completionTokens,
+      modelName: result.modelName,
+    );
   }
 
   /// 从单张角色参考图快速提取角色名（可选）、所属作品（不确定填「未知」）及弱化服饰的核心外貌特征。
