@@ -36,7 +36,7 @@ void main() {
   });
 
   for (final (label, logicalSize, dpr) in viewports) {
-    testWidgets('renders all 4 liquid glass tabs without overflow on $label',
+    testWidgets('renders all 3 liquid glass tabs without overflow on $label',
         (tester) async {
       final db = AppDatabase(NativeDatabase.memory());
       addTearDown(db.close);
@@ -59,9 +59,10 @@ void main() {
 
       expect(find.text('星匣相册'), findsOneWidget);
       expect(find.text('重复与相似'), findsOneWidget);
+      expect(find.text('待审'), findsNothing);
       expect(tester.takeException(), isNull);
 
-      for (final tabLabel in ['待审', '规则', '设置', '相册']) {
+      for (final tabLabel in ['规则', '设置', '相册']) {
         await tester.tap(find.text(tabLabel).last);
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
@@ -69,7 +70,7 @@ void main() {
     });
   }
 
-  testWidgets('supports horizontal swipe across 4 tabs via PageView',
+  testWidgets('supports horizontal swipe across 3 tabs and onboarding navigation',
       (tester) async {
     final db = AppDatabase(NativeDatabase.memory());
     addTearDown(db.close);
@@ -88,13 +89,26 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('星匣相册'), findsOneWidget);
-    // 向左滑动上方区域切换至「待审」
+    // 向左滑动上方区域切换至「规则」
     await tester.fling(find.byType(PageView), const Offset(-320, 0), 1000);
     await tester.pumpAndSettle();
-    expect(find.text('待审队列'), findsOneWidget);
+    expect(find.text('分类规则'), findsOneWidget);
 
-    // 再向左滑动切换至「规则」
+    // 再向左滑动切换至「设置」
     await tester.fling(find.byType(PageView), const Offset(-320, 0), 1000);
+    await tester.pumpAndSettle();
+    expect(find.text('AI 服务连接'), findsOneWidget);
+
+    // 切回「相册」，校验冷启动引导卡「去连接」「去创建」新 Tab 索引正确
+    await tester.tap(find.text('相册').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('去连接'));
+    await tester.pumpAndSettle();
+    expect(find.text('AI 服务连接'), findsOneWidget);
+
+    await tester.tap(find.text('相册').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('去创建'));
     await tester.pumpAndSettle();
     expect(find.text('分类规则'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -188,10 +202,27 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('主力模型'), findsOneWidget);
     expect(find.text('复判模型'), findsOneWidget);
+    expect(find.text('qwen3.5-flash'), findsOneWidget);
 
     await tester.tap(find.text('主力模型'));
     await tester.pumpAndSettle();
     expect(find.text('选择主力模型'), findsOneWidget);
+    for (final available in [
+      'qwen3.5-flash',
+      'qwen3.8-flash',
+      'qwen3-vl-plus',
+      'qwen3.7-plus',
+      'qwen4-max',
+    ]) {
+      expect(find.text(available), findsWidgets);
+    }
+    for (final retired in [
+      'qwen3-vl-flash',
+      'qwen-vl-max',
+      'qwen-vl-plus',
+    ]) {
+      expect(find.text(retired), findsNothing);
+    }
     await tester.tap(find.text('qwen3-vl-plus').last);
     await tester.pumpAndSettle();
 

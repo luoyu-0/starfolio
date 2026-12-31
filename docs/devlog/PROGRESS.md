@@ -6,26 +6,22 @@
 
 - **Milestone 1（核心可用 MVP）**：已完成。
 - **Milestone 2 + 双色液态玻璃 UX 重构 + 去重虚拟相册**：已完成。
-- **真机反馈精修（稳定性/性能根治 + 专属图标 + 缝隙补齐）**：**已完成并重新出包**（待真机接入后覆盖安装验收）。
+- **真机反馈精修（稳定性/性能根治 + 专属图标 + 缝隙补齐）**：已完成。
+- **百炼模型升级与导航精简（移除「待审」Tab）**：**已完成并覆盖安装真机**。
 
 ## 本轮完成清单
 
-- [x] 专属星匣液态玻璃图标（5 套密度 + Android 8+ Adaptive Icon）与深浅双色启动页背景
-- [x] 根治图 4 `_dependents.isEmpty`（消除全部 6 处嵌套 `Scaffold`、独立 `_SensitiveKeywordsSheet` 安全释放 `TextEditingController`、切 Tab 自动 `unfocus`）
-- [x] 修复图 3 规则卡片开关闪动（乐观状态 `_optimisticEnabled` + `skipLoadingOnReload/Refresh: true` + `RepaintBoundary`）
-- [x] 修复浅色模式状态栏图标隐身（`AnnotatedRegion<SystemUiOverlayStyle>`）与键盘弹出卡顿（`resizeToAvoidBottomInset: false` + 光晕 `RepaintBoundary` + 独立 `KeyboardInsetSpacer`）
-- [x] 底部 4 Tab 支持上方内容区 `PageView` 滑动与底部胶囊左右轻划切换（4 页均 `AutomaticKeepAliveClientMixin` 保活）
-- [x] 图 1 扫描阶段移除提示横幅仅保留右上角加载动画；扫描落入「待归类」后若已连接 AI 且有启用规则则自动衔接百炼 API 分类
-- [x] 支持用户手动移入照片（自定义分类页「+ 添加」+ 分页相册选择器支持 3000+ 大相册）与「待归类」快捷「AI 分类」入口
-- [x] 图 2 模型选择升级为统一风格预设下拉框（主力/复判预设 + 自定义输入）
-- [x] 补齐 Side Question 全部 4 项缝隙（自定义命名模板输入框、自动物理整理方式 3 选 1、单张照片详情页「物理整理」按钮、后台定时任务可选「自动 AI 分类」开关）
+- [x] 核查阿里云百炼在线视觉模型，默认主力切换为 `qwen3.5-flash`（对齐 ≤128K 输出单价 ¥2.00/百万 Token），复判保留 `qwen3-vl-plus`，预设升级为在线多模态模型（`qwen3.5-flash` / `qwen3.8-flash` / `qwen3-vl-plus` / `qwen3.7-plus` / `qwen4-max`）
+- [x] `SettingsRepository.load()` 在百炼域名下自动迁移已下线旧模型（`qwen3-vl-flash` / `qwen-vl-plus` / `qwen-vl-max` 及 `-latest`），保障覆盖安装免手动重置
+- [x] `BailianApiClient` 新增 `GET /models` 动态拉取能力并在模型选择弹窗支持「仅看多模态 / 全部」筛选；百炼 Qwen 请求默认附带 `enable_thinking: false`，并对明确指向 `response_format` / `enable_thinking` 的 HTTP 400 做精确剥离重试，404 错误提示具体模型名
+- [x] 全链路移除冗余「待审」模块（`lib/features/inbox/`、底栏/侧边轨入口、`getInboxPhotos`、`LibraryStats.inboxCount`），精简为「相册 / 规则 / 设置」3 项并同步更新首页 `onNavigateTab` 索引（保持 Drift schema v2 不变）
+- [x] 新增 `test/core/bailian_models_test.dart`，更新 `test/ui/responsive_layout_test.dart` 与 `test/data/database_fts_test.dart`
 
 ## 最新验证基线
 
-- `flutter analyze`：`No issues found!`（4.5s）
-- `flutter test --no-pub`：32/32 全部通过（含滑动切换、扫描态无横幅、乐观开关、模型下拉、手动加图、单张物理整理与 4 视口键盘态校验）
-- APK 构建：`build/app/outputs/flutter-apk/app-debug.apk` 成功（44.3s）
-- 验收说明：按当前约定跳过 Android Studio 模拟器启动，真机暂未接入 USB，连上后直接 `adb install -r` 覆盖安装即可。
+- `flutter analyze`：`No issues found!`（4.3s）
+- `flutter test --no-pub`：37/37 全部通过（含模型迁移、`/models` 解析、`enable_thinking` 降级、404 提示、3 Tab 4 视口布局及引导卡跳转校验）
+- APK 构建：`build/app/outputs/flutter-apk/app-debug.apk` 成功（35.4s）
 
 ## 下一步建议
 

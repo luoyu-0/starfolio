@@ -51,3 +51,12 @@
   - **键盘性能隔离**：外层 `AppShell` 设置 `resizeToAvoidBottomInset: false` 避免悬浮玻璃底栏随键盘逐帧重算 Blur；背景环境光晕包裹 `RepaintBoundary`；表单底部避让抽离为独立叶子组件 `KeyboardInsetSpacer`，防止 `viewInsets.bottom` 动画触发整页重建。
   - **扫描与自动分类衔接**：大相册按页刷新避免高频刷屏，扫描阶段仅保留右上角胶囊动画，扫描完入库「待归类」后若已配 Key 且有启用规则则自动衔接百炼 API 慢慢分类。
 - **状态**：已采纳并由新增 Widget 回归测试守护。
+
+## ADR-008：百炼模型下线核查、关闭混合思考与移除冗余「待审」Tab
+
+- **背景**：真机连接测试时默认模型 `qwen3-vl-flash` 返回 `HTTP 404: Model not exist.`（阿里云百炼已于 2026-10-10 正式下线 `qwen3-vl-flash`、`qwen-vl-plus`、`qwen-vl-max`）；同时产品上 AI 已自动分类且相册内支持手动移类，「待审」独立 Tab 冗余增加导航负担。
+- **决策**：
+  - **模型预设与自动迁移**：主力默认切换为 `qwen3.5-flash`（对齐 ≤128K 档输入 ¥0.2 / 输出 ¥2.0 每百万 Token），复判默认保留 `qwen3-vl-plus`，预设仅保留在线多模态模型（`qwen3.5-flash` / `qwen3.8-flash` / `qwen3-vl-plus` / `qwen3.7-plus` / `qwen4-max`）；在 `SettingsRepository.load()` 中仅对阿里云百炼域名自动迁移已下线模型并写回，保障覆盖安装免手动重置。
+  - **动态拉取与思考控制**：`BailianApiClient` 新增 `GET /models` 动态拉取能力（`SettingsPage` 支持一键拉取并筛选多模态）；百炼 Qwen 请求默认传 `enable_thinking: false` 避免非流式混合思考耗尽 token 或拖慢速度，并对明确提及 `enable_thinking` / `response_format` 的 HTTP 400 做精确剥离降级重试。
+  - **移除「待审」模块**：彻底删除 `lib/features/inbox/`、底栏/侧边轨「待审」入口、`getInboxPhotos` 与 `LibraryStats.inboxCount`；底栏精简为「相册 / 规则 / 设置」3 项并同步更新首页 `onNavigateTab` 索引；保持 Drift schema v2 不变以确保覆盖安装零数据破坏。
+- **状态**：已采纳并由 `test/core/bailian_models_test.dart` 与 `test/ui/responsive_layout_test.dart` 守护。

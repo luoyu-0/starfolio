@@ -156,7 +156,7 @@ void main() {
       reason: '包含车站与车次信息',
       tags: ['交通', '出差', '报销'],
       ruleSetHash: 'hash1',
-      modelName: 'qwen3-vl-flash',
+      modelName: 'qwen3.5-flash',
     );
 
     expect((await db.searchPhotos('复兴号高铁')).length, 1);
@@ -199,7 +199,7 @@ void main() {
       reason: 'ok',
       tags: const [],
       ruleSetHash: 'r1',
-      modelName: 'qwen3-vl-flash',
+      modelName: 'qwen3.5-flash',
     );
     await db.saveClassificationResult(
       photoId: 'auto_low',
@@ -209,7 +209,7 @@ void main() {
       reason: 'low',
       tags: const [],
       ruleSetHash: 'r1',
-      modelName: 'qwen3-vl-flash',
+      modelName: 'qwen3.5-flash',
     );
     await db.manualOverrideCategory(photoIds: ['manual'], categoryId: 'cat-1');
     await db.savePhotoOcrAndSensitive(

@@ -2,6 +2,19 @@
 
 > 按日期倒序记录每轮迭代的核心变更、验证结果与 Commit 索引。
 
+## 2026-12-31（第三轮）— 百炼视觉模型升级与移除「待审」Tab
+
+- **百炼模型核查与升级**：
+  - 替换已于 2026-10-10 下线的 `qwen3-vl-flash`、`qwen-vl-plus`、`qwen-vl-max`（含 `-latest`），主力默认切换为 `qwen3.5-flash`（对齐 ≤128K 输出单价 ¥2.00/百万 Token），复判默认保留 `qwen3-vl-plus`，预设升级为 5 款在线多模态模型。
+  - `SettingsRepository.load()` 新增百炼域名下已下线旧模型自动迁移写回逻辑，覆盖安装免手动重置；第三方自定义 Base URL 保持不变。
+  - `BailianApiClient` 新增 `GET /models` 动态拉取能力（设置页模型选择弹窗支持「仅看多模态 / 全部」切换）；百炼 Qwen 请求默认传 `enable_thinking: false` 并对明确指向 `response_format` / `enable_thinking` 的 HTTP 400 做精确剥离降级重试；404 连接测试错误提示具体模型名称。
+- **导航与架构精简**：
+  - 全链路移除冗余「待审」模块（删除 `lib/features/inbox/`、精简 `AppShell` 为「相册 / 规则 / 设置」3 Tab、移除 `getInboxPhotos` 与 `LibraryStats.inboxCount`），同步修正相册首页 `onNavigateTab` 跳转索引；保持 Drift schema v2 不变。
+- **文档与测试**：
+  - 更新 `AGENTS.md`、`docs/SPEC.md`、`docs/ARCHITECTURE.md`、`docs/PROMPT_AND_PIPELINE.md`，追加 `ADR-008`。
+  - 新增 `test/core/bailian_models_test.dart`，更新 `test/ui/responsive_layout_test.dart` 与 `test/data/database_fts_test.dart`。
+- **验证结论**：`flutter analyze` 0 issues；`flutter test --no-pub` 37/37 通过；Debug APK 编译成功（35.4s）。
+
 ## 2026-12-31（第二轮）— 真机反馈精修、专属图标与稳定性/性能根治
 
 - **品牌图标与启动页**：使用矢量抗锯齿渲染生成星匣相册全套 5 密度图标及 Android 8+ Adaptive Icon（`mipmap-anydpi-v26/ic_launcher.xml`、`ic_launcher_foreground.png`）；同步晴空浅/深空暗启动页背景色。

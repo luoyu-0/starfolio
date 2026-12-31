@@ -3,9 +3,10 @@
 ## 1. OpenAI 兼容接口与两段式样图复判
 
 - **默认 Endpoint**：`https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions`
-- **主力模型**：`qwen3-vl-flash`（日常单图分类）
+- **主力模型**：`qwen3.5-flash`（日常单图分类，原生多模态低成本；自动迁移百炼域名下的已下线旧模型）
 - **复判模型**：`qwen3-vl-plus`（低置信度样图二次对比复判）
-- **容错与成本控制**：`response_format: {"type": "json_object"}` 遇 400 自动降级重试；429 / 5xx 指数退避（最多 3 次，支持 `CancelToken` 中止）；API Key 仅存 `flutter_secure_storage`。
+- **模型列表拉取**：支持通过 `GET <baseUrl>/models` 动态拉取当前账号/网关实时可用模型列表（默认筛选多模态相关模型，可切换全部）。
+- **容错与成本控制**：百炼 Qwen 系列请求默认传 `enable_thinking: false` 避免混合思考模式耗尽 `max_tokens` 或额外计费；`response_format: {"type": "json_object"}` 与 `enable_thinking` 遇明确对应的 HTTP 400 自动精确剥离重试；429 / 5xx 指数退避（最多 3 次，支持 `CancelToken` 中止）；API Key 仅存 `flutter_secure_storage`。
 
 ### 两段式样图策略
 
@@ -28,7 +29,7 @@
     "tags": ["关键词1", "关键词2", "关键词3"]
   }
   ```
-- **容错解析**：自动剥离 Markdown 围栏；非法 `category_id` 或 `confidence < threshold` 归入 `uncategorized` 并将原推荐保存至 `secondary_category_id` 供审阅页一键采纳。
+- **容错解析**：自动剥离 Markdown 围栏；非法 `category_id` 或 `confidence < threshold` 归入 `uncategorized` 并将原推荐保存至 `secondary_category_id` 供照片详情页参考。
 
 ## 3. 精准与感知去重算法
 
