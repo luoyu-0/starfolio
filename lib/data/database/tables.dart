@@ -7,6 +7,11 @@ class Photos extends Table {
   TextColumn get relativePath => text().withDefault(const Constant(''))();
   TextColumn get displayName => text()();
   TextColumn get fileHash => text().withDefault(const Constant(''))();
+  TextColumn get perceptualHash => text().withDefault(const Constant(''))();
+  TextColumn get duplicateGroupId => text().nullable()();
+  TextColumn get duplicateKind => text().withDefault(const Constant(''))();
+  BoolColumn get duplicateIgnored =>
+      boolean().withDefault(const Constant(false))();
   IntColumn get fileSize => integer().withDefault(const Constant(0))();
   IntColumn get dateTaken => integer().nullable()();
   IntColumn get dateModified => integer()();
@@ -30,7 +35,8 @@ class Categories extends Table {
   TextColumn get description => text().withDefault(const Constant(''))();
   TextColumn get negativeHint => text().withDefault(const Constant(''))();
   IntColumn get priority => integer().withDefault(const Constant(100))();
-  TextColumn get referenceImagesJson => text().withDefault(const Constant('[]'))();
+  TextColumn get referenceImagesJson =>
+      text().withDefault(const Constant('[]'))();
   TextColumn get visualAnchorSummary => text().withDefault(const Constant(''))();
   TextColumn get targetFolder => text().withDefault(const Constant(''))();
   IntColumn get colorValue => integer()();
@@ -44,14 +50,16 @@ class Categories extends Table {
 }
 
 class Classifications extends Table {
-  TextColumn get photoId => text().references(Photos, #id, onDelete: KeyAction.cascade)();
+  TextColumn get photoId =>
+      text().references(Photos, #id, onDelete: KeyAction.cascade)();
   TextColumn get categoryId => text().references(Categories, #id)();
   RealColumn get confidence => real().withDefault(const Constant(0.0))();
   TextColumn get secondaryCategoryId => text().nullable()();
   TextColumn get suggestedName => text().withDefault(const Constant(''))();
   TextColumn get reason => text().withDefault(const Constant(''))();
   TextColumn get tagsJson => text().withDefault(const Constant('[]'))();
-  BoolColumn get isManualOverride => boolean().withDefault(const Constant(false))();
+  BoolColumn get isManualOverride =>
+      boolean().withDefault(const Constant(false))();
   TextColumn get ruleSetHash => text().withDefault(const Constant(''))();
   TextColumn get modelName => text().withDefault(const Constant(''))();
   IntColumn get promptTokens => integer().withDefault(const Constant(0))();
@@ -65,7 +73,8 @@ class Classifications extends Table {
 class MoveLedger extends Table {
   TextColumn get id => text()();
   TextColumn get batchId => text()();
-  TextColumn get photoId => text().references(Photos, #id, onDelete: KeyAction.cascade)();
+  TextColumn get photoId =>
+      text().references(Photos, #id, onDelete: KeyAction.cascade)();
   TextColumn get actionType => text()();
   TextColumn get srcPath => text()();
   TextColumn get dstPath => text()();

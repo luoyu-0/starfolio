@@ -76,6 +76,56 @@ class $PhotosTable extends Photos with TableInfo<$PhotosTable, Photo> {
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
+  static const VerificationMeta _perceptualHashMeta = const VerificationMeta(
+    'perceptualHash',
+  );
+  @override
+  late final GeneratedColumn<String> perceptualHash = GeneratedColumn<String>(
+    'perceptual_hash',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _duplicateGroupIdMeta = const VerificationMeta(
+    'duplicateGroupId',
+  );
+  @override
+  late final GeneratedColumn<String> duplicateGroupId = GeneratedColumn<String>(
+    'duplicate_group_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _duplicateKindMeta = const VerificationMeta(
+    'duplicateKind',
+  );
+  @override
+  late final GeneratedColumn<String> duplicateKind = GeneratedColumn<String>(
+    'duplicate_kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _duplicateIgnoredMeta = const VerificationMeta(
+    'duplicateIgnored',
+  );
+  @override
+  late final GeneratedColumn<bool> duplicateIgnored = GeneratedColumn<bool>(
+    'duplicate_ignored',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("duplicate_ignored" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
   static const VerificationMeta _fileSizeMeta = const VerificationMeta(
     'fileSize',
   );
@@ -221,6 +271,10 @@ class $PhotosTable extends Photos with TableInfo<$PhotosTable, Photo> {
     relativePath,
     displayName,
     fileHash,
+    perceptualHash,
+    duplicateGroupId,
+    duplicateKind,
+    duplicateIgnored,
     fileSize,
     dateTaken,
     dateModified,
@@ -292,6 +346,42 @@ class $PhotosTable extends Photos with TableInfo<$PhotosTable, Photo> {
       context.handle(
         _fileHashMeta,
         fileHash.isAcceptableOrUnknown(data['file_hash']!, _fileHashMeta),
+      );
+    }
+    if (data.containsKey('perceptual_hash')) {
+      context.handle(
+        _perceptualHashMeta,
+        perceptualHash.isAcceptableOrUnknown(
+          data['perceptual_hash']!,
+          _perceptualHashMeta,
+        ),
+      );
+    }
+    if (data.containsKey('duplicate_group_id')) {
+      context.handle(
+        _duplicateGroupIdMeta,
+        duplicateGroupId.isAcceptableOrUnknown(
+          data['duplicate_group_id']!,
+          _duplicateGroupIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('duplicate_kind')) {
+      context.handle(
+        _duplicateKindMeta,
+        duplicateKind.isAcceptableOrUnknown(
+          data['duplicate_kind']!,
+          _duplicateKindMeta,
+        ),
+      );
+    }
+    if (data.containsKey('duplicate_ignored')) {
+      context.handle(
+        _duplicateIgnoredMeta,
+        duplicateIgnored.isAcceptableOrUnknown(
+          data['duplicate_ignored']!,
+          _duplicateIgnoredMeta,
+        ),
       );
     }
     if (data.containsKey('file_size')) {
@@ -415,6 +505,22 @@ class $PhotosTable extends Photos with TableInfo<$PhotosTable, Photo> {
         DriftSqlType.string,
         data['${effectivePrefix}file_hash'],
       )!,
+      perceptualHash: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}perceptual_hash'],
+      )!,
+      duplicateGroupId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}duplicate_group_id'],
+      ),
+      duplicateKind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}duplicate_kind'],
+      )!,
+      duplicateIgnored: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}duplicate_ignored'],
+      )!,
       fileSize: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}file_size'],
@@ -479,6 +585,10 @@ class Photo extends DataClass implements Insertable<Photo> {
   final String relativePath;
   final String displayName;
   final String fileHash;
+  final String perceptualHash;
+  final String? duplicateGroupId;
+  final String duplicateKind;
+  final bool duplicateIgnored;
   final int fileSize;
   final int? dateTaken;
   final int dateModified;
@@ -498,6 +608,10 @@ class Photo extends DataClass implements Insertable<Photo> {
     required this.relativePath,
     required this.displayName,
     required this.fileHash,
+    required this.perceptualHash,
+    this.duplicateGroupId,
+    required this.duplicateKind,
+    required this.duplicateIgnored,
     required this.fileSize,
     this.dateTaken,
     required this.dateModified,
@@ -520,6 +634,12 @@ class Photo extends DataClass implements Insertable<Photo> {
     map['relative_path'] = Variable<String>(relativePath);
     map['display_name'] = Variable<String>(displayName);
     map['file_hash'] = Variable<String>(fileHash);
+    map['perceptual_hash'] = Variable<String>(perceptualHash);
+    if (!nullToAbsent || duplicateGroupId != null) {
+      map['duplicate_group_id'] = Variable<String>(duplicateGroupId);
+    }
+    map['duplicate_kind'] = Variable<String>(duplicateKind);
+    map['duplicate_ignored'] = Variable<bool>(duplicateIgnored);
     map['file_size'] = Variable<int>(fileSize);
     if (!nullToAbsent || dateTaken != null) {
       map['date_taken'] = Variable<int>(dateTaken);
@@ -547,6 +667,12 @@ class Photo extends DataClass implements Insertable<Photo> {
       relativePath: Value(relativePath),
       displayName: Value(displayName),
       fileHash: Value(fileHash),
+      perceptualHash: Value(perceptualHash),
+      duplicateGroupId: duplicateGroupId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(duplicateGroupId),
+      duplicateKind: Value(duplicateKind),
+      duplicateIgnored: Value(duplicateIgnored),
       fileSize: Value(fileSize),
       dateTaken: dateTaken == null && nullToAbsent
           ? const Value.absent()
@@ -578,6 +704,10 @@ class Photo extends DataClass implements Insertable<Photo> {
       relativePath: serializer.fromJson<String>(json['relativePath']),
       displayName: serializer.fromJson<String>(json['displayName']),
       fileHash: serializer.fromJson<String>(json['fileHash']),
+      perceptualHash: serializer.fromJson<String>(json['perceptualHash']),
+      duplicateGroupId: serializer.fromJson<String?>(json['duplicateGroupId']),
+      duplicateKind: serializer.fromJson<String>(json['duplicateKind']),
+      duplicateIgnored: serializer.fromJson<bool>(json['duplicateIgnored']),
       fileSize: serializer.fromJson<int>(json['fileSize']),
       dateTaken: serializer.fromJson<int?>(json['dateTaken']),
       dateModified: serializer.fromJson<int>(json['dateModified']),
@@ -602,6 +732,10 @@ class Photo extends DataClass implements Insertable<Photo> {
       'relativePath': serializer.toJson<String>(relativePath),
       'displayName': serializer.toJson<String>(displayName),
       'fileHash': serializer.toJson<String>(fileHash),
+      'perceptualHash': serializer.toJson<String>(perceptualHash),
+      'duplicateGroupId': serializer.toJson<String?>(duplicateGroupId),
+      'duplicateKind': serializer.toJson<String>(duplicateKind),
+      'duplicateIgnored': serializer.toJson<bool>(duplicateIgnored),
       'fileSize': serializer.toJson<int>(fileSize),
       'dateTaken': serializer.toJson<int?>(dateTaken),
       'dateModified': serializer.toJson<int>(dateModified),
@@ -624,6 +758,10 @@ class Photo extends DataClass implements Insertable<Photo> {
     String? relativePath,
     String? displayName,
     String? fileHash,
+    String? perceptualHash,
+    Value<String?> duplicateGroupId = const Value.absent(),
+    String? duplicateKind,
+    bool? duplicateIgnored,
     int? fileSize,
     Value<int?> dateTaken = const Value.absent(),
     int? dateModified,
@@ -643,6 +781,12 @@ class Photo extends DataClass implements Insertable<Photo> {
     relativePath: relativePath ?? this.relativePath,
     displayName: displayName ?? this.displayName,
     fileHash: fileHash ?? this.fileHash,
+    perceptualHash: perceptualHash ?? this.perceptualHash,
+    duplicateGroupId: duplicateGroupId.present
+        ? duplicateGroupId.value
+        : this.duplicateGroupId,
+    duplicateKind: duplicateKind ?? this.duplicateKind,
+    duplicateIgnored: duplicateIgnored ?? this.duplicateIgnored,
     fileSize: fileSize ?? this.fileSize,
     dateTaken: dateTaken.present ? dateTaken.value : this.dateTaken,
     dateModified: dateModified ?? this.dateModified,
@@ -672,6 +816,18 @@ class Photo extends DataClass implements Insertable<Photo> {
           ? data.displayName.value
           : this.displayName,
       fileHash: data.fileHash.present ? data.fileHash.value : this.fileHash,
+      perceptualHash: data.perceptualHash.present
+          ? data.perceptualHash.value
+          : this.perceptualHash,
+      duplicateGroupId: data.duplicateGroupId.present
+          ? data.duplicateGroupId.value
+          : this.duplicateGroupId,
+      duplicateKind: data.duplicateKind.present
+          ? data.duplicateKind.value
+          : this.duplicateKind,
+      duplicateIgnored: data.duplicateIgnored.present
+          ? data.duplicateIgnored.value
+          : this.duplicateIgnored,
       fileSize: data.fileSize.present ? data.fileSize.value : this.fileSize,
       dateTaken: data.dateTaken.present ? data.dateTaken.value : this.dateTaken,
       dateModified: data.dateModified.present
@@ -704,6 +860,10 @@ class Photo extends DataClass implements Insertable<Photo> {
           ..write('relativePath: $relativePath, ')
           ..write('displayName: $displayName, ')
           ..write('fileHash: $fileHash, ')
+          ..write('perceptualHash: $perceptualHash, ')
+          ..write('duplicateGroupId: $duplicateGroupId, ')
+          ..write('duplicateKind: $duplicateKind, ')
+          ..write('duplicateIgnored: $duplicateIgnored, ')
           ..write('fileSize: $fileSize, ')
           ..write('dateTaken: $dateTaken, ')
           ..write('dateModified: $dateModified, ')
@@ -721,13 +881,17 @@ class Photo extends DataClass implements Insertable<Photo> {
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
     id,
     mediaStoreId,
     contentUri,
     relativePath,
     displayName,
     fileHash,
+    perceptualHash,
+    duplicateGroupId,
+    duplicateKind,
+    duplicateIgnored,
     fileSize,
     dateTaken,
     dateModified,
@@ -740,7 +904,7 @@ class Photo extends DataClass implements Insertable<Photo> {
     status,
     errorMessage,
     updatedAt,
-  );
+  ]);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -751,6 +915,10 @@ class Photo extends DataClass implements Insertable<Photo> {
           other.relativePath == this.relativePath &&
           other.displayName == this.displayName &&
           other.fileHash == this.fileHash &&
+          other.perceptualHash == this.perceptualHash &&
+          other.duplicateGroupId == this.duplicateGroupId &&
+          other.duplicateKind == this.duplicateKind &&
+          other.duplicateIgnored == this.duplicateIgnored &&
           other.fileSize == this.fileSize &&
           other.dateTaken == this.dateTaken &&
           other.dateModified == this.dateModified &&
@@ -772,6 +940,10 @@ class PhotosCompanion extends UpdateCompanion<Photo> {
   final Value<String> relativePath;
   final Value<String> displayName;
   final Value<String> fileHash;
+  final Value<String> perceptualHash;
+  final Value<String?> duplicateGroupId;
+  final Value<String> duplicateKind;
+  final Value<bool> duplicateIgnored;
   final Value<int> fileSize;
   final Value<int?> dateTaken;
   final Value<int> dateModified;
@@ -792,6 +964,10 @@ class PhotosCompanion extends UpdateCompanion<Photo> {
     this.relativePath = const Value.absent(),
     this.displayName = const Value.absent(),
     this.fileHash = const Value.absent(),
+    this.perceptualHash = const Value.absent(),
+    this.duplicateGroupId = const Value.absent(),
+    this.duplicateKind = const Value.absent(),
+    this.duplicateIgnored = const Value.absent(),
     this.fileSize = const Value.absent(),
     this.dateTaken = const Value.absent(),
     this.dateModified = const Value.absent(),
@@ -813,6 +989,10 @@ class PhotosCompanion extends UpdateCompanion<Photo> {
     this.relativePath = const Value.absent(),
     required String displayName,
     this.fileHash = const Value.absent(),
+    this.perceptualHash = const Value.absent(),
+    this.duplicateGroupId = const Value.absent(),
+    this.duplicateKind = const Value.absent(),
+    this.duplicateIgnored = const Value.absent(),
     this.fileSize = const Value.absent(),
     this.dateTaken = const Value.absent(),
     required int dateModified,
@@ -838,6 +1018,10 @@ class PhotosCompanion extends UpdateCompanion<Photo> {
     Expression<String>? relativePath,
     Expression<String>? displayName,
     Expression<String>? fileHash,
+    Expression<String>? perceptualHash,
+    Expression<String>? duplicateGroupId,
+    Expression<String>? duplicateKind,
+    Expression<bool>? duplicateIgnored,
     Expression<int>? fileSize,
     Expression<int>? dateTaken,
     Expression<int>? dateModified,
@@ -859,6 +1043,10 @@ class PhotosCompanion extends UpdateCompanion<Photo> {
       if (relativePath != null) 'relative_path': relativePath,
       if (displayName != null) 'display_name': displayName,
       if (fileHash != null) 'file_hash': fileHash,
+      if (perceptualHash != null) 'perceptual_hash': perceptualHash,
+      if (duplicateGroupId != null) 'duplicate_group_id': duplicateGroupId,
+      if (duplicateKind != null) 'duplicate_kind': duplicateKind,
+      if (duplicateIgnored != null) 'duplicate_ignored': duplicateIgnored,
       if (fileSize != null) 'file_size': fileSize,
       if (dateTaken != null) 'date_taken': dateTaken,
       if (dateModified != null) 'date_modified': dateModified,
@@ -882,6 +1070,10 @@ class PhotosCompanion extends UpdateCompanion<Photo> {
     Value<String>? relativePath,
     Value<String>? displayName,
     Value<String>? fileHash,
+    Value<String>? perceptualHash,
+    Value<String?>? duplicateGroupId,
+    Value<String>? duplicateKind,
+    Value<bool>? duplicateIgnored,
     Value<int>? fileSize,
     Value<int?>? dateTaken,
     Value<int>? dateModified,
@@ -903,6 +1095,10 @@ class PhotosCompanion extends UpdateCompanion<Photo> {
       relativePath: relativePath ?? this.relativePath,
       displayName: displayName ?? this.displayName,
       fileHash: fileHash ?? this.fileHash,
+      perceptualHash: perceptualHash ?? this.perceptualHash,
+      duplicateGroupId: duplicateGroupId ?? this.duplicateGroupId,
+      duplicateKind: duplicateKind ?? this.duplicateKind,
+      duplicateIgnored: duplicateIgnored ?? this.duplicateIgnored,
       fileSize: fileSize ?? this.fileSize,
       dateTaken: dateTaken ?? this.dateTaken,
       dateModified: dateModified ?? this.dateModified,
@@ -939,6 +1135,18 @@ class PhotosCompanion extends UpdateCompanion<Photo> {
     }
     if (fileHash.present) {
       map['file_hash'] = Variable<String>(fileHash.value);
+    }
+    if (perceptualHash.present) {
+      map['perceptual_hash'] = Variable<String>(perceptualHash.value);
+    }
+    if (duplicateGroupId.present) {
+      map['duplicate_group_id'] = Variable<String>(duplicateGroupId.value);
+    }
+    if (duplicateKind.present) {
+      map['duplicate_kind'] = Variable<String>(duplicateKind.value);
+    }
+    if (duplicateIgnored.present) {
+      map['duplicate_ignored'] = Variable<bool>(duplicateIgnored.value);
     }
     if (fileSize.present) {
       map['file_size'] = Variable<int>(fileSize.value);
@@ -991,6 +1199,10 @@ class PhotosCompanion extends UpdateCompanion<Photo> {
           ..write('relativePath: $relativePath, ')
           ..write('displayName: $displayName, ')
           ..write('fileHash: $fileHash, ')
+          ..write('perceptualHash: $perceptualHash, ')
+          ..write('duplicateGroupId: $duplicateGroupId, ')
+          ..write('duplicateKind: $duplicateKind, ')
+          ..write('duplicateIgnored: $duplicateIgnored, ')
           ..write('fileSize: $fileSize, ')
           ..write('dateTaken: $dateTaken, ')
           ..write('dateModified: $dateModified, ')
@@ -3165,6 +3377,10 @@ typedef $$PhotosTableCreateCompanionBuilder =
       Value<String> relativePath,
       required String displayName,
       Value<String> fileHash,
+      Value<String> perceptualHash,
+      Value<String?> duplicateGroupId,
+      Value<String> duplicateKind,
+      Value<bool> duplicateIgnored,
       Value<int> fileSize,
       Value<int?> dateTaken,
       required int dateModified,
@@ -3187,6 +3403,10 @@ typedef $$PhotosTableUpdateCompanionBuilder =
       Value<String> relativePath,
       Value<String> displayName,
       Value<String> fileHash,
+      Value<String> perceptualHash,
+      Value<String?> duplicateGroupId,
+      Value<String> duplicateKind,
+      Value<bool> duplicateIgnored,
       Value<int> fileSize,
       Value<int?> dateTaken,
       Value<int> dateModified,
@@ -3238,6 +3458,26 @@ class $$PhotosTableFilterComposer
 
   ColumnFilters<String> get fileHash => $composableBuilder(
     column: $table.fileHash,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get perceptualHash => $composableBuilder(
+    column: $table.perceptualHash,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get duplicateGroupId => $composableBuilder(
+    column: $table.duplicateGroupId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get duplicateKind => $composableBuilder(
+    column: $table.duplicateKind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get duplicateIgnored => $composableBuilder(
+    column: $table.duplicateIgnored,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -3341,6 +3581,26 @@ class $$PhotosTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get perceptualHash => $composableBuilder(
+    column: $table.perceptualHash,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get duplicateGroupId => $composableBuilder(
+    column: $table.duplicateGroupId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get duplicateKind => $composableBuilder(
+    column: $table.duplicateKind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get duplicateIgnored => $composableBuilder(
+    column: $table.duplicateIgnored,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get fileSize => $composableBuilder(
     column: $table.fileSize,
     builder: (column) => ColumnOrderings(column),
@@ -3437,6 +3697,26 @@ class $$PhotosTableAnnotationComposer
   GeneratedColumn<String> get fileHash =>
       $composableBuilder(column: $table.fileHash, builder: (column) => column);
 
+  GeneratedColumn<String> get perceptualHash => $composableBuilder(
+    column: $table.perceptualHash,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get duplicateGroupId => $composableBuilder(
+    column: $table.duplicateGroupId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get duplicateKind => $composableBuilder(
+    column: $table.duplicateKind,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get duplicateIgnored => $composableBuilder(
+    column: $table.duplicateIgnored,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<int> get fileSize =>
       $composableBuilder(column: $table.fileSize, builder: (column) => column);
 
@@ -3516,6 +3796,10 @@ class $$PhotosTableTableManager
                 Value<String> relativePath = const Value.absent(),
                 Value<String> displayName = const Value.absent(),
                 Value<String> fileHash = const Value.absent(),
+                Value<String> perceptualHash = const Value.absent(),
+                Value<String?> duplicateGroupId = const Value.absent(),
+                Value<String> duplicateKind = const Value.absent(),
+                Value<bool> duplicateIgnored = const Value.absent(),
                 Value<int> fileSize = const Value.absent(),
                 Value<int?> dateTaken = const Value.absent(),
                 Value<int> dateModified = const Value.absent(),
@@ -3536,6 +3820,10 @@ class $$PhotosTableTableManager
                 relativePath: relativePath,
                 displayName: displayName,
                 fileHash: fileHash,
+                perceptualHash: perceptualHash,
+                duplicateGroupId: duplicateGroupId,
+                duplicateKind: duplicateKind,
+                duplicateIgnored: duplicateIgnored,
                 fileSize: fileSize,
                 dateTaken: dateTaken,
                 dateModified: dateModified,
@@ -3558,6 +3846,10 @@ class $$PhotosTableTableManager
                 Value<String> relativePath = const Value.absent(),
                 required String displayName,
                 Value<String> fileHash = const Value.absent(),
+                Value<String> perceptualHash = const Value.absent(),
+                Value<String?> duplicateGroupId = const Value.absent(),
+                Value<String> duplicateKind = const Value.absent(),
+                Value<bool> duplicateIgnored = const Value.absent(),
                 Value<int> fileSize = const Value.absent(),
                 Value<int?> dateTaken = const Value.absent(),
                 required int dateModified,
@@ -3578,6 +3870,10 @@ class $$PhotosTableTableManager
                 relativePath: relativePath,
                 displayName: displayName,
                 fileHash: fileHash,
+                perceptualHash: perceptualHash,
+                duplicateGroupId: duplicateGroupId,
+                duplicateKind: duplicateKind,
+                duplicateIgnored: duplicateIgnored,
                 fileSize: fileSize,
                 dateTaken: dateTaken,
                 dateModified: dateModified,

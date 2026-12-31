@@ -4,6 +4,7 @@ import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 
 import '../../core/constants/system_categories.dart';
+import '../../core/utils/perceptual_hash.dart';
 import '../models/domain_models.dart';
 import 'tables.dart';
 
@@ -15,7 +16,7 @@ class AppDatabase extends _$AppDatabase {
       : super(executor ?? driftDatabase(name: 'starfolio_db'));
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -34,6 +35,15 @@ class AppDatabase extends _$AppDatabase {
           ''');
           await _seedSystemCategories();
         },
+        onUpgrade: (m, from, to) async {
+          if (from < 2) {
+            await m.addColumn(photos, photos.perceptualHash);
+            await m.addColumn(photos, photos.duplicateGroupId);
+            await m.addColumn(photos, photos.duplicateKind);
+            await m.addColumn(photos, photos.duplicateIgnored);
+            await _seedSystemCategories();
+          }
+        },
         beforeOpen: (details) async {
           await customStatement('PRAGMA foreign_keys = ON');
           await _seedSystemCategories();
@@ -46,9 +56,23 @@ class AppDatabase extends _$AppDatabase {
       CategoriesCompanion.insert(
         id: SystemCategories.uncategorized,
         name: SystemCategories.uncategorizedName,
-        description: const Value('不满足任何自定义规则或置信度低于阈值时自动归入'),
-        priority: const Value(9998),
+        description: const Value('新扫描图片、低置信度或未匹配规则时默认归入此处'),
+        priority: const Value(9997),
         colorValue: SystemCategories.uncategorizedColor,
+        enabled: const Value(true),
+        isSystem: const Value(true),
+        sortOrder: const Value(9997),
+        updatedAt: now,
+      ),
+      mode: InsertMode.insertOrIgnore,
+    );
+    await into(categories).insert(
+      CategoriesCompanion.insert(
+        id: SystemCategories.duplicates,
+        name: SystemCategories.duplicatesName,
+        description: const Value('完全相同或极其接近的照片自动聚组，供你自主决定是否删除'),
+        priority: const Value(9998),
+        colorValue: SystemCategories.duplicatesColor,
         enabled: const Value(true),
         isSystem: const Value(true),
         sortOrder: const Value(9998),
@@ -60,7 +84,7 @@ class AppDatabase extends _$AppDatabase {
       CategoriesCompanion.insert(
         id: SystemCategories.excluded,
         name: SystemCategories.excludedName,
-        description: const Value('用户排除目录或人工排除的照片，严禁上传云端'),
+        description: const Value('排除目录、人工排除或本地隐私拦截照片，严禁上传云端'),
         priority: const Value(9999),
         colorValue: SystemCategories.excludedColor,
         enabled: const Value(true),
@@ -69,6 +93,34 @@ class AppDatabase extends _$AppDatabase {
         updatedAt: now,
       ),
       mode: InsertMode.insertOrIgnore,
+    );
+    // 同步历史 v1 升级用户的系统兜底相册名称，保持与全应用文案一致。
+    await (update(categories)
+          ..where((t) => t.id.equals(SystemCategories.uncategorized)))
+        .write(
+      CategoriesCompanion(
+        name: const Value(SystemCategories.uncategorizedName),
+        colorValue: const Value(SystemCategories.uncategorizedColor),
+        updatedAt: Value(now),
+      ),
+    );
+    await (update(categories)
+          ..where((t) => t.id.equals(SystemCategories.duplicates)))
+        .write(
+      CategoriesCompanion(
+        name: const Value(SystemCategories.duplicatesName),
+        colorValue: const Value(SystemCategories.duplicatesColor),
+        updatedAt: Value(now),
+      ),
+    );
+    await (update(categories)
+          ..where((t) => t.id.equals(SystemCategories.excluded)))
+        .write(
+      CategoriesCompanion(
+        name: const Value(SystemCategories.excludedName),
+        colorValue: const Value(SystemCategories.excludedColor),
+        updatedAt: Value(now),
+      ),
     );
   }
 
@@ -119,23 +171,9 @@ class AppDatabase extends _$AppDatabase {
     return rows.map(_mapCategory).toList(growable: false);
   }
 
-  Stream<List<CategoryRuleModel>> watchCustomCategories() {
-    final query = select(categories)
-      ..where((tbl) => tbl.isSystem.equals(false))
-      ..orderBy([
-        (tbl) => OrderingTerm.asc(tbl.priority),
-        (tbl) => OrderingTerm.asc(tbl.sortOrder),
-      ]);
-    return query.watch().map(
-          (rows) => rows.map(_mapCategory).toList(growable: false),
-        );
-  }
-
   Future<List<CategoryRuleModel>> getEnabledCustomCategories() async {
     final query = select(categories)
-      ..where(
-        (tbl) => tbl.isSystem.equals(false) & tbl.enabled.equals(true),
-      )
+      ..where((tbl) => tbl.isSystem.equals(false) & tbl.enabled.equals(true))
       ..orderBy([
         (tbl) => OrderingTerm.asc(tbl.priority),
         (tbl) => OrderingTerm.asc(tbl.sortOrder),
@@ -199,7 +237,6 @@ class AppDatabase extends _$AppDatabase {
       throw ArgumentError('系统内置兜底分类不可删除');
     }
     await transaction(() async {
-      // 删除前将原本属于该分类的照片转移至未分类兜底类。
       await (update(classifications)..where((t) => t.categoryId.equals(id)))
           .write(
         ClassificationsCompanion(
@@ -243,6 +280,30 @@ class AppDatabase extends _$AppDatabase {
             coverMediaStoreId: row.readNullable<String>('cover_id'),
           ),
         );
+      } else if (cat.id == SystemCategories.duplicates) {
+        final row = await customSelect(
+          '''
+          SELECT COUNT(*) AS cnt,
+                 (SELECT p2.media_store_id
+                    FROM photos p2
+                   WHERE p2.duplicate_group_id IS NOT NULL
+                     AND p2.duplicate_ignored = 0
+                     AND p2.status != 'missing'
+                   ORDER BY p2.date_modified DESC
+                   LIMIT 1) AS cover_id
+            FROM photos p
+           WHERE p.duplicate_group_id IS NOT NULL
+             AND p.duplicate_ignored = 0
+             AND p.status != 'missing'
+          ''',
+        ).getSingle();
+        result.add(
+          CategorySummary(
+            category: cat,
+            photoCount: row.read<int>('cnt'),
+            coverMediaStoreId: row.readNullable<String>('cover_id'),
+          ),
+        );
       } else {
         final row = await customSelect(
           '''
@@ -251,13 +312,13 @@ class AppDatabase extends _$AppDatabase {
                     FROM classifications c2
                     JOIN photos p2 ON p2.id = c2.photo_id
                    WHERE c2.category_id = ?
-                     AND p2.status NOT IN ('missing', 'excluded')
+                     AND p2.status NOT IN ('missing', 'excluded', 'sensitive')
                    ORDER BY p2.date_modified DESC
                    LIMIT 1) AS cover_id
             FROM classifications c
             JOIN photos p ON p.id = c.photo_id
            WHERE c.category_id = ?
-             AND p.status NOT IN ('missing', 'excluded')
+             AND p.status NOT IN ('missing', 'excluded', 'sensitive')
           ''',
           variables: [Variable.withString(cat.id), Variable.withString(cat.id)],
         ).getSingle();
@@ -274,7 +335,7 @@ class AppDatabase extends _$AppDatabase {
   }
 
   // ---------------------------------------------------------------------------
-  // Photos Incremental Sync & Classification Persistence
+  // Photos Incremental Sync & Scan-to-Uncategorized
   // ---------------------------------------------------------------------------
 
   Future<Photo?> getPhotoByMediaStoreId(String mediaStoreId) {
@@ -284,6 +345,35 @@ class AppDatabase extends _$AppDatabase {
 
   Future<void> upsertPhoto(PhotosCompanion companion) async {
     await into(photos).insertOnConflictUpdate(companion);
+  }
+
+  /// 扫描新图/变动图直接归入「待归类（uncategorized）」兜底类，自动分类统一从此读取。
+  Future<void> upsertScannedPhotoAsUncategorized({
+    required PhotosCompanion photoCompanion,
+    required String photoId,
+  }) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await transaction(() async {
+      await into(photos).insertOnConflictUpdate(photoCompanion);
+      final existing = await (select(classifications)
+            ..where((t) => t.photoId.equals(photoId)))
+          .getSingleOrNull();
+      if (existing == null || !existing.isManualOverride) {
+        await into(classifications).insertOnConflictUpdate(
+          ClassificationsCompanion.insert(
+            photoId: photoId,
+            categoryId: SystemCategories.uncategorized,
+            confidence: const Value(0.0),
+            suggestedName: Value(existing?.suggestedName ?? ''),
+            reason: const Value('新扫描入库，等待 AI 自动分类'),
+            tagsJson: Value(existing?.tagsJson ?? '[]'),
+            isManualOverride: const Value(false),
+            updatedAt: now,
+          ),
+        );
+      }
+      await _syncFtsForPhoto(photoId);
+    });
   }
 
   Future<void> markMissingPhotosNotIn(Set<String> activeMediaStoreIds) async {
@@ -297,6 +387,7 @@ class AppDatabase extends _$AppDatabase {
           await (update(photos)..where((t) => t.id.equals(row.id))).write(
             PhotosCompanion(
               status: const Value(PhotoStatus.missing),
+              duplicateGroupId: const Value(null),
               updatedAt: Value(now),
             ),
           );
@@ -305,24 +396,208 @@ class AppDatabase extends _$AppDatabase {
     });
   }
 
-  Future<List<Photo>> getPendingPhotos({int? limit}) async {
-    final query = select(photos)
-      ..where((t) => t.status.equals(PhotoStatus.pending))
-      ..orderBy([(t) => OrderingTerm.desc(t.dateModified)]);
-    if (limit != null) {
-      query.limit(limit);
-    }
-    return query.get();
+  /// 读取「待归类（uncategorized）」中待自动分类上传的照片。
+  Future<List<Photo>> getUncategorizedPendingPhotos({int? limit}) async {
+    final sql = '''
+      SELECT p.*
+        FROM photos p
+        LEFT JOIN classifications c ON c.photo_id = p.id
+       WHERE p.status = 'pending'
+         AND p.privacy_flag = 0
+         AND (
+           c.photo_id IS NULL
+           OR (c.category_id = ? AND c.is_manual_override = 0)
+         )
+       ORDER BY p.date_modified DESC
+       ${limit != null ? 'LIMIT $limit' : ''}
+    ''';
+    final rows = await customSelect(
+      sql,
+      variables: [Variable.withString(SystemCategories.uncategorized)],
+    ).get();
+    return rows.map((r) => photos.map(r.data)).toList(growable: false);
   }
+
+  Future<List<Photo>> getPendingPhotos({int? limit}) =>
+      getUncategorizedPendingPhotos(limit: limit);
 
   Future<int> countPendingPhotos() async {
     final row = await customSelect(
-      "SELECT COUNT(*) AS cnt FROM photos WHERE status = 'pending'",
+      '''
+      SELECT COUNT(*) AS cnt
+        FROM photos p
+        LEFT JOIN classifications c ON c.photo_id = p.id
+       WHERE p.status = 'pending'
+         AND p.privacy_flag = 0
+         AND (
+           c.photo_id IS NULL
+           OR (c.category_id = ? AND c.is_manual_override = 0)
+         )
+      ''',
+      variables: [Variable.withString(SystemCategories.uncategorized)],
     ).getSingle();
     return row.read<int>('cnt');
   }
 
-  /// 按 file_hash 与 rule_set_hash 查找已有分类结果，命中可直接复用避免重复计费。
+  // ---------------------------------------------------------------------------
+  // Deduplication (Exact fileHash + Perceptual dHash)
+  // ---------------------------------------------------------------------------
+
+  Future<List<DuplicateCandidate>> getDuplicateCandidates() async {
+    final rows = await customSelect(
+      '''
+      SELECT id, file_hash, perceptual_hash
+        FROM photos
+       WHERE status NOT IN ('missing')
+         AND duplicate_ignored = 0
+         AND (file_hash != '' OR perceptual_hash != '')
+      ''',
+    ).get();
+    return rows
+        .map(
+          (r) => DuplicateCandidate(
+            photoId: r.read<String>('id'),
+            fileHash: r.read<String>('file_hash'),
+            perceptualHash: r.read<String>('perceptual_hash'),
+          ),
+        )
+        .toList(growable: false);
+  }
+
+  Future<void> applyDuplicateAssignments(
+    Map<String, DuplicateAssignment> assignments,
+  ) async {
+    await transaction(() async {
+      await customStatement('''
+        UPDATE photos
+           SET duplicate_group_id = NULL,
+               duplicate_kind = ''
+         WHERE duplicate_ignored = 0
+      ''');
+      for (final entry in assignments.entries) {
+        await (update(photos)..where((t) => t.id.equals(entry.key))).write(
+          PhotosCompanion(
+            duplicateGroupId: Value(entry.value.groupId),
+            duplicateKind: Value(entry.value.kind),
+          ),
+        );
+      }
+    });
+  }
+
+  Future<List<DuplicateGroup>> getDuplicateGroups() async {
+    final rows = await customSelect(
+      '''
+      SELECT p.*,
+             c.category_id,
+             cat.name AS category_name,
+             cat.color_value AS category_color_value,
+             c.confidence,
+             c.secondary_category_id,
+             c.suggested_name,
+             c.reason,
+             c.tags_json,
+             c.is_manual_override,
+             c.model_name
+        FROM photos p
+        LEFT JOIN classifications c ON c.photo_id = p.id
+        LEFT JOIN categories cat ON cat.id = c.category_id
+       WHERE p.duplicate_group_id IS NOT NULL
+         AND p.duplicate_ignored = 0
+         AND p.status != 'missing'
+       ORDER BY p.duplicate_kind ASC, p.date_modified DESC
+      ''',
+    ).get();
+
+    final grouped = <String, List<PhotoWithClassification>>{};
+    final kinds = <String, String>{};
+    for (final row in rows) {
+      final photo = _mapJoinedPhoto(row);
+      final gid = photo.duplicateGroupId;
+      if (gid == null || gid.isEmpty) continue;
+      grouped.putIfAbsent(gid, () => []).add(photo);
+      kinds[gid] = photo.duplicateKind;
+    }
+
+    final result = <DuplicateGroup>[];
+    for (final entry in grouped.entries) {
+      if (entry.value.length < 2) continue;
+      final kind = kinds[entry.key] ?? DuplicateKind.similar;
+      int? similarity;
+      if (kind == DuplicateKind.exact) {
+        similarity = 100;
+      } else {
+        final baseHash = entry.value.first.perceptualHash;
+        if (baseHash.length == 16) {
+          var worstDist = 0;
+          for (final item in entry.value.skip(1)) {
+            if (item.perceptualHash.length == 16) {
+              final d = PerceptualHash.hammingDistance(
+                baseHash,
+                item.perceptualHash,
+              );
+              if (d > worstDist) worstDist = d;
+            }
+          }
+          similarity = PerceptualHash.similarityPercent(worstDist);
+        }
+      }
+      result.add(
+        DuplicateGroup(
+          groupId: entry.key,
+          kind: kind,
+          photos: entry.value,
+          similarityPercent: similarity,
+        ),
+      );
+    }
+
+    result.sort((a, b) {
+      if (a.isExact != b.isExact) return a.isExact ? -1 : 1;
+      return b.photos.length.compareTo(a.photos.length);
+    });
+    return result;
+  }
+
+  Future<void> ignoreDuplicateGroup(String groupId) async {
+    await (update(photos)..where((t) => t.duplicateGroupId.equals(groupId)))
+        .write(
+      const PhotosCompanion(
+        duplicateIgnored: Value(true),
+        duplicateGroupId: Value(null),
+        duplicateKind: Value(''),
+      ),
+    );
+  }
+
+  Future<void> deletePhotoRecords(List<String> photoIds) async {
+    if (photoIds.isEmpty) return;
+    await transaction(() async {
+      for (final id in photoIds) {
+        await customStatement('DELETE FROM photos_fts WHERE photo_id = ?', [id]);
+        await (delete(photos)..where((t) => t.id.equals(id))).go();
+      }
+    });
+  }
+
+  Future<void> updatePhotoHashes({
+    required String photoId,
+    required String fileHash,
+    String? perceptualHash,
+  }) async {
+    await (update(photos)..where((t) => t.id.equals(photoId))).write(
+      PhotosCompanion(
+        fileHash: Value(fileHash),
+        perceptualHash:
+            perceptualHash != null ? Value(perceptualHash) : const Value.absent(),
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Classification Persistence & Reuse
+  // ---------------------------------------------------------------------------
+
   Future<Classification?> findReusableClassification({
     required String fileHash,
     required String ruleSetHash,
@@ -381,7 +656,9 @@ class AppDatabase extends _$AppDatabase {
           ocrText: Value(ocrText),
           privacyFlag: Value(isSensitive),
           privacyHitReason: Value(hitReason),
-          status: Value(isSensitive ? PhotoStatus.sensitive : PhotoStatus.pending),
+          status: Value(
+            isSensitive ? PhotoStatus.sensitive : PhotoStatus.pending,
+          ),
           errorMessage: const Value(null),
           updatedAt: Value(now),
         ),
@@ -390,7 +667,7 @@ class AppDatabase extends _$AppDatabase {
         await into(classifications).insertOnConflictUpdate(
           ClassificationsCompanion.insert(
             photoId: photoId,
-            categoryId: SystemCategories.uncategorized,
+            categoryId: SystemCategories.excluded,
             confidence: const Value(0.0),
             suggestedName: const Value('本地敏感·待人工确认'),
             reason: Value('隐私规则拦截：$hitReason（未上传云端）'),
@@ -409,11 +686,12 @@ class AppDatabase extends _$AppDatabase {
     required String photoId,
     required String message,
   }) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
     await (update(photos)..where((t) => t.id.equals(photoId))).write(
       PhotosCompanion(
         status: const Value(PhotoStatus.classified),
         errorMessage: Value(message),
-        updatedAt: Value(DateTime.now().millisecondsSinceEpoch),
+        updatedAt: Value(now),
       ),
     );
     await into(classifications).insertOnConflictUpdate(
@@ -423,7 +701,7 @@ class AppDatabase extends _$AppDatabase {
         confidence: const Value(0.0),
         suggestedName: const Value('读取失败待处理'),
         reason: Value('预处理跳过：$message'),
-        updatedAt: DateTime.now().millisecondsSinceEpoch,
+        updatedAt: now,
       ),
     );
     await _syncFtsForPhoto(photoId);
@@ -523,9 +801,7 @@ class AppDatabase extends _$AppDatabase {
                   ? PhotoStatus.excluded
                   : PhotoStatus.classified,
             ),
-            privacyFlag: Value(
-              categoryId == SystemCategories.excluded ? false : false,
-            ),
+            privacyFlag: const Value(false),
             updatedAt: Value(now),
           ),
         );
@@ -534,50 +810,154 @@ class AppDatabase extends _$AppDatabase {
     });
   }
 
-  /// 规则变更时按用户选择的范围重置待重跑照片（始终保留人工覆盖结果与排除/敏感照片）。
+  /// 规则变更时按范围重置为 pending 并退回「待归类」（始终保留人工覆盖与排除/敏感照片）。
   Future<int> applyRuleRerunScope({
     required RuleRerunScope scope,
     required double confidenceThreshold,
   }) async {
     if (scope == RuleRerunScope.newOnly) return 0;
     final now = DateTime.now().millisecondsSinceEpoch;
-    if (scope == RuleRerunScope.uncategorizedAndLowConfidence) {
-      return customUpdate(
+    return transaction(() async {
+      if (scope == RuleRerunScope.uncategorizedAndLowConfidence) {
+        final affected = await customUpdate(
+          '''
+          UPDATE photos
+             SET status = 'pending', updated_at = ?
+           WHERE status = 'classified'
+             AND privacy_flag = 0
+             AND id IN (
+               SELECT photo_id
+                 FROM classifications
+                WHERE is_manual_override = 0
+                  AND (category_id = ? OR confidence < ?)
+             )
+          ''',
+          variables: [
+            Variable.withInt(now),
+            Variable.withString(SystemCategories.uncategorized),
+            Variable.withReal(confidenceThreshold),
+          ],
+          updates: {photos},
+        );
+        await customUpdate(
+          '''
+          UPDATE classifications
+             SET category_id = ?, updated_at = ?
+           WHERE is_manual_override = 0
+             AND photo_id IN (
+               SELECT id FROM photos WHERE status = 'pending' AND privacy_flag = 0
+             )
+          ''',
+          variables: [
+            Variable.withString(SystemCategories.uncategorized),
+            Variable.withInt(now),
+          ],
+          updates: {classifications},
+        );
+        return affected;
+      }
+
+      final affected = await customUpdate(
         '''
         UPDATE photos
            SET status = 'pending', updated_at = ?
          WHERE status = 'classified'
            AND privacy_flag = 0
-           AND id IN (
-             SELECT photo_id
-               FROM classifications
-              WHERE is_manual_override = 0
-                AND (category_id = ? OR confidence < ?)
+           AND id NOT IN (
+             SELECT photo_id FROM classifications WHERE is_manual_override = 1
+           )
+        ''',
+        variables: [Variable.withInt(now)],
+        updates: {photos},
+      );
+      await customUpdate(
+        '''
+        UPDATE classifications
+           SET category_id = ?, updated_at = ?
+         WHERE is_manual_override = 0
+           AND photo_id IN (
+             SELECT id FROM photos WHERE status = 'pending' AND privacy_flag = 0
            )
         ''',
         variables: [
-          Variable.withInt(now),
           Variable.withString(SystemCategories.uncategorized),
-          Variable.withReal(confidenceThreshold),
+          Variable.withInt(now),
         ],
-        updates: {photos},
+        updates: {classifications},
       );
-    }
+      return affected;
+    });
+  }
 
-    // allExceptManual
-    return customUpdate(
+  // ---------------------------------------------------------------------------
+  // Physical Move Ledger DAO (Milestone 2)
+  // ---------------------------------------------------------------------------
+
+  Future<void> insertMoveLedgerEntries(
+    List<MoveLedgerCompanion> entries,
+  ) async {
+    if (entries.isEmpty) return;
+    await batch((b) {
+      b.insertAll(moveLedger, entries);
+    });
+  }
+
+  Future<List<MoveLedgerItem>> getMoveLedgerItems() async {
+    final rows = await customSelect(
       '''
-      UPDATE photos
-         SET status = 'pending', updated_at = ?
-       WHERE status = 'classified'
-         AND privacy_flag = 0
-         AND id NOT IN (
-           SELECT photo_id FROM classifications WHERE is_manual_override = 1
-         )
+      SELECT l.*, COALESCE(p.display_name, '') AS photo_display_name
+        FROM move_ledger l
+        LEFT JOIN photos p ON p.id = l.photo_id
+       ORDER BY l.moved_at DESC
       ''',
-      variables: [Variable.withInt(now)],
-      updates: {photos},
+    ).get();
+    return rows
+        .map(
+          (r) => MoveLedgerItem(
+            id: r.read<String>('id'),
+            batchId: r.read<String>('batch_id'),
+            photoId: r.read<String>('photo_id'),
+            photoDisplayName: r.read<String>('photo_display_name'),
+            actionType: r.read<String>('action_type'),
+            srcPath: r.read<String>('src_path'),
+            dstPath: r.read<String>('dst_path'),
+            originalMtime: r.read<int>('original_mtime'),
+            movedAt: DateTime.fromMillisecondsSinceEpoch(r.read<int>('moved_at')),
+            revertedAt: r.readNullable<int>('reverted_at') != null
+                ? DateTime.fromMillisecondsSinceEpoch(
+                    r.read<int>('reverted_at'),
+                  )
+                : null,
+          ),
+        )
+        .toList(growable: false);
+  }
+
+  Future<void> markLedgerReverted(List<String> ledgerIds) async {
+    if (ledgerIds.isEmpty) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await (update(moveLedger)..where((t) => t.id.isIn(ledgerIds))).write(
+      MoveLedgerCompanion(revertedAt: Value(now)),
     );
+  }
+
+  Future<void> updatePhotoLocationAfterPhysicalOp({
+    required String photoId,
+    required String newPath,
+    required String newRelativePath,
+    required String newDisplayName,
+  }) async {
+    await transaction(() async {
+      await (update(photos)..where((t) => t.id.equals(photoId))).write(
+        PhotosCompanion(
+          contentUri: Value(newPath),
+          relativePath: Value(newRelativePath),
+          displayName: Value(newDisplayName),
+          updatedAt: Value(DateTime.now().millisecondsSinceEpoch),
+        ),
+      );
+      await _syncFtsForPhoto(photoId);
+    });
   }
 
   Future<void> _syncFtsForPhoto(String photoId) async {
@@ -669,7 +1049,7 @@ class AppDatabase extends _$AppDatabase {
             JOIN photos p ON p.id = c.photo_id
             LEFT JOIN categories cat ON cat.id = c.category_id
            WHERE c.category_id = ?
-             AND p.status NOT IN ('missing', 'excluded')
+             AND p.status NOT IN ('missing', 'excluded', 'sensitive')
            ORDER BY p.date_modified DESC
           ''';
 
@@ -731,7 +1111,6 @@ class AppDatabase extends _$AppDatabase {
     return rows.map(_mapJoinedPhoto).toList(growable: false);
   }
 
-  /// 全文中文秒搜：>=3 字走 FTS5 trigram MATCH，1~2 字自动走 LIKE 兜底消除 trigram 盲区。
   Future<List<PhotoWithClassification>> searchPhotos(String rawQuery) async {
     final trimmed = rawQuery.trim();
     if (trimmed.isEmpty) return const [];
@@ -844,9 +1223,10 @@ class AppDatabase extends _$AppDatabase {
       SELECT
         SUM(CASE WHEN p.status != 'missing' THEN 1 ELSE 0 END) AS total_photos,
         SUM(CASE WHEN p.status = 'classified' THEN 1 ELSE 0 END) AS classified_count,
-        SUM(CASE WHEN p.status = 'pending' THEN 1 ELSE 0 END) AS pending_count,
+        SUM(CASE WHEN p.status = 'pending' AND p.privacy_flag = 0 THEN 1 ELSE 0 END) AS pending_count,
         SUM(CASE WHEN p.status = 'sensitive' OR p.privacy_flag = 1 THEN 1 ELSE 0 END) AS sensitive_count,
         SUM(CASE WHEN p.status = 'excluded' THEN 1 ELSE 0 END) AS excluded_count,
+        SUM(CASE WHEN p.duplicate_group_id IS NOT NULL AND p.duplicate_ignored = 0 AND p.status != 'missing' THEN 1 ELSE 0 END) AS duplicate_count,
         SUM(
           CASE WHEN p.status NOT IN ('missing', 'excluded')
             AND (
@@ -880,6 +1260,7 @@ class AppDatabase extends _$AppDatabase {
       inboxCount: row.readNullable<int>('inbox_count') ?? 0,
       sensitiveCount: row.readNullable<int>('sensitive_count') ?? 0,
       excludedCount: row.readNullable<int>('excluded_count') ?? 0,
+      duplicateCount: row.readNullable<int>('duplicate_count') ?? 0,
       totalPromptTokens: row.readNullable<int>('total_prompt_tokens') ?? 0,
       totalCompletionTokens:
           row.readNullable<int>('total_completion_tokens') ?? 0,
@@ -927,6 +1308,9 @@ class AppDatabase extends _$AppDatabase {
       privacyHitReason: r.read<String>('privacy_hit_reason'),
       status: r.read<String>('status'),
       errorMessage: r.readNullable<String>('error_message'),
+      perceptualHash: r.read<String>('perceptual_hash'),
+      duplicateGroupId: r.readNullable<String>('duplicate_group_id'),
+      duplicateKind: r.read<String>('duplicate_kind'),
       categoryId: r.readNullable<String>('category_id'),
       categoryName: r.readNullable<String>('category_name'),
       categoryColorValue: r.readNullable<int>('category_color_value'),

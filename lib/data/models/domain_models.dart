@@ -114,6 +114,9 @@ class PhotoWithClassification {
     required this.privacyHitReason,
     required this.status,
     this.errorMessage,
+    this.perceptualHash = '',
+    this.duplicateGroupId,
+    this.duplicateKind = '',
     this.categoryId,
     this.categoryName,
     this.categoryColorValue,
@@ -142,6 +145,9 @@ class PhotoWithClassification {
   final String privacyHitReason;
   final String status;
   final String? errorMessage;
+  final String perceptualHash;
+  final String? duplicateGroupId;
+  final String duplicateKind;
 
   final String? categoryId;
   final String? categoryName;
@@ -160,6 +166,63 @@ class PhotoWithClassification {
   }
 }
 
+class DuplicateGroup {
+  const DuplicateGroup({
+    required this.groupId,
+    required this.kind,
+    required this.photos,
+    this.similarityPercent,
+  });
+
+  final String groupId;
+  final String kind; // exact | similar
+  final List<PhotoWithClassification> photos;
+  final int? similarityPercent;
+
+  bool get isExact => kind == 'exact';
+
+  /// 推荐保留分辨率最高、文件最大且最早拍摄的一张，其余作为默认待清理副本。
+  String get recommendedKeepPhotoId {
+    final sorted = List<PhotoWithClassification>.from(photos)
+      ..sort((a, b) {
+        final pxA = a.width * a.height;
+        final pxB = b.width * b.height;
+        if (pxA != pxB) return pxB.compareTo(pxA);
+        if (a.fileSize != b.fileSize) return b.fileSize.compareTo(a.fileSize);
+        return a.dateModified.compareTo(b.dateModified);
+      });
+    return sorted.first.photoId;
+  }
+}
+
+class MoveLedgerItem {
+  const MoveLedgerItem({
+    required this.id,
+    required this.batchId,
+    required this.photoId,
+    required this.photoDisplayName,
+    required this.actionType,
+    required this.srcPath,
+    required this.dstPath,
+    required this.originalMtime,
+    required this.movedAt,
+    this.revertedAt,
+  });
+
+  final String id;
+  final String batchId;
+  final String photoId;
+  final String photoDisplayName;
+  final String actionType;
+  final String srcPath;
+  final String dstPath;
+  final int originalMtime;
+  final DateTime movedAt;
+  final DateTime? revertedAt;
+
+  bool get isReverted => revertedAt != null;
+}
+
 class LibraryStats {
   const LibraryStats({
     required this.totalPhotos,
@@ -168,6 +231,7 @@ class LibraryStats {
     required this.inboxCount,
     required this.sensitiveCount,
     required this.excludedCount,
+    required this.duplicateCount,
     required this.totalPromptTokens,
     required this.totalCompletionTokens,
   });
@@ -178,6 +242,7 @@ class LibraryStats {
   final int inboxCount;
   final int sensitiveCount;
   final int excludedCount;
+  final int duplicateCount;
   final int totalPromptTokens;
   final int totalCompletionTokens;
 }

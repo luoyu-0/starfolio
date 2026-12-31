@@ -164,6 +164,81 @@ class BailianApiClient {
     return result.content.trim();
   }
 
+  /// 低置信度二次复判：仅附带 1~2 个候选分类的参考样图与待分类图做对比判定（M2）。
+  Future<AiCompletionResult> verifyWithReferenceImages({
+    required String baseUrl,
+    required String apiKey,
+    required String model,
+    required String systemPrompt,
+    required String userPromptText,
+    required Uint8List targetImageBytes,
+    required List<({String categoryId, String categoryName, List<Uint8List> images})>
+        candidates,
+    CancelToken? cancelToken,
+  }) async {
+    final userContent = <Map<String, dynamic>>[];
+    for (final candidate in candidates) {
+      if (candidate.images.isEmpty) continue;
+      userContent.add({
+        'type': 'text',
+        'text': '候选分类「${candidate.categoryName}」(id="${candidate.categoryId}") 的参考样图如下：',
+      });
+      for (final img in candidate.images.take(2)) {
+        userContent.add({
+          'type': 'image_url',
+          'image_url': {
+            'url': 'data:image/jpeg;base64,${base64Encode(img)}',
+          },
+        });
+      }
+    }
+    userContent.add({
+      'type': 'text',
+      'text': '待分类的目标图片如下，请严格对比上述参考样图特征做出最终归类判断：',
+    });
+    userContent.add({
+      'type': 'image_url',
+      'image_url': {
+        'url': 'data:image/jpeg;base64,${base64Encode(targetImageBytes)}',
+      },
+    });
+    userContent.add({'type': 'text', 'text': userPromptText});
+
+    final body = <String, dynamic>{
+      'model': model.trim(),
+      'temperature': 0.05,
+      'response_format': {'type': 'json_object'},
+      'messages': [
+        {'role': 'system', 'content': systemPrompt},
+        {'role': 'user', 'content': userContent},
+      ],
+    };
+
+    try {
+      return await _postWithRetry(
+        url: _endpoint(baseUrl),
+        apiKey: apiKey,
+        body: body,
+        fallbackModel: model.trim(),
+        cancelToken: cancelToken,
+      );
+    } on BailianApiException catch (e) {
+      if (e.statusCode == 400 &&
+          e.message.toLowerCase().contains('response_format')) {
+        final fallbackBody = Map<String, dynamic>.from(body)
+          ..remove('response_format');
+        return _postWithRetry(
+          url: _endpoint(baseUrl),
+          apiKey: apiKey,
+          body: fallbackBody,
+          fallbackModel: model.trim(),
+          cancelToken: cancelToken,
+        );
+      }
+      rethrow;
+    }
+  }
+
   /// 测试百炼 API 配置连通性。
   Future<ConnectionTestResult> testConnection({
     required String baseUrl,

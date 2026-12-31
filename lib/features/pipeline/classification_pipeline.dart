@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,7 +17,9 @@ import '../../data/repositories/settings_repository.dart';
 import '../../data/services/bailian_api_client.dart';
 import '../../data/services/image_compressor.dart';
 import '../../data/services/media_scan_service.dart';
+import '../../data/services/native_file_ops_service.dart';
 import '../../data/services/ocr_service.dart';
+import '../../data/services/physical_organizer_service.dart';
 
 enum PipelinePhase {
   idle,
@@ -34,10 +37,13 @@ class PipelineState {
     this.phase = PipelinePhase.idle,
     this.scannedCount = 0,
     this.excludedCount = 0,
+    this.duplicatePhotoCount = 0,
     this.totalPending = 0,
     this.processedCount = 0,
     this.reusedCount = 0,
+    this.verifiedCount = 0,
     this.sensitiveCount = 0,
+    this.autoMovedCount = 0,
     this.skippedErrorCount = 0,
     this.sessionPromptTokens = 0,
     this.sessionCompletionTokens = 0,
@@ -49,10 +55,13 @@ class PipelineState {
   final PipelinePhase phase;
   final int scannedCount;
   final int excludedCount;
+  final int duplicatePhotoCount;
   final int totalPending;
   final int processedCount;
   final int reusedCount;
+  final int verifiedCount;
   final int sensitiveCount;
+  final int autoMovedCount;
   final int skippedErrorCount;
   final int sessionPromptTokens;
   final int sessionCompletionTokens;
@@ -72,10 +81,13 @@ class PipelineState {
     PipelinePhase? phase,
     int? scannedCount,
     int? excludedCount,
+    int? duplicatePhotoCount,
     int? totalPending,
     int? processedCount,
     int? reusedCount,
+    int? verifiedCount,
     int? sensitiveCount,
+    int? autoMovedCount,
     int? skippedErrorCount,
     int? sessionPromptTokens,
     int? sessionCompletionTokens,
@@ -87,10 +99,13 @@ class PipelineState {
       phase: phase ?? this.phase,
       scannedCount: scannedCount ?? this.scannedCount,
       excludedCount: excludedCount ?? this.excludedCount,
+      duplicatePhotoCount: duplicatePhotoCount ?? this.duplicatePhotoCount,
       totalPending: totalPending ?? this.totalPending,
       processedCount: processedCount ?? this.processedCount,
       reusedCount: reusedCount ?? this.reusedCount,
+      verifiedCount: verifiedCount ?? this.verifiedCount,
       sensitiveCount: sensitiveCount ?? this.sensitiveCount,
+      autoMovedCount: autoMovedCount ?? this.autoMovedCount,
       skippedErrorCount: skippedErrorCount ?? this.skippedErrorCount,
       sessionPromptTokens: sessionPromptTokens ?? this.sessionPromptTokens,
       sessionCompletionTokens:
@@ -120,19 +135,22 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
   OcrService get _ocr => _ref.read(ocrServiceProvider);
   ImageCompressor get _compressor => _ref.read(imageCompressorProvider);
   BailianApiClient get _api => _ref.read(bailianApiClientProvider);
+  NativeFileOpsService get _nativeOps => _ref.read(nativeFileOpsServiceProvider);
+  PhysicalOrganizerService get _organizer =>
+      _ref.read(physicalOrganizerServiceProvider);
   AppSettings get _settings => _ref.read(settingsProvider);
 
   void _bumpDataRevision() {
     _ref.read(dataRevisionProvider.notifier).state++;
   }
 
-  /// 第 1 步：申请相册权限并执行增量扫描，展示待处理张数与预估费用等待确认。
+  /// 第 1 步：增量扫描新图直入「待归类」，同时聚类「重复与相似」虚拟相册。
   Future<void> scanAndPrepare() async {
     if (state.isBusy) return;
     final gen = ++_generation;
     state = const PipelineState(
       phase: PipelinePhase.scanning,
-      statusMessage: '正在申请相册权限并增量扫描新图片…',
+      statusMessage: '正在扫描新照片归入「待归类」，并检测重复与相似图…',
     );
 
     try {
@@ -148,16 +166,22 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
 
       final summary = await _scanner.incrementalScan(
         excludedAlbumNames: _settings.excludedAlbums.toSet(),
+        computeDuplicateHashes: true,
       );
       if (gen != _generation) return;
       _bumpDataRevision();
+
+      final dupText = summary.duplicatePhotoCount > 0
+          ? '，检出 ${summary.duplicatePhotoCount} 张重复或相似图'
+          : '';
 
       if (summary.totalPendingCount == 0) {
         state = PipelineState(
           phase: PipelinePhase.completed,
           scannedCount: summary.scannedCount,
           excludedCount: summary.excludedCount,
-          statusMessage: '扫描完成：共 ${summary.scannedCount} 张，暂无待分类新图。',
+          duplicatePhotoCount: summary.duplicatePhotoCount,
+          statusMessage: '扫描完成：共 ${summary.scannedCount} 张$dupText，暂无待归类新图。',
         );
         return;
       }
@@ -168,9 +192,10 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
         phase: PipelinePhase.readyToConfirm,
         scannedCount: summary.scannedCount,
         excludedCount: summary.excludedCount,
+        duplicatePhotoCount: summary.duplicatePhotoCount,
         totalPending: summary.totalPendingCount,
-        statusMessage: '发现 ${summary.totalPendingCount} 张待处理图片，'
-            '预估费用约 ¥${estCost.toStringAsFixed(4)}（含本地离线 OCR 与隐私拦截）。',
+        statusMessage: '已将 ${summary.totalPendingCount} 张新图放入「待归类」$dupText。'
+            '点击开始整理（预估约 ¥${estCost.toStringAsFixed(4)}）。',
       );
     } catch (e) {
       if (gen != _generation) return;
@@ -181,7 +206,14 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
     }
   }
 
-  /// 第 2 步：用户确认后执行并发 AI 分类流水线（断点续跑 + 隐私硬拦截 + 预算熔断）。
+  /// 仅重新计算全库去重聚类（供「重复与相似」页面手动刷新）。
+  Future<int> rescanDuplicates() async {
+    final count = await _scanner.rebuildDuplicateClusters();
+    _bumpDataRevision();
+    return count;
+  }
+
+  /// 第 2 步：从「待归类」中读取待处理图片执行并发分类、样图复判与可选自动物理整理。
   Future<void> startOrResumeClassification() async {
     if (state.isBusy) return;
 
@@ -189,7 +221,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
     if (!settings.hasApiKey) {
       state = state.copyWith(
         phase: PipelinePhase.error,
-        statusMessage: '尚未配置百炼 API Key，请先前往「设置」页填写并测试连通性。',
+        statusMessage: '尚未连接 AI 服务，请先前往「设置」填入 API Key。',
       );
       return;
     }
@@ -198,17 +230,17 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
     if (enabledRules.isEmpty) {
       state = state.copyWith(
         phase: PipelinePhase.error,
-        statusMessage: '请先在「规则」页创建并启用至少 1 条自定义分类规则。',
+        statusMessage: '请先在「规则」页创建并启用至少 1 条自定义分类。',
       );
       return;
     }
 
-    final pendingPhotos = await _db.getPendingPhotos();
+    final pendingPhotos = await _db.getUncategorizedPendingPhotos();
     if (pendingPhotos.isEmpty) {
       state = state.copyWith(
         phase: PipelinePhase.completed,
         totalPending: 0,
-        statusMessage: '当前没有待处理的照片。',
+        statusMessage: '「待归类」中没有需要 AI 处理的照片。',
       );
       return;
     }
@@ -219,7 +251,10 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
 
     final ruleSetHash = PromptBuilder.computeRuleSetHash(enabledRules);
     final systemPrompt = PromptBuilder.buildSystemPrompt(enabledRules);
-    final validEnabledIds = enabledRules.map((r) => r.id).toSet();
+    final ruleMap = {for (final r in enabledRules) r.id: r};
+    final validEnabledIds = ruleMap.keys.toSet();
+    final canAutoPhysical = settings.autoPhysicalOrganize &&
+        await _nativeOps.hasAllFilesAccess();
 
     await _ref.read(settingsProvider.notifier).update(
           settings.copyWith(lastRuleSetHash: ruleSetHash),
@@ -231,12 +266,14 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
       totalPending: pendingPhotos.length,
       processedCount: 0,
       reusedCount: 0,
+      verifiedCount: 0,
       sensitiveCount: 0,
+      autoMovedCount: 0,
       skippedErrorCount: 0,
       sessionPromptTokens: 0,
       sessionCompletionTokens: 0,
       sessionEstimatedCostCny: 0.0,
-      statusMessage: '正在执行离线 OCR、隐私检测与并发分类…',
+      statusMessage: '正在从「待归类」整理照片…',
     );
 
     final workerCount = settings.concurrency
@@ -252,7 +289,6 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
         final currentIndex = nextIndex++;
         if (currentIndex >= pendingPhotos.length) return;
         final photo = pendingPhotos[currentIndex];
-
         state = state.copyWith(currentFileName: photo.displayName);
 
         try {
@@ -284,9 +320,12 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
             continue;
           }
 
-          // 1. 计算快速文件指纹，命中同规则集已有结果直接复用不重复计费。
-          final fileHash = await _scanner.computeFastFileHash(file);
+          final fileHash = photo.fileHash.isNotEmpty
+              ? photo.fileHash
+              : await _scanner.computeFastFileHash(file);
           if (gen != _generation || cancelToken.isCancelled) return;
+
+          // 1. 同规则集指纹去重复用，不重复计费。
           final reusable = await _db.findReusableClassification(
             fileHash: fileHash,
             ruleSetHash: ruleSetHash,
@@ -310,7 +349,6 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
               tags: _decodeTags(reusable.tagsJson),
               ruleSetHash: ruleSetHash,
               modelName: reusable.modelName,
-              isManualOverride: false,
             );
             state = state.copyWith(
               processedCount: state.processedCount + 1,
@@ -320,11 +358,10 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
             continue;
           }
 
-          // 2. 本地离线中文 OCR。
+          // 2. 本地离线中文 OCR + 隐私硬拦截。
           final ocrText = await _ocr.recognizeFile(file);
           if (gen != _generation || cancelToken.isCancelled) return;
 
-          // 3. 本地隐私正则拦截，命中则严禁上传云端。
           if (settings.privacyFilterEnabled) {
             final check = PrivacyGuard.inspect(
               ocrText,
@@ -355,14 +392,13 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
             hitReason: '',
           );
 
-          // 4. 按 OCR 密度选择 512px / 768px 缩略图压缩。
+          // 3. 缩略图压缩（普通 512px / 高密度文字 768px）。
           final compressedBytes = await _compressor.compressAsset(
             asset: asset,
             ocrText: ocrText,
           );
           if (gen != _generation || cancelToken.isCancelled) return;
 
-          // 5. 预算熔断检查（上传前）。
           if (settings.budgetLimitCny > 0 &&
               state.sessionEstimatedCostCny >= settings.budgetLimitCny) {
             budgetHit = true;
@@ -381,7 +417,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
             ocrText: ocrText,
           );
 
-          final completion = await _api.classifyImage(
+          var completion = await _api.classifyImage(
             baseUrl: settings.baseUrl,
             apiKey: settings.apiKey,
             model: settings.primaryModel,
@@ -392,11 +428,54 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
           );
           if (gen != _generation || cancelToken.isCancelled) return;
 
-          final parsed = PromptBuilder.parseAiClassificationJson(
+          var totalPromptTok = completion.promptTokens;
+          var totalCompletionTok = completion.completionTokens;
+          var parsed = PromptBuilder.parseAiClassificationJson(
             rawContent: completion.content,
             validEnabledCategoryIds: validEnabledIds,
             confidenceThreshold: settings.confidenceThreshold,
           );
+          var usedModel = completion.modelName;
+
+          // 4. M2 两段式参考样图二次复判：0.50 <= confidence < 0.80 且候选类配有参考样图。
+          final shouldVerify = parsed.confidence >=
+                  AppDefaults.referenceVerifyMinConfidence &&
+              parsed.confidence < AppDefaults.referenceVerifyMaxConfidence;
+          if (shouldVerify) {
+            final candidates = await _loadReferenceCandidates(
+              parsed: parsed,
+              ruleMap: ruleMap,
+            );
+            if (candidates.isNotEmpty &&
+                gen == _generation &&
+                !cancelToken.isCancelled) {
+              try {
+                final verified = await _api.verifyWithReferenceImages(
+                  baseUrl: settings.baseUrl,
+                  apiKey: settings.apiKey,
+                  model: settings.secondaryModel.trim().isNotEmpty
+                      ? settings.secondaryModel
+                      : settings.primaryModel,
+                  systemPrompt: systemPrompt,
+                  userPromptText: userPrompt,
+                  targetImageBytes: compressedBytes,
+                  candidates: candidates,
+                  cancelToken: cancelToken,
+                );
+                totalPromptTok += verified.promptTokens;
+                totalCompletionTok += verified.completionTokens;
+                parsed = PromptBuilder.parseAiClassificationJson(
+                  rawContent: verified.content,
+                  validEnabledCategoryIds: validEnabledIds,
+                  confidenceThreshold: settings.confidenceThreshold,
+                );
+                usedModel = verified.modelName;
+                state = state.copyWith(verifiedCount: state.verifiedCount + 1);
+              } catch (_) {
+                // 二次复判失败时保留首轮结果，不中断整批任务。
+              }
+            }
+          }
 
           await _db.saveClassificationResult(
             photoId: photo.id,
@@ -407,26 +486,47 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
             reason: parsed.reason,
             tags: parsed.tags,
             ruleSetHash: ruleSetHash,
-            modelName: completion.modelName,
-            promptTokens: completion.promptTokens,
-            completionTokens: completion.completionTokens,
+            modelName: usedModel,
+            promptTokens: totalPromptTok,
+            completionTokens: totalCompletionTok,
           );
 
+          // 5. M2 可选自动物理整理（仅 confidence >= 0.85 且非系统兜底类）。
+          if (canAutoPhysical &&
+              parsed.categoryId != SystemCategories.uncategorized &&
+              parsed.categoryId != SystemCategories.excluded &&
+              parsed.confidence >= AppDefaults.autoPhysicalConfidenceThreshold) {
+            final detail = await _db.getPhotoDetail(photo.id);
+            if (detail != null) {
+              final moveRes = await _organizer.organizePhotos(
+                photos: [detail],
+                categoryMap: ruleMap,
+                actionType: settings.physicalActionMode,
+                namingTemplate: settings.namingTemplate,
+                cameraVirtualOnly: settings.cameraVirtualOnly,
+              );
+              if (moveRes.succeeded > 0) {
+                state = state.copyWith(
+                  autoMovedCount: state.autoMovedCount + moveRes.succeeded,
+                );
+              }
+            }
+          }
+
           final deltaCost = AppSettings.estimateCostCny(
-            promptTokens: completion.promptTokens,
-            completionTokens: completion.completionTokens,
+            promptTokens: totalPromptTok,
+            completionTokens: totalCompletionTok,
           );
           await _ref.read(settingsProvider.notifier).addTokenUsage(
-                promptTokens: completion.promptTokens,
-                completionTokens: completion.completionTokens,
+                promptTokens: totalPromptTok,
+                completionTokens: totalCompletionTok,
               );
 
           state = state.copyWith(
             processedCount: state.processedCount + 1,
-            sessionPromptTokens:
-                state.sessionPromptTokens + completion.promptTokens,
+            sessionPromptTokens: state.sessionPromptTokens + totalPromptTok,
             sessionCompletionTokens:
-                state.sessionCompletionTokens + completion.completionTokens,
+                state.sessionCompletionTokens + totalCompletionTok,
             sessionEstimatedCostCny: state.sessionEstimatedCostCny + deltaCost,
           );
           _bumpDataRevision();
@@ -477,24 +577,68 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
       state = state.copyWith(
         phase: PipelinePhase.budgetExceeded,
         currentFileName: '',
-        statusMessage: '已触达单次预算上限（¥${settings.budgetLimitCny.toStringAsFixed(2)}），'
-            '已完成 ${state.processedCount}/${state.totalPending} 张，进度已保存可续跑。',
+        statusMessage: '已触达单次预算保护上限（¥${settings.budgetLimitCny.toStringAsFixed(2)}），'
+            '已完成 ${state.processedCount}/${state.totalPending} 张。',
       );
     } else if (cancelToken.isCancelled) {
       state = state.copyWith(
         phase: PipelinePhase.paused,
         currentFileName: '',
-        statusMessage: '已暂停：已完成 ${state.processedCount}/${state.totalPending} 张，'
-            '点击继续可断点续跑。',
+        statusMessage: '已暂停：完成 ${state.processedCount}/${state.totalPending} 张，可随时继续。',
       );
     } else {
+      final extra = <String>[
+        if (state.reusedCount > 0) '复用 ${state.reusedCount}',
+        if (state.verifiedCount > 0) '复判 ${state.verifiedCount}',
+        if (state.sensitiveCount > 0) '拦截 ${state.sensitiveCount}',
+        if (state.autoMovedCount > 0) '整理 ${state.autoMovedCount}',
+        if (state.skippedErrorCount > 0) '跳过 ${state.skippedErrorCount}',
+      ];
       state = state.copyWith(
         phase: PipelinePhase.completed,
         currentFileName: '',
-        statusMessage: '处理完成：共 ${state.processedCount} 张'
-            '（复用 ${state.reusedCount}、敏感拦截 ${state.sensitiveCount}、跳过 ${state.skippedErrorCount}）。',
+        statusMessage: '整理完成：共 ${state.processedCount} 张'
+            '${extra.isNotEmpty ? '（${extra.join(' · ')}）' : ''}。',
       );
     }
+  }
+
+  Future<List<({String categoryId, String categoryName, List<Uint8List> images})>>
+      _loadReferenceCandidates({
+    required ParsedAiClassification parsed,
+    required Map<String, CategoryRuleModel> ruleMap,
+  }) async {
+    final ids = <String>{
+      if (parsed.categoryId != SystemCategories.uncategorized) parsed.categoryId,
+      if (parsed.secondaryCategoryId != null &&
+          parsed.secondaryCategoryId!.isNotEmpty)
+        parsed.secondaryCategoryId!,
+    };
+    final result =
+        <({String categoryId, String categoryName, List<Uint8List> images})>[];
+    for (final id in ids.take(2)) {
+      final rule = ruleMap[id];
+      if (rule == null || rule.referenceImages.isEmpty) continue;
+      final imgs = <Uint8List>[];
+      for (final path in rule.referenceImages.take(2)) {
+        final f = File(path);
+        if (!f.existsSync()) continue;
+        try {
+          imgs.add(
+            await _compressor.compressFile(
+              f,
+              maxSide: AppDefaults.normalMaxSidePx,
+            ),
+          );
+        } catch (_) {
+          // 单张参考样图损坏忽略
+        }
+      }
+      if (imgs.isNotEmpty) {
+        result.add((categoryId: rule.id, categoryName: rule.name, images: imgs));
+      }
+    }
+    return result;
   }
 
   void pause() {
@@ -511,15 +655,15 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
     state = const PipelineState();
   }
 
-  /// Dry-Run 小批量试测：不写入正式数据库，仅返回预览结果。
+  /// 效果试测（Dry-Run）：不写入正式数据库。
   Future<List<DryRunResult>> runDryRun(List<AssetEntity> samples) async {
     final settings = _settings;
     if (!settings.hasApiKey) {
-      throw BailianApiException('请先在「设置」页配置百炼 API Key');
+      throw BailianApiException('请先在「设置」填入 API Key');
     }
     final enabledRules = await _db.getEnabledCustomCategories();
     if (enabledRules.isEmpty) {
-      throw BailianApiException('请先创建并启用至少 1 条自定义分类规则');
+      throw BailianApiException('请先创建并启用至少 1 条分类规则');
     }
     final ruleMap = {for (final r in enabledRules) r.id: r};
     final validEnabledIds = ruleMap.keys.toSet();
@@ -533,8 +677,9 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
       final albumName = _extractAlbumName(asset.relativePath ?? '');
       try {
         final file = await asset.file;
-        final ocrText =
-            (file != null && await file.exists()) ? await _ocr.recognizeFile(file) : '';
+        final ocrText = (file != null && await file.exists())
+            ? await _ocr.recognizeFile(file)
+            : '';
 
         if (settings.privacyFilterEnabled) {
           final privacy = PrivacyGuard.inspect(
@@ -550,9 +695,9 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
                 ocrText: ocrText,
                 isSensitiveBlocked: true,
                 sensitiveReason: privacy.joinedReason,
-                categoryId: SystemCategories.uncategorized,
-                categoryName: '本地敏感·待人工确认',
-                reason: '本地隐私规则命中（${privacy.joinedReason}），已阻断云端上传。',
+                categoryId: SystemCategories.excluded,
+                categoryName: '本地敏感·已拦截',
+                reason: '检测到 ${privacy.joinedReason}，已阻断云端上传。',
               ),
             );
             continue;
@@ -643,7 +788,6 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
     return results;
   }
 
-  /// 调用视觉模型根据参考样图路径提炼高密度视觉锚点文本。
   Future<String> extractVisualAnchor({
     required String categoryName,
     required String description,
@@ -651,7 +795,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
   }) async {
     final settings = _settings;
     if (!settings.hasApiKey) {
-      throw BailianApiException('请先在「设置」页配置百炼 API Key');
+      throw BailianApiException('请先在「设置」填入 API Key');
     }
     final images = <File>[
       for (final p in imagePaths.take(3))
@@ -687,7 +831,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
 
   static List<String> _decodeTags(String raw) {
     if (raw.isEmpty) return const [];
-    final stripped = raw
+    return raw
         .replaceAll('[', '')
         .replaceAll(']', '')
         .replaceAll('"', '')
@@ -695,6 +839,5 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
         .map((e) => e.trim())
         .where((e) => e.isNotEmpty)
         .toList(growable: false);
-    return stripped;
   }
 }

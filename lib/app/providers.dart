@@ -4,10 +4,13 @@ import '../core/utils/prompt_builder.dart';
 import '../data/database/app_database.dart';
 import '../data/models/domain_models.dart';
 import '../data/repositories/settings_repository.dart';
+import '../data/services/background_sync_service.dart';
 import '../data/services/bailian_api_client.dart';
 import '../data/services/image_compressor.dart';
 import '../data/services/media_scan_service.dart';
+import '../data/services/native_file_ops_service.dart';
 import '../data/services/ocr_service.dart';
+import '../data/services/physical_organizer_service.dart';
 
 final appDatabaseProvider = Provider<AppDatabase>((ref) {
   final db = AppDatabase();
@@ -42,7 +45,23 @@ final mediaScanServiceProvider = Provider<MediaScanService>((ref) {
   return MediaScanService(ref.watch(appDatabaseProvider));
 });
 
-/// 触发全局数据刷新的轻量版本号（分类、审阅、规则、流水线写入后递增）。
+final nativeFileOpsServiceProvider = Provider<NativeFileOpsService>((ref) {
+  return const NativeFileOpsService();
+});
+
+final physicalOrganizerServiceProvider =
+    Provider<PhysicalOrganizerService>((ref) {
+  return PhysicalOrganizerService(
+    ref.watch(appDatabaseProvider),
+    ref.watch(nativeFileOpsServiceProvider),
+  );
+});
+
+final backgroundSyncServiceProvider = Provider<BackgroundSyncService>((ref) {
+  return const BackgroundSyncService();
+});
+
+/// 触发全局数据刷新的轻量版本号（分类、审阅、规则、去重、物理账本变动后递增）。
 final dataRevisionProvider = StateProvider<int>((ref) => 0);
 
 final customCategoriesProvider =
@@ -76,6 +95,17 @@ final libraryStatsProvider = FutureProvider<LibraryStats>((ref) async {
   return ref.watch(appDatabaseProvider).getLibraryStats(
         confidenceThreshold: threshold,
       );
+});
+
+final duplicateGroupsProvider =
+    FutureProvider<List<DuplicateGroup>>((ref) async {
+  ref.watch(dataRevisionProvider);
+  return ref.watch(appDatabaseProvider).getDuplicateGroups();
+});
+
+final moveLedgerProvider = FutureProvider<List<MoveLedgerItem>>((ref) async {
+  ref.watch(dataRevisionProvider);
+  return ref.watch(appDatabaseProvider).getMoveLedgerItems();
 });
 
 final pendingCountProvider = FutureProvider<int>((ref) async {

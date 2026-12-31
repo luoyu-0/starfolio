@@ -25,6 +25,12 @@ class AppSettings {
     this.totalCompletionTokens = 0,
     this.estimatedCostCny = 0.0,
     this.lastRuleSetHash = '',
+    this.autoPhysicalOrganize = false,
+    this.physicalActionMode = PhysicalActionType.moveAndRename,
+    this.cameraVirtualOnly = true,
+    this.cameraRiskConfirmed = false,
+    this.backgroundScanEnabled = false,
+    this.backgroundIntervalHours = 6,
   });
 
   final String baseUrl;
@@ -43,6 +49,12 @@ class AppSettings {
   final int totalCompletionTokens;
   final double estimatedCostCny;
   final String lastRuleSetHash;
+  final bool autoPhysicalOrganize;
+  final String physicalActionMode;
+  final bool cameraVirtualOnly;
+  final bool cameraRiskConfirmed;
+  final bool backgroundScanEnabled;
+  final int backgroundIntervalHours;
 
   bool get hasApiKey => apiKey.trim().isNotEmpty;
 
@@ -80,6 +92,12 @@ class AppSettings {
     int? totalCompletionTokens,
     double? estimatedCostCny,
     String? lastRuleSetHash,
+    bool? autoPhysicalOrganize,
+    String? physicalActionMode,
+    bool? cameraVirtualOnly,
+    bool? cameraRiskConfirmed,
+    bool? backgroundScanEnabled,
+    int? backgroundIntervalHours,
   }) {
     return AppSettings(
       baseUrl: baseUrl ?? this.baseUrl,
@@ -100,6 +118,14 @@ class AppSettings {
           totalCompletionTokens ?? this.totalCompletionTokens,
       estimatedCostCny: estimatedCostCny ?? this.estimatedCostCny,
       lastRuleSetHash: lastRuleSetHash ?? this.lastRuleSetHash,
+      autoPhysicalOrganize: autoPhysicalOrganize ?? this.autoPhysicalOrganize,
+      physicalActionMode: physicalActionMode ?? this.physicalActionMode,
+      cameraVirtualOnly: cameraVirtualOnly ?? this.cameraVirtualOnly,
+      cameraRiskConfirmed: cameraRiskConfirmed ?? this.cameraRiskConfirmed,
+      backgroundScanEnabled:
+          backgroundScanEnabled ?? this.backgroundScanEnabled,
+      backgroundIntervalHours:
+          backgroundIntervalHours ?? this.backgroundIntervalHours,
     );
   }
 }
@@ -129,6 +155,12 @@ class SettingsRepository {
   static const _kCompletionTokens = 'total_completion_tokens';
   static const _kEstimatedCost = 'estimated_cost_cny';
   static const _kLastRuleHash = 'last_rule_set_hash';
+  static const _kAutoPhysical = 'auto_physical_organize';
+  static const _kPhysicalAction = 'physical_action_mode';
+  static const _kCameraVirtualOnly = 'camera_virtual_only';
+  static const _kCameraRiskConfirmed = 'camera_risk_confirmed';
+  static const _kBgScanEnabled = 'background_scan_enabled';
+  static const _kBgIntervalHours = 'background_interval_hours';
 
   Future<SharedPreferences> _ensurePrefs() async {
     return _prefs ??= await SharedPreferences.getInstance();
@@ -158,13 +190,22 @@ class SettingsRepository {
       namingTemplate: prefs.getString(_kNamingTemplate) ??
           AppDefaults.defaultNamingTemplate,
       privacyFilterEnabled: prefs.getBool(_kPrivacyEnabled) ?? true,
-      customSensitiveKeywords: _decodeStringList(prefs.getString(_kCustomKeywords)),
+      customSensitiveKeywords:
+          _decodeStringList(prefs.getString(_kCustomKeywords)),
       excludedAlbums: _decodeStringList(prefs.getString(_kExcludedAlbums)),
       themeMode: _decodeThemeMode(prefs.getString(_kThemeMode)),
       totalPromptTokens: prefs.getInt(_kPromptTokens) ?? 0,
       totalCompletionTokens: prefs.getInt(_kCompletionTokens) ?? 0,
       estimatedCostCny: prefs.getDouble(_kEstimatedCost) ?? 0.0,
       lastRuleSetHash: prefs.getString(_kLastRuleHash) ?? '',
+      autoPhysicalOrganize: prefs.getBool(_kAutoPhysical) ?? false,
+      physicalActionMode:
+          prefs.getString(_kPhysicalAction) ?? PhysicalActionType.moveAndRename,
+      cameraVirtualOnly: prefs.getBool(_kCameraVirtualOnly) ?? true,
+      cameraRiskConfirmed: prefs.getBool(_kCameraRiskConfirmed) ?? false,
+      backgroundScanEnabled: prefs.getBool(_kBgScanEnabled) ?? false,
+      backgroundIntervalHours:
+          (prefs.getInt(_kBgIntervalHours) ?? 6).clamp(1, 24),
     );
   }
 
@@ -189,6 +230,12 @@ class SettingsRepository {
     await prefs.setInt(_kCompletionTokens, settings.totalCompletionTokens);
     await prefs.setDouble(_kEstimatedCost, settings.estimatedCostCny);
     await prefs.setString(_kLastRuleHash, settings.lastRuleSetHash);
+    await prefs.setBool(_kAutoPhysical, settings.autoPhysicalOrganize);
+    await prefs.setString(_kPhysicalAction, settings.physicalActionMode);
+    await prefs.setBool(_kCameraVirtualOnly, settings.cameraVirtualOnly);
+    await prefs.setBool(_kCameraRiskConfirmed, settings.cameraRiskConfirmed);
+    await prefs.setBool(_kBgScanEnabled, settings.backgroundScanEnabled);
+    await prefs.setInt(_kBgIntervalHours, settings.backgroundIntervalHours);
   }
 
   List<String> _decodeStringList(String? raw) {

@@ -1,14 +1,17 @@
 abstract final class SystemCategories {
   static const String uncategorized = 'uncategorized';
+  static const String duplicates = 'duplicates';
   static const String excluded = 'excluded';
 
-  static const String uncategorizedName = '未分类';
-  static const String excludedName = '已排除';
+  static const String uncategorizedName = '待归类';
+  static const String duplicatesName = '重复与相似';
+  static const String excludedName = '隐私与排除';
 
-  static const int uncategorizedColor = 0xFF64748B;
-  static const int excludedColor = 0xFF94A3B8;
+  static const int uncategorizedColor = 0xFF3B5BFF;
+  static const int duplicatesColor = 0xFFD97706;
+  static const int excludedColor = 0xFF64748B;
 
-  static const Set<String> builtInIds = {uncategorized, excluded};
+  static const Set<String> builtInIds = {uncategorized, duplicates, excluded};
 
   static bool isSystemId(String id) => builtInIds.contains(id);
 }
@@ -20,10 +23,14 @@ abstract final class AppDefaults {
   static const String defaultPrimaryModel = 'qwen3-vl-flash';
   static const String defaultSecondaryModel = 'qwen3-vl-plus';
   static const double defaultConfidenceThreshold = 0.65;
+  static const double autoPhysicalConfidenceThreshold = 0.85;
+  static const double referenceVerifyMinConfidence = 0.50;
+  static const double referenceVerifyMaxConfidence = 0.80;
+  static const int nearDuplicateMaxHamming = 5;
   static const int defaultConcurrency = 3;
   static const int minConcurrency = 1;
   static const int maxConcurrency = 5;
-  static const double defaultBudgetLimitCny = 0.0; // 0 表示不限制
+  static const double defaultBudgetLimitCny = 0.0;
   static const String defaultNamingTemplate = '{YYYYMMDD}_{分类}_{AI标题}';
   static const String defaultTargetFolderRoot = 'Pictures/Sorted';
 
@@ -40,7 +47,7 @@ abstract final class AppDefaults {
   static const int jpegQuality = 75;
 
   static const List<int> categoryPalette = [
-    0xFF4F46E5, // 靛蓝
+    0xFF3B5BFF, // 星匣靛蓝
     0xFF7C3AED, // 紫罗兰
     0xFF0EA5E9, // 天空蓝
     0xFF0D9488, // 青绿
@@ -59,4 +66,27 @@ abstract final class PhotoStatus {
   static const String sensitive = 'sensitive';
   static const String excluded = 'excluded';
   static const String missing = 'missing';
+}
+
+abstract final class DuplicateKind {
+  static const String none = '';
+  static const String exact = 'exact';
+  static const String similar = 'similar';
+}
+
+abstract final class PhysicalActionType {
+  static const String move = 'move';
+  static const String rename = 'rename';
+  static const String moveAndRename = 'move_and_rename';
+
+  static String label(String actionType) {
+    switch (actionType) {
+      case move:
+        return '仅移动';
+      case rename:
+        return '仅重命名';
+      default:
+        return '移动并重命名';
+    }
+  }
 }
