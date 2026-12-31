@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:starfolio/core/constants/system_categories.dart';
@@ -179,4 +180,96 @@ void main() {
     expect(res.message, contains('qwen3-vl-flash'));
     expect(res.message, contains('不存在或已下线'));
   });
+
+  test('AppDefaults.pricingForModel and estimateCostCny calculate per model',
+      () {
+    expect(
+      AppDefaults.pricingForModel('qwen3.5-flash-2026-02-23'),
+      (inputPerMillionCny: 0.2, outputPerMillionCny: 2.0),
+    );
+    expect(
+      AppDefaults.pricingForModel('qwen3.8-flash'),
+      (inputPerMillionCny: 0.8, outputPerMillionCny: 2.7),
+    );
+    expect(
+      AppDefaults.pricingForModel('qwen3-vl-plus'),
+      (inputPerMillionCny: 1.0, outputPerMillionCny: 10.0),
+    );
+    expect(
+      AppDefaults.pricingForModel('qwen3.7-plus'),
+      (inputPerMillionCny: 2.0, outputPerMillionCny: 8.0),
+    );
+    expect(
+      AppDefaults.pricingForModel('qwen4-max'),
+      (inputPerMillionCny: 10.0, outputPerMillionCny: 30.0),
+    );
+
+    final cost35 = AppSettings.estimateCostCny(
+      promptTokens: 1000000,
+      completionTokens: 100000,
+      model: 'qwen3.5-flash',
+    );
+    final cost38 = AppSettings.estimateCostCny(
+      promptTokens: 1000000,
+      completionTokens: 100000,
+      model: 'qwen3.8-flash',
+    );
+    final costMax = AppSettings.estimateCostCny(
+      promptTokens: 1000000,
+      completionTokens: 100000,
+      model: 'qwen4-max',
+    );
+
+    expect(cost35, closeTo(0.4, 1e-6));
+    expect(cost38, closeTo(1.07, 1e-6));
+    expect(costMax, closeTo(13.0, 1e-6));
+  });
+
+  test('SettingsRepository persists aiDiagnosticLogEnabled flag', () async {
+    SharedPreferences.setMockInitialValues({});
+    final repo = SettingsRepository(secureStorage: _MemorySecureStorage());
+    final initial = await repo.load();
+    expect(initial.aiDiagnosticLogEnabled, isFalse);
+
+    await repo.save(initial.copyWith(aiDiagnosticLogEnabled: true));
+    final reloaded = await repo.load();
+    expect(reloaded.aiDiagnosticLogEnabled, isTrue);
+  });
+}
+
+class _MemorySecureStorage extends FlutterSecureStorage {
+  _MemorySecureStorage();
+
+  final Map<String, String> _store = {};
+
+  @override
+  Future<String?> read({
+    required String key,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    return _store[key];
+  }
+
+  @override
+  Future<void> write({
+    required String key,
+    required String? value,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    if (value == null) {
+      _store.remove(key);
+    } else {
+      _store[key] = value;
+    }
+  }
 }

@@ -4,29 +4,41 @@
 
 - **默认 Endpoint**：`https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions`
 - **主力模型**：`qwen3.5-flash`（日常单图分类，原生多模态低成本；自动迁移百炼域名下的已下线旧模型）
-- **复判模型**：`qwen3-vl-plus`（低置信度样图二次对比复判）
+- **复判模型**：`qwen3-vl-plus`（样图对比复判与视觉锚点提炼）
+- **模型动态计价**：内置百炼参考单价表（`AppDefaults.pricingForModel`，支持日期后缀快照前缀匹配），`qwen3.5-flash`（¥0.2/¥2.0）、`qwen3.8-flash`（¥0.8/¥2.7）、`qwen3-vl-plus`（¥1.0/¥10.0）、`qwen3.7-plus`（¥2.0/¥8.0）、`qwen4-max`（¥10.0/¥30.0）；流水线首轮与复判分别按各自实际模型累加估算费用。
 - **模型列表拉取**：支持通过 `GET <baseUrl>/models` 动态拉取当前账号/网关实时可用模型列表（默认筛选多模态相关模型，可切换全部）。
 - **容错与成本控制**：百炼 Qwen 系列请求默认传 `enable_thinking: false` 避免混合思考模式耗尽 `max_tokens` 或额外计费；`response_format: {"type": "json_object"}` 与 `enable_thinking` 遇明确对应的 HTTP 400 自动精确剥离重试；429 / 5xx 指数退避（最多 3 次，支持 `CancelToken` 中止）；API Key 仅存 `flutter_secure_storage`。
 
-### 两段式样图策略
+### 双向两段式样图策略
 
-1. 规则配置时，可上传 0~9 张参考样图并一键提炼 `visual_anchor_summary` 文本。
-2. 日常首轮推理仅传文本规则与待分类缩略图（最大化命中上下文缓存，控制 Token 成本）。
-3. 仅当首轮 `0.50 <= confidence < 0.80` 且主/次候选分类配有本地参考样图时，自动触发二次复判：仅附带对应 1~2 个候选类的参考样图（每类最多 4 张）与待分类图，调用 `secondaryModel` 做视觉对比判定。
-4. 效果试测（Dry-Run）支持单次选择 1~20 张样图预览分类、标题与拦截效果，并实时回传进度。
+1. 规则配置时，可上传 0~9 张参考样图，并优先使用 `secondaryModel` 按 768px 清晰度提炼两段式 `visual_anchor_summary`：**核心不变特征**（跨换装/场景/画风稳定的身份特征）与 **允许变化与边界**（服饰/背景可变，画风相似非同一主体须排除）。
+2. 日常首轮推理仅传文本规则与待分类缩略图（普通 512px / 高密度文字 768px），最大化命中上下文缓存并控制 Token 成本。
+3. **双向自动复判（不再单纯依赖自报置信度）**：
+   - **防误闯（`strict_ref_hit`）**：首轮主选命中配有参考样图的分类时，无论置信度高低均强制复判；
+   - **次选召回（`secondary_ref_recall`）**：次候选命中配有参考样图的分类时触发复判；
+   - **防漏网（`higher_priority_ref_recall` / `uncategorized_ref_recall`）**：非高密度文字图（OCR 紧凑字符数 `< 80`）落入「待归类」或优先级更低的通用大类时，自动携带前序最多 2 个参考样图类对比找回。
+   - 复判阶段将目标图与参考样图统一提升至 768px（每候选类最多 4 张），调用 `secondaryModel` 严查核心身份不变特征。
+4. 效果试测（Dry-Run）与正式流水线共用同一套分类与双向复判逻辑，支持单次选择 1~20 张样图预览分类、复判标记、模型名、标题与拦截效果，并实时回传进度。
+
+### 开发者 AI 诊断日志（默认关闭，严格脱敏）
+
+- 在「设置 → 高级识别偏好」中提供默认关闭的「开发者 AI 诊断日志」开关，及查看/复制 JSONL/清空弹窗。
+- 仅写入 App 私有目录 `debug_logs/ai_trace.jsonl`，滚动保留最近 300 条；同 `rule_set_hash` 的 `system_prompt` 去重存储。
+- 严格脱敏：强制打码 `sk-...` 密钥与 `data:image/...;base64,...`；本地隐私拦截照片仅记录 `hit_reason` 命中类型，严禁传入或落盘 OCR 正文与原图。
 
 ## 2. Dynamic Prompt 编排与 JSON 解析
 
-- **System Prompt（固定前缀）**：按 `priority` 升序拼入启用规则的 `id`、`name`、`description`、`negative_hint`、`visual_anchor_summary`，明确多标签冲突取 `priority` 最小者，不匹配返回 `uncategorized`。
-- **User Prompt（单图上下文）**：压缩缩略图 + `source_album`、`has_camera_exif`、`aspect_ratio`、`is_gif` + 前 200 Unicode 字符的 OCR 摘要。
+- **System Prompt（固定前缀）**：按 `priority` 升序拼入启用规则的 `id`、`name`、`description`、`negative_hint`、`visual_anchor_summary` 与 `含参考样图=是` 标记；明确多标签冲突取 `priority` 最小者，不匹配返回 `uncategorized`。
+- **置信度校准与角色命名引导**：JSON Schema 将 `reason` 置于 `confidence` 之前，先分析视觉依据与潜在跨类歧义再按分级标尺（`0.90~1.00` / `0.70~0.89` / `0.50~0.69` / `<0.50`）打分，禁止习惯性一律输出 `0.95`；`suggested_name` 优先识别具体角色名与作品简称或规则指定称呼，无法确信时客观描述外貌动作，严禁臆造。
+- **User Prompt（单图上下文）**：压缩缩略图 + `source_album`、`has_camera_exif`、`aspect_ratio`、`is_gif` + 过滤相机/截图/微信/QQ/UUID 流水号后的有效 `file_name_hint`（若有）+ 前 200 Unicode 字符的 OCR 摘要。
 - **输出 Schema**：
   ```json
   {
     "category_id": "string",
-    "confidence": 0.92,
-    "secondary_category_id": "string | null",
+    "reason": "一句话说明归类依据与潜在歧义",
+    "confidence": 0.78,
+    "secondary_category_id": null,
     "suggested_name": "4~14字简洁有意义标题，不含日期与扩展名",
-    "reason": "一句话说明归类依据",
     "tags": ["关键词1", "关键词2", "关键词3"]
   }
   ```

@@ -9,22 +9,22 @@
 - **真机反馈精修（稳定性/性能根治 + 专属图标 + 缝隙补齐）**：已完成。
 - **百炼模型升级与导航精简（移除「待审」Tab）**：已完成。
 - **原生相册体验全面升级（Phase 0–3 + QQ 风格选图器）**：已完成。
-- **大相册「整理新图」卡死闪退根治 + 样图上限提升**：**已完成并重新出包**。
+- **大相册「整理新图」卡死闪退根治 + 样图上限提升**：已完成。
+- **分类与角色识别精度优化 + 模型动态计价 + 脱敏 AI 诊断日志**：**已完成，待真机实测采集日志分析**。
 
 ## 本轮完成清单
 
-- [x] 根治 3,760 张相册「整理新图」主线程卡死：重写 `PerceptualHash`（32-bit SWAR popcount + 鸽巢原理 MIH 多索引分桶，零 `BigInt` 分配），桌面 4,000 张聚类从 **42s** 降至 `<500ms` 并迁入 `Isolate.run` 后台执行
-- [x] 优化扫描与 UI 刷新性能：`AppDatabase.getPhotoScanIndex()` 单条 SQL 预加载、`markMissingPhotosNotIn` 精简列、`applyDuplicateAssignments` 批量写、每 30 张让出事件循环、流水线 `_bumpDataRevision` 800ms 节流、`AssetThumbImageProvider` 补齐 `==`/`hashCode`
-- [x] 根治并发 OCR OOM：`OcrService` 内置异步串行互斥锁 + >600KB 原图降采样至 1024px 临时文件识别后清理
-- [x] 提升试测与参考样图上限：效果试测 `5 → 20` 张（带实时进度），分类规则参考样图 `3 → 9` 张，低置信度二次复判每候选类 `2 → 4` 张
+- [x] 模型动态单价表：`AppDefaults.pricingForModel` 覆盖 5 款预设模型及日期后缀快照，修正 `qwen3.8-flash` 等模型费用估算偏低问题；`SettingsPage` 模型描述同步最新参考单价
+- [x] Prompt 置信度校准与角色命名引导：JSON 字段将 `reason` 置于 `confidence` 之前，补充分级打分标尺抑制习惯性输出 `0.95`；新增过滤流水号/UUID 的 `file_name_hint` 线索；结构化两段式视觉锚点提炼（核心不变特征 vs 允许变化与边界）
+- [x] 双向参考样图二次复判与 Dry-Run 同步：抽取 `PromptBuilder.planReferenceVerification` 与流水线公共方法 `_classifyAndMaybeVerify`，覆盖防误闯（`strict_ref_hit`）、次选召回（`secondary_ref_recall`）与非高密度文字防漏网找回（`higher_priority_ref_recall` / `uncategorized_ref_recall`）；复判及锚点提炼提升至 768px，`DryRunPage` 同步支持复判并展示标记与模型名
+- [x] 隐私安全的开发者 AI 诊断日志：新增 `AiTraceLogger`（`debug_logs/ai_trace.jsonl`，默认关闭，最多滚动 300 条，同 hash 去重 `system_prompt`，强制脱敏密钥与 Base64，隐私拦截绝不记录 OCR 正文），在「设置 → 高级识别偏好」提供开关及查看/复制/清空弹窗
 
 ## 最新验证基线
 
-- `flutter analyze`：`No issues found!`（4.9s）
-- `flutter test --no-pub`：43/43 全部通过（4,000 张 dHash 聚类从 **42s** 降至 `<500ms` 绿灯通过）
-- APK 构建：`build/app/outputs/flutter-apk/app-debug.apk` 成功（36.0s）
+- `flutter analyze`：`No issues found!`（4.2s）
+- `flutter test --no-pub`：53/53 全部通过（含新增 `prompt_builder_test`、`bailian_models_test`、`ai_trace_logger_test` 及全部 4 视口响应式布局测试）
 
 ## 下一步建议
 
-- 真机接入后安装最新 Debug 包，验证真实相册（3746+ 张）增量扫描流畅度、键盘弹起手感、开关丝滑度、Tab 滑动切换、百炼自动分类及 `MANAGE_EXTERNAL_STORAGE` 物理整理闭环。
+- 真机接入后重新打包安装，在「设置 → 高级识别偏好」开启「开发者 AI 诊断日志」，用 `DryRun` 或实际分类跑一批容易混淆的角色图与日常图，导出 `ai_trace.jsonl` 做针对性 Prompt/规则调优。
 - 后续如转为长期自用，可补充 Release 签名 Keystore 打正式包进一步提升帧率并缩小包体。

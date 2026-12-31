@@ -80,3 +80,13 @@
   - `OcrService` 内置异步串行互斥锁，并对 >600KB 原图降采样至 1024px JPEG 临时文件供 ML Kit 识别（`finally` 清理）；`ClassificationPipelineNotifier._bumpDataRevision` 增加 800ms 节流（终态强制刷新）；`AssetThumbImageProvider` 补齐 `==`/`hashCode`。
   - 统一抽出上限常量：`maxDryRunSamples = 20`、`maxReferenceImagesPerRule = 9`、`maxVerifyRefImagesPerCandidate = 4`，并给 Dry-Run 补齐实时进度显示。
 - **状态**：已采纳并由 `perceptual_hash_test.dart`（4,000 张 <500ms）与 `responsive_layout_test.dart` 守护。
+
+## ADR-011：解耦置信度触发的双向样图复判、模型动态计价与脱敏 JSONL 诊断日志
+
+- **背景**：真机实测发现三类问题：① 缺少打分标尺时视觉模型普遍置信度坍缩在 `0.95`，导致旧逻辑（`0.50 <= confidence < 0.80`）几乎从未触发参考样图复判，出现同画风角色误闯「AI形象」与换装角色漏入「二次元图片」；② `estimateCostCny` 写死 `qwen3.5-flash` 单价，切换 `qwen3.8-flash` 后费用预估失真；③ 缺少可控的脱敏 AI 输入输出日志，难以用真实数据定位误判根因。
+- **决策**：
+  - **置信度校准 + 双向复判解耦**：System Prompt 将 `reason` 前置到 `confidence` 之前并定义分级标尺；同时不再依赖自报置信度决定是否复判，改由 `PromptBuilder.planReferenceVerification` 按规则结构触发（命中参考样图类必复核防误闯、次选命中复核、非高密度文字图落入待归类或更低优先级通用大类时召回前序参考样图类对比防漏网）；复判与锚点提炼统一提升至 768px 清晰度，且 `runDryRun` 与正式流水线共用同一套逻辑。
+  - **跨换装锚点与文件名线索**：视觉锚点提炼改用 `secondaryModel` 并显式拆分「核心不变特征」与「允许变化与边界」；User Prompt 仅注入过滤流水号/UUID 后的有效 `file_name_hint`。
+  - **按模型动态计价**：在 `AppDefaults.pricingForModel` 内置 5 款预设模型参考单价（支持快照后缀前缀匹配），流水线首轮与复判分开核算。
+  - **零数据库变更的脱敏诊断日志**：新增默认关闭的 `AiTraceLogger`（App 私有目录 `debug_logs/ai_trace.jsonl`，滚动 300 条，同 `rule_set_hash` 去重 `system_prompt`），强制脱敏密钥与内联 Base64，隐私拦截绝不接收或记录 OCR 原文。
+- **状态**：已采纳并由 `prompt_builder_test.dart`、`bailian_models_test.dart`、`ai_trace_logger_test.dart` 守护。

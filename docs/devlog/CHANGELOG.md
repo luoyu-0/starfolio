@@ -2,6 +2,23 @@
 
 > 按日期倒序记录每轮迭代的核心变更、验证结果与 Commit 索引。
 
+## 2026-12-31（第六轮）— 双向样图复判、置信度校准、模型动态计价与脱敏诊断日志
+
+- **模型动态单价与成本估算修正（ADR-011）**：
+  - `AppDefaults.pricingForModel` 内置 5 款预设模型百炼参考单价（支持日期后缀快照），修正切换 `qwen3.8-flash` 等模型后估算费用仍按 `qwen3.5-flash` 计算的偏差；流水线首轮与复判分别按各自模型精确累加。
+  - `SettingsPage` 模型预设说明同步最新输入/输出单价。
+- **Prompt 置信度校准与角色命名增强**：
+  - System Prompt 将 `reason` 置于 `confidence` 之前并给出分级标尺，抑制大模型置信度坍缩（全员输出 `0.95`）；明确引导优先辨认具体角色名与作品简称或规则指定称呼，严禁臆造。
+  - `PromptBuilder.extractMeaningfulFileNameHint` 自动过滤 `IMG_`、`Screenshot_`、`mmexport`、`QQ图片`、纯数字与 UUID 等无意义名，仅将有效词根作为 `file_name_hint` 传入 User Prompt。
+  - 视觉锚点提炼改用 `secondaryModel` + 768px 清晰度，提示词拆分为「核心不变特征」与「允许变化与边界」，提升跨换装识别稳定性。
+- **双向参考样图二次复判与 Dry-Run 同步**：
+  - 新增纯函数 `PromptBuilder.planReferenceVerification` 并抽取流水线公共方法 `_classifyAndMaybeVerify`：覆盖防误闯（`strict_ref_hit`）、次选召回（`secondary_ref_recall`）与非高密度文字防漏网（`higher_priority_ref_recall` / `uncategorized_ref_recall`），复判时目标图与参考样图均升至 768px。
+  - `runDryRun` 同步接入双向复判，`DryRunPage` 新增「样图复判」标记与模型名展示。
+- **开发者 AI 脱敏诊断日志**：
+  - 新增 `AiTraceLogger`（`debug_logs/ai_trace.jsonl`，默认关闭，最多 300 条滚动保留，同 `rule_set_hash` 去重 `system_prompt`）；强制脱敏 `sk-...` 密钥与内联 Base64；隐私拦截仅记录命中类型，绝不写入 OCR 原文。
+  - 「设置 → 高级识别偏好」新增默认关闭的开关及 `_AiDiagnosticLogSheet`（查看详情、复制全部 JSONL、清空）。
+- **测试**：扩展 `prompt_builder_test.dart`、`bailian_models_test.dart`，新增 `ai_trace_logger_test.dart`。
+
 ## 2026-12-31（第五轮）— 根治大相册「整理新图」卡死闪退与提升样图上限
 
 - **卡死与闪退根治（ADR-010）**：

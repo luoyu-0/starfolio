@@ -80,5 +80,143 @@ void main() {
       expect(prompt, contains('测' * 200));
       expect(prompt, isNot(contains('测' * 201)));
     });
+
+    test('system prompt calibrates confidence with reason before confidence',
+        () {
+      final withRef = [
+        rules.last.copyWith(referenceImages: const ['/tmp/ref1.jpg']),
+        rules.first,
+      ];
+      final prompt = PromptBuilder.buildSystemPrompt(withRef);
+      expect(prompt, contains('严禁习惯性一律输出 0.95'));
+      expect(prompt, contains('角色名'));
+      expect(prompt, contains('含参考样图=是'));
+      final schemaIdx = prompt.indexOf('"reason":"一句话说明归类依据与潜在歧义"');
+      final confIdx = prompt.indexOf('"confidence":0.78');
+      expect(schemaIdx, greaterThan(0));
+      expect(confIdx, greaterThan(schemaIdx));
+    });
+
+    test('extractMeaningfulFileNameHint filters noise names and keeps clues',
+        () {
+      expect(PromptBuilder.extractMeaningfulFileNameHint('IMG_20261231_123456.jpg'), '');
+      expect(PromptBuilder.extractMeaningfulFileNameHint('Screenshot_2026-12-31.png'), '');
+      expect(PromptBuilder.extractMeaningfulFileNameHint('mmexport1798716671106.jpg'), '');
+      expect(PromptBuilder.extractMeaningfulFileNameHint('550e8400-e29b-41d4-a716-446655440000.png'), '');
+      expect(PromptBuilder.extractMeaningfulFileNameHint('1234567890.jpg'), '');
+      expect(PromptBuilder.extractMeaningfulFileNameHint('QQ图片20261231.jpg'), '');
+      expect(PromptBuilder.extractMeaningfulFileNameHint('ba_hina_camera.png'), 'ba_hina_camera');
+      expect(PromptBuilder.extractMeaningfulFileNameHint('绝区零_千夏_哭泣.jpg'), '绝区零_千夏_哭泣');
+      final prompt = PromptBuilder.buildUserPromptText(
+        sourceAlbum: 'Download',
+        hasCameraExif: false,
+        aspectRatio: 1.0,
+        isGif: false,
+        ocrText: '',
+        fileName: '绝区零_千夏_哭泣.jpg',
+      );
+      expect(prompt, contains('file_name_hint: 绝区零_千夏_哭泣'));
+    });
+
+    test('planReferenceVerification covers strict hit, recall, and OCR skip',
+        () {
+      final refRule = CategoryRuleModel(
+        id: 'ai-avatar',
+        name: 'AI形象',
+        description: '专属猫娘形象',
+        priority: 1,
+        referenceImages: const ['/tmp/gemini_cat.jpg'],
+        colorValue: 0xFF7C3AED,
+        sortOrder: 1,
+        updatedAt: DateTime(2026, 12, 31),
+      );
+      final animeRule = CategoryRuleModel(
+        id: 'anime',
+        name: '二次元图片',
+        description: '动漫与游戏插画',
+        priority: 2,
+        colorValue: 0xFF3B5BFF,
+        sortOrder: 2,
+        updatedAt: DateTime(2026, 12, 31),
+      );
+      final allRules = [refRule, animeRule];
+
+      // 防误闯：命中带样图分类，哪怕 0.95 也强制复核
+      final strict = PromptBuilder.planReferenceVerification(
+        parsed: const ParsedAiClassification(
+          categoryId: 'ai-avatar',
+          confidence: 0.95,
+          suggestedName: '久留美',
+          reason: '二次元少女',
+          tags: [],
+        ),
+        enabledRules: allRules,
+        ocrCompactLength: 10,
+      );
+      expect(strict.shouldVerify, isTrue);
+      expect(strict.reason, 'strict_ref_hit');
+      expect(strict.candidateIds, ['ai-avatar']);
+
+      // 防漏网：低优先级通用大类且 OCR 较少，自动召回前序参考样图类
+      final recall = PromptBuilder.planReferenceVerification(
+        parsed: const ParsedAiClassification(
+          categoryId: 'anime',
+          confidence: 0.92,
+          suggestedName: '古风紫发猫耳娘',
+          reason: '古风插画',
+          tags: [],
+        ),
+        enabledRules: allRules,
+        ocrCompactLength: 0,
+      );
+      expect(recall.shouldVerify, isTrue);
+      expect(recall.reason, 'higher_priority_ref_recall');
+      expect(recall.candidateIds, ['ai-avatar']);
+
+      // 高密度文字图跳过防漏网复核
+      final denseSkip = PromptBuilder.planReferenceVerification(
+        parsed: const ParsedAiClassification(
+          categoryId: 'anime',
+          confidence: 0.9,
+          suggestedName: '长图文字',
+          reason: '含大量文字',
+          tags: [],
+        ),
+        enabledRules: allRules,
+        ocrCompactLength: 120,
+      );
+      expect(denseSkip.shouldVerify, isFalse);
+
+      // 无参考样图时不触发
+      final noRef = PromptBuilder.planReferenceVerification(
+        parsed: const ParsedAiClassification(
+          categoryId: 'anime',
+          confidence: 0.6,
+          suggestedName: '插画',
+          reason: '一般',
+          tags: [],
+        ),
+        enabledRules: [animeRule],
+        ocrCompactLength: 0,
+      );
+      expect(noRef.shouldVerify, isFalse);
+
+      // 次选命中参考样图分类时触发 secondary_ref_recall
+      final secondaryRecall = PromptBuilder.planReferenceVerification(
+        parsed: const ParsedAiClassification(
+          categoryId: 'anime',
+          secondaryCategoryId: 'ai-avatar',
+          confidence: 0.72,
+          suggestedName: '猫耳角色',
+          reason: '跨类相似',
+          tags: [],
+        ),
+        enabledRules: allRules,
+        ocrCompactLength: 120,
+      );
+      expect(secondaryRecall.shouldVerify, isTrue);
+      expect(secondaryRecall.reason, 'secondary_ref_recall');
+      expect(secondaryRecall.candidateIds, ['ai-avatar']);
+    });
   });
 }
