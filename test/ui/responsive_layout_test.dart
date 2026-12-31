@@ -5,8 +5,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:starfolio/app/app.dart';
 import 'package:starfolio/app/providers.dart';
+import 'package:starfolio/core/theme/app_theme.dart';
 import 'package:starfolio/data/database/app_database.dart';
+import 'package:starfolio/features/albums/duplicates_page.dart';
 import 'package:starfolio/features/rules/rule_editor_page.dart';
+import 'package:starfolio/features/settings/move_ledger_page.dart';
 
 void main() {
   const viewports = <(String, Size, double)>[
@@ -21,7 +24,7 @@ void main() {
   });
 
   for (final (label, logicalSize, dpr) in viewports) {
-    testWidgets('renders all 4 main tabs without overflow on $label',
+    testWidgets('renders all 4 liquid glass tabs without overflow on $label',
         (tester) async {
       final db = AppDatabase(NativeDatabase.memory());
       addTearDown(db.close);
@@ -43,15 +46,48 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('星匣相册'), findsOneWidget);
+      expect(find.text('重复与相似'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
-      for (final tabLabel in ['审阅', '规则', '设置', '相册']) {
+      for (final tabLabel in ['待审', '规则', '设置', '相册']) {
         await tester.tap(find.text(tabLabel).last);
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
       }
     });
   }
+
+  testWidgets('renders DuplicatesPage and MoveLedgerPage in dark liquid glass',
+      (tester) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          theme: AppTheme.dark(),
+          home: const DuplicatesPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('重复与相似'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          theme: AppTheme.dark(),
+          home: const MoveLedgerPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('整理记录与撤销'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('RuleEditorPage stays usable on 4:3 landscape with soft keyboard',
       (tester) async {
@@ -68,7 +104,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [appDatabaseProvider.overrideWithValue(db)],
-        child: const MaterialApp(home: RuleEditorPage()),
+        child: MaterialApp(theme: AppTheme.light(), home: const RuleEditorPage()),
       ),
     );
     await tester.pumpAndSettle();
@@ -77,7 +113,6 @@ void main() {
     expect(find.text('保存分类规则'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    // 校验必填拦截不会放行空提交
     await tester.tap(find.text('保存').first);
     await tester.pumpAndSettle();
     expect(find.text('请输入分类名称'), findsOneWidget);

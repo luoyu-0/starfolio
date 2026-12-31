@@ -1,6 +1,8 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starfolio/core/constants/system_categories.dart';
+import 'package:starfolio/core/utils/perceptual_hash.dart';
 import 'package:starfolio/data/database/app_database.dart';
 import 'package:starfolio/data/models/domain_models.dart';
 
@@ -15,14 +17,106 @@ void main() {
     await db.close();
   });
 
-  test('seeds only built-in system categories with zero hardcoded business categories', () async {
+  test('seeds only built-in system categories including duplicates', () async {
     final custom = await db.getAllCategories(includeSystem: false);
     final all = await db.getAllCategories(includeSystem: true);
     expect(custom, isEmpty);
     expect(all.map((e) => e.id).toSet(), {
       SystemCategories.uncategorized,
+      SystemCategories.duplicates,
       SystemCategories.excluded,
     });
+  });
+
+  test('scan places new photos directly into uncategorized pending queue', () async {
+    final now = DateTime(2026, 12, 31).millisecondsSinceEpoch;
+    await db.upsertScannedPhotoAsUncategorized(
+      photoId: 'scan1',
+      photoCompanion: PhotosCompanion.insert(
+        id: 'scan1',
+        mediaStoreId: 'ms_scan1',
+        displayName: 'NEW_SHOT.jpg',
+        dateModified: now,
+        updatedAt: now,
+      ),
+    );
+
+    final uncategorized =
+        await db.getPhotosByCategory(SystemCategories.uncategorized);
+    expect(uncategorized.length, 1);
+    expect(uncategorized.first.photoId, 'scan1');
+
+    final queue = await db.getUncategorizedPendingPhotos();
+    expect(queue.map((e) => e.id), ['scan1']);
+  });
+
+  test('duplicate groups cluster exact/similar and support ignore', () async {
+    final now = DateTime(2026, 12, 31).millisecondsSinceEpoch;
+    for (final (id, fh, ph, size) in [
+      ('d1', 'h_same', 'aaaaaaaaaaaaaaaa', 2000),
+      ('d2', 'h_same', 'aaaaaaaaaaaaaaaa', 2000),
+      ('s1', 'h_s1', 'ffffffff00000000', 4000),
+      ('s2', 'h_s2', 'ffffffff00000001', 1500),
+    ]) {
+      await db.upsertScannedPhotoAsUncategorized(
+        photoId: id,
+        photoCompanion: PhotosCompanion.insert(
+          id: id,
+          mediaStoreId: 'm_$id',
+          displayName: '$id.jpg',
+          fileHash: Value(fh),
+          perceptualHash: Value(ph),
+          fileSize: Value(size),
+          dateModified: now,
+          updatedAt: now,
+        ),
+      );
+    }
+
+    final candidates = await db.getDuplicateCandidates();
+    final assignments = PerceptualHash.clusterDuplicates(candidates);
+    await db.applyDuplicateAssignments(assignments);
+
+    final groups = await db.getDuplicateGroups();
+    expect(groups.length, 2);
+    expect(groups.first.isExact, isTrue);
+
+    await db.ignoreDuplicateGroup(groups.first.groupId);
+    final afterIgnore = await db.getDuplicateGroups();
+    expect(afterIgnore.length, 1);
+  });
+
+  test('move ledger inserts and marks reverted', () async {
+    final now = DateTime(2026, 12, 31).millisecondsSinceEpoch;
+    await db.upsertScannedPhotoAsUncategorized(
+      photoId: 'mv1',
+      photoCompanion: PhotosCompanion.insert(
+        id: 'mv1',
+        mediaStoreId: 'm_mv1',
+        displayName: 'IMG.jpg',
+        dateModified: now,
+        updatedAt: now,
+      ),
+    );
+    await db.insertMoveLedgerEntries([
+      MoveLedgerCompanion.insert(
+        id: 'l1',
+        batchId: 'b1',
+        photoId: 'mv1',
+        actionType: PhysicalActionType.moveAndRename,
+        srcPath: '/storage/DCIM/IMG.jpg',
+        dstPath: '/storage/Pictures/Sorted/猫猫/20261231_猫猫_打盹.jpg',
+        originalMtime: now,
+        movedAt: now,
+      ),
+    ]);
+    final items = await db.getMoveLedgerItems();
+    expect(items.length, 1);
+    expect(items.first.isReverted, isFalse);
+
+    await db.markLedgerReverted(['l1']);
+    final after = await db.getMoveLedgerItems();
+    expect(after.first.isReverted, isTrue);
   });
 
   test('FTS5 trigram handles 3+ char Chinese and LIKE fallback handles 1-2 char queries', () async {
@@ -32,9 +126,9 @@ void main() {
         name: '票据账单',
         description: '火车票、外卖小票',
         priority: 1,
-        colorValue: 0xFF4F46E5,
+        colorValue: 0xFF3B5BFF,
         sortOrder: 1,
-        updatedAt: DateTime(2026, 12, 30),
+        updatedAt: DateTime(2026, 12, 31),
       ),
     );
 
@@ -43,8 +137,8 @@ void main() {
         id: 'p1',
         mediaStoreId: 'm1',
         displayName: 'IMG_1001.jpg',
-        dateModified: DateTime(2026, 12, 30).millisecondsSinceEpoch,
-        updatedAt: DateTime(2026, 12, 30).millisecondsSinceEpoch,
+        dateModified: DateTime(2026, 12, 31).millisecondsSinceEpoch,
+        updatedAt: DateTime(2026, 12, 31).millisecondsSinceEpoch,
       ),
     );
     await db.savePhotoOcrAndSensitive(
@@ -65,23 +159,10 @@ void main() {
       modelName: 'qwen3-vl-flash',
     );
 
-    // >= 3 字走 FTS5 trigram
-    final hitLong = await db.searchPhotos('复兴号高铁');
-    expect(hitLong.length, 1);
-    expect(hitLong.first.photoId, 'p1');
-
-    // 1~2 字走 LIKE 兜底
-    final hitShort = await db.searchPhotos('报销');
-    expect(hitShort.length, 1);
-    expect(hitShort.first.photoId, 'p1');
-
-    // 混合短词 + 长词
-    final hitMixed = await db.searchPhotos('南站 高铁票');
-    expect(hitMixed.length, 1);
-
-    // 不命中
-    final miss = await db.searchPhotos('海边日落');
-    expect(miss, isEmpty);
+    expect((await db.searchPhotos('复兴号高铁')).length, 1);
+    expect((await db.searchPhotos('报销')).length, 1);
+    expect((await db.searchPhotos('南站 高铁票')).length, 1);
+    expect(await db.searchPhotos('海边日落'), isEmpty);
   });
 
   test('rule rerun skips manual overrides and sensitive photos', () async {
@@ -91,13 +172,13 @@ void main() {
         name: '分类A',
         description: '测试规则',
         priority: 1,
-        colorValue: 0xFF4F46E5,
+        colorValue: 0xFF3B5BFF,
         sortOrder: 1,
-        updatedAt: DateTime(2026, 12, 30),
+        updatedAt: DateTime(2026, 12, 31),
       ),
     );
 
-    final now = DateTime(2026, 12, 30).millisecondsSinceEpoch;
+    final now = DateTime(2026, 12, 31).millisecondsSinceEpoch;
     for (final id in ['auto_high', 'auto_low', 'manual', 'sensitive']) {
       await db.upsertPhoto(
         PhotosCompanion.insert(
@@ -139,20 +220,21 @@ void main() {
       hitReason: '自定义敏感词',
     );
 
-    // 档 2：仅低置信度/未分类
-    final affectedLow = await db.applyRuleRerunScope(
-      scope: RuleRerunScope.uncategorizedAndLowConfidence,
-      confidenceThreshold: 0.65,
+    expect(
+      await db.applyRuleRerunScope(
+        scope: RuleRerunScope.uncategorizedAndLowConfidence,
+        confidenceThreshold: 0.65,
+      ),
+      1,
     );
-    expect(affectedLow, 1);
-
-    // 档 3：全量重跑（仍跳过人工覆盖与敏感图）
-    final affectedAll = await db.applyRuleRerunScope(
-      scope: RuleRerunScope.allExceptManual,
-      confidenceThreshold: 0.65,
+    expect(
+      await db.applyRuleRerunScope(
+        scope: RuleRerunScope.allExceptManual,
+        confidenceThreshold: 0.65,
+      ),
+      1,
     );
-    expect(affectedAll, 1); // auto_low 已是 pending，仅剩 auto_high 被重置
-    final pending = await db.getPendingPhotos();
+    final pending = await db.getUncategorizedPendingPhotos();
     expect(pending.map((e) => e.id).toSet(), {'auto_high', 'auto_low'});
   });
 }
