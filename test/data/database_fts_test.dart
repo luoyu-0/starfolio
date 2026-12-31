@@ -86,6 +86,71 @@ void main() {
     expect(afterIgnore.length, 1);
   });
 
+  test('duplicate groups prioritize screenshot/text then newest time desc',
+      () async {
+    final tOld = DateTime(2026, 12, 10).millisecondsSinceEpoch;
+    final tMid = DateTime(2026, 12, 20).millisecondsSinceEpoch;
+    final tNew = DateTime(2026, 12, 30).millisecondsSinceEpoch;
+
+    // 较新的普通照片重复组
+    for (final (id, mediaId) in [('n1', 'mn1'), ('n2', 'mn2')]) {
+      await db.upsertScannedPhotoAsUncategorized(
+        photoId: id,
+        photoCompanion: PhotosCompanion.insert(
+          id: id,
+          mediaStoreId: mediaId,
+          displayName: '$id.jpg',
+          relativePath: const Value('Pictures/Anime/'),
+          fileHash: const Value('hash_normal_new'),
+          dateModified: tNew,
+          updatedAt: tNew,
+        ),
+      );
+    }
+
+    // 较旧的普通照片重复组
+    for (final (id, mediaId) in [('o1', 'mo1'), ('o2', 'mo2')]) {
+      await db.upsertScannedPhotoAsUncategorized(
+        photoId: id,
+        photoCompanion: PhotosCompanion.insert(
+          id: id,
+          mediaStoreId: mediaId,
+          displayName: '$id.jpg',
+          relativePath: const Value('Pictures/Anime/'),
+          fileHash: const Value('hash_normal_old'),
+          dateModified: tOld,
+          updatedAt: tOld,
+        ),
+      );
+    }
+
+    // 含截图的重复组（时间居中，但应排在最前面）
+    for (final (id, mediaId) in [('s1', 'ms1'), ('s2', 'ms2')]) {
+      await db.upsertScannedPhotoAsUncategorized(
+        photoId: id,
+        photoCompanion: PhotosCompanion.insert(
+          id: id,
+          mediaStoreId: mediaId,
+          displayName: 'Screenshot_$id.png',
+          relativePath: const Value('DCIM/Screenshots/'),
+          fileHash: const Value('hash_shot_mid'),
+          dateModified: tMid,
+          updatedAt: tMid,
+        ),
+      );
+    }
+
+    final candidates = await db.getDuplicateCandidates();
+    final assignments = PerceptualHash.clusterDuplicates(candidates);
+    await db.applyDuplicateAssignments(assignments);
+
+    final groups = await db.getDuplicateGroups();
+    expect(groups.length, 3);
+    expect(groups[0].hasScreenshotOrText, isTrue);
+    expect(groups[1].photos.first.dateModified.millisecondsSinceEpoch, tNew);
+    expect(groups[2].photos.first.dateModified.millisecondsSinceEpoch, tOld);
+  });
+
   test('move ledger inserts and marks reverted', () async {
     final now = DateTime(2026, 12, 31).millisecondsSinceEpoch;
     await db.upsertScannedPhotoAsUncategorized(

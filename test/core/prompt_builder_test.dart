@@ -352,7 +352,7 @@ void main() {
         characterGlossary: glossary,
       );
       expect(prompt, contains('常驻角色参考词典'));
-      expect(prompt, contains('服装、背景与画风等可替换性较强的特征权重应适当降低'));
+      expect(prompt, contains('严禁因表情（笑脸/哭泣/生气等）、瞬时姿势、服装、背景或画风相似就套用词典角色'));
       expect(prompt, contains('角色="空崎日奈" | 作品="蔚蓝档案" | 核心外貌="白发紫瞳、黑色小角、光环"'));
       expect(prompt, contains('角色="神秘OC" | 核心外貌="蓝紫渐变长发、异色瞳"'));
       expect(prompt, isNot(contains('作品="未知"')));

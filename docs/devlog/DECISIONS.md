@@ -102,3 +102,13 @@
   - **遵循 `diagram-craft` A1 零新依赖可视化**：采用纯 Dart `UsageChartBuilder` + `CustomPainter` 绘制 2D 水平堆叠/对比条形图（Okabe-Ito 衍生克制色板、等宽数字、空态引导、双主题兼容），合并设置累计与数据库历史只读聚合，不引入重型图表三方库。
   - **底部留白叠加系统安全区**：`SettingsPage` 与 `RulesPage` 统一改为 `116.0 + MediaQuery.paddingOf(context).bottom`。
 - **状态**：已采纳并由 `prompt_builder_test.dart`、`bailian_models_test.dart`、`usage_chart_data_test.dart`、`responsive_layout_test.dart` 守护。
+
+## ADR-013：应用资源三层路径防护、去重风险置顶与原生级交互打磨
+
+- **背景**：真机深度体验发现 4 类核心改进点：① 角色词典提取易混入「笑脸」等高可变表情导致误匹配；② 「重复与相似」未优先暴露误删成本高的截图/文字组；③ Android `MediaStore` 可能扫入未放 `.nomedia` 的小众游戏/应用内置图，一旦物理移动/删除可能破坏其他应用；④ 需补齐短长按滑选、仿原生毛玻璃相簿菜单、直跳系统文件管理器、液态水滴底栏动效与更分层的设置结构。
+- **决策**：
+  - **路径三层防护**：`MediaPathGuard` 提供默认开启的常用用户目录白名单（`DCIM`/`Pictures`/`Download`/`Documents` 等）与高危路径黑名单（`Android/data`、`obb`、隐藏目录、缓存词、包名形态），并在物理整理服务做最后一道强制跳过护栏。
+  - **去重截图/文字置顶 + 时间降序**：`DuplicateGroup` 计算 `hasScreenshotOrText` 与 `latestPhotoTime`，默认保留预选副本但显式标注「含截图/文字 · 请核对」及来源相册名。
+  - **表情与动作零入典**：在提取与分类双端 Prompt 中明文禁止将表情/情绪、姿势、服装、背景作为角色匹配依据。
+  - **零新增依赖原生与动效升级**：Kotlin `FileOpsHandler` 增加 `openFolder`（`DocumentsContract` 多级兼容降级）；`AppShell` 实现 `PageController` 驱动的液态水滴拉伸指示器与首帧后数据预热。
+- **状态**：已采纳并由 `media_path_guard_test.dart`、`database_fts_test.dart`、`responsive_layout_test.dart` 守护。
