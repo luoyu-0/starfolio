@@ -127,4 +127,26 @@ class NativeFileOpsService {
       );
     }).toList(growable: false);
   }
+
+  /// 调用系统原生分享面板分享 MediaStore 图片（零新增第三方插件）。
+  Future<bool> sharePhoto({
+    required String mediaStoreId,
+    String? mimeType,
+    String? title,
+  }) async {
+    if (mediaStoreId.trim().isEmpty) return false;
+    try {
+      return await _channel.invokeMethod<bool>(
+            'sharePhoto',
+            {
+              'mediaStoreId': mediaStoreId.trim(),
+              'mimeType': mimeType ?? 'image/*',
+              'title': title ?? '分享图片',
+            },
+          ) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
 }

@@ -1,108 +1,240 @@
-import 'dart:typed_data';
+import 'dart:async';
+import 'dart:collection';
+import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
 
-/// 基于 photo_manager 的异步缩略图组件，带内存轻量缓存与失败占位。
-class AssetThumbnail extends StatefulWidget {
+/// 缩略图 ImageCache 键（支持按尺寸与原图区分）。
+@immutable
+class AssetThumbKey {
+  const AssetThumbKey({
+    required this.mediaStoreId,
+    required this.size,
+    this.fullResolution = false,
+  });
+
+  final String mediaStoreId;
+  final int size;
+  final bool fullResolution;
+
+  @override
+  bool operator ==(Object other) {
+    return other is AssetThumbKey &&
+        other.mediaStoreId == mediaStoreId &&
+        other.size == size &&
+        other.fullResolution == fullResolution;
+  }
+
+  @override
+  int get hashCode => Object.hash(mediaStoreId, size, fullResolution);
+}
+
+/// 并发限流 + LIFO 可视区优先队列 + 在途去重 + LRU 字节缓存。
+class _ThumbFetchScheduler {
+  _ThumbFetchScheduler._();
+
+  static final _ThumbFetchScheduler instance = _ThumbFetchScheduler._();
+
+  static const int _maxConcurrent = 6;
+  static const int _maxCacheEntries = 260;
+
+  final LinkedHashMap<AssetThumbKey, Uint8List> _lruBytes =
+      LinkedHashMap<AssetThumbKey, Uint8List>();
+  final Map<AssetThumbKey, Future<Uint8List?>> _inFlight = {};
+  final List<_ThumbJob> _queue = [];
+  int _activeCount = 0;
+
+  Uint8List? getCached(AssetThumbKey key) {
+    final hit = _lruBytes.remove(key);
+    if (hit != null) {
+      // 访问后移至尾部保持 LRU 语义。
+      _lruBytes[key] = hit;
+    }
+    return hit;
+  }
+
+  Future<Uint8List?> fetch(AssetThumbKey key) {
+    final cached = getCached(key);
+    if (cached != null) return Future.value(cached);
+
+    final existing = _inFlight[key];
+    if (existing != null) return existing;
+
+    final job = _ThumbJob(key);
+    final future = job.completer.future;
+    _inFlight[key] = future;
+    // LIFO 入队：快滑大相册时优先解码当前屏可见图片。
+    _queue.add(job);
+    _pump();
+    return future;
+  }
+
+  void _pump() {
+    while (_activeCount < _maxConcurrent && _queue.isNotEmpty) {
+      final job = _queue.removeLast();
+      _activeCount++;
+      _run(job);
+    }
+  }
+
+  Future<void> _run(_ThumbJob job) async {
+    try {
+      final asset = await AssetEntity.fromId(job.key.mediaStoreId);
+      if (asset == null) {
+        job.completer.complete(null);
+        return;
+      }
+      Uint8List? data;
+      if (job.key.fullResolution) {
+        data = await asset.originBytes;
+        data ??= await asset.thumbnailDataWithSize(
+          ThumbnailSize.square(job.key.size.clamp(1280, 2048)),
+          quality: 92,
+        );
+      } else {
+        data = await asset.thumbnailDataWithSize(
+          ThumbnailSize.square(job.key.size),
+          quality: job.key.size >= 720 ? 86 : 78,
+        );
+      }
+      if (data != null && data.isNotEmpty) {
+        _putCached(job.key, data);
+        job.completer.complete(data);
+      } else {
+        job.completer.complete(null);
+      }
+    } catch (_) {
+      job.completer.complete(null);
+    } finally {
+      _inFlight.remove(job.key);
+      _activeCount--;
+      _pump();
+    }
+  }
+
+  void _putCached(AssetThumbKey key, Uint8List bytes) {
+    // 跳过超大原图，避免挤爆缩略图字节缓存。
+    if (key.fullResolution || bytes.lengthInBytes > 2 * 1024 * 1024) return;
+    _lruBytes.remove(key);
+    _lruBytes[key] = bytes;
+    while (_lruBytes.length > _maxCacheEntries) {
+      _lruBytes.remove(_lruBytes.keys.first);
+    }
+  }
+}
+
+class _ThumbJob {
+  _ThumbJob(this.key);
+
+  final AssetThumbKey key;
+  final Completer<Uint8List?> completer = Completer<Uint8List?>();
+}
+
+/// 接入 Flutter 引擎 imageCache 的自定义 Asset ImageProvider。
+class AssetThumbImageProvider extends ImageProvider<AssetThumbKey> {
+  const AssetThumbImageProvider({
+    required this.mediaStoreId,
+    this.size = 320,
+    this.fullResolution = false,
+  });
+
+  final String mediaStoreId;
+  final int size;
+  final bool fullResolution;
+
+  @override
+  Future<AssetThumbKey> obtainKey(ImageConfiguration configuration) {
+    return SynchronousFuture(
+      AssetThumbKey(
+        mediaStoreId: mediaStoreId,
+        size: size,
+        fullResolution: fullResolution,
+      ),
+    );
+  }
+
+  @override
+  ImageStreamCompleter loadImage(
+    AssetThumbKey key,
+    ImageDecoderCallback decode,
+  ) {
+    return MultiFrameImageStreamCompleter(
+      codec: _loadAsync(key, decode),
+      scale: 1.0,
+      debugLabel: 'AssetThumb(${key.mediaStoreId}@${key.size})',
+      informationCollector: () => [
+        DiagnosticsProperty<AssetThumbKey>('key', key),
+      ],
+    );
+  }
+
+  Future<ui.Codec> _loadAsync(
+    AssetThumbKey key,
+    ImageDecoderCallback decode,
+  ) async {
+    final bytes = await _ThumbFetchScheduler.instance.fetch(key);
+    if (bytes == null || bytes.isEmpty) {
+      throw StateError('无法读取相册图片：${key.mediaStoreId}');
+    }
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    return decode(buffer);
+  }
+}
+
+/// 高性能异步相册缩略图组件：并发限流、LIFO 可视区优先、复用引擎纹理缓存与轻柔淡入。
+class AssetThumbnail extends StatelessWidget {
   const AssetThumbnail({
     super.key,
     required this.mediaStoreId,
     this.size = 320,
     this.fit = BoxFit.cover,
     this.borderRadius,
+    this.fullResolution = false,
   });
 
   final String mediaStoreId;
   final int size;
   final BoxFit fit;
   final BorderRadius? borderRadius;
-
-  @override
-  State<AssetThumbnail> createState() => _AssetThumbnailState();
-}
-
-class _AssetThumbnailState extends State<AssetThumbnail> {
-  static final Map<String, Uint8List> _memCache = {};
-  static const int _maxCacheEntries = 180;
-
-  Uint8List? _bytes;
-  bool _failed = false;
-
-  String get _cacheKey => '${widget.mediaStoreId}_${widget.size}';
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  @override
-  void didUpdateWidget(covariant AssetThumbnail oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.mediaStoreId != widget.mediaStoreId ||
-        oldWidget.size != widget.size) {
-      _bytes = null;
-      _failed = false;
-      _load();
-    }
-  }
-
-  Future<void> _load() async {
-    if (widget.mediaStoreId.isEmpty) {
-      if (mounted) setState(() => _failed = true);
-      return;
-    }
-    final cached = _memCache[_cacheKey];
-    if (cached != null) {
-      if (mounted) setState(() => _bytes = cached);
-      return;
-    }
-    try {
-      final asset = await AssetEntity.fromId(widget.mediaStoreId);
-      if (asset == null) {
-        if (mounted) setState(() => _failed = true);
-        return;
-      }
-      final data = await asset.thumbnailDataWithSize(
-        ThumbnailSize.square(widget.size),
-        quality: 80,
-      );
-      if (!mounted) return;
-      if (data == null || data.isEmpty) {
-        setState(() => _failed = true);
-        return;
-      }
-      if (_memCache.length >= _maxCacheEntries) {
-        _memCache.remove(_memCache.keys.first);
-      }
-      _memCache[_cacheKey] = data;
-      setState(() => _bytes = data);
-    } catch (_) {
-      if (mounted) setState(() => _failed = true);
-    }
-  }
+  final bool fullResolution;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    Widget content;
-    if (_bytes != null) {
-      content = Image.memory(
-        _bytes!,
-        fit: widget.fit,
-        gaplessPlayback: true,
-        errorBuilder: (_, _, _) => _placeholder(scheme, failed: true),
-      );
-    } else if (_failed) {
+    final Widget content;
+    if (mediaStoreId.isEmpty) {
       content = _placeholder(scheme, failed: true);
     } else {
-      content = _placeholder(scheme, failed: false);
+      content = Image(
+        image: AssetThumbImageProvider(
+          mediaStoreId: mediaStoreId,
+          size: size,
+          fullResolution: fullResolution,
+        ),
+        fit: fit,
+        gaplessPlayback: true,
+        filterQuality:
+            fullResolution ? FilterQuality.medium : FilterQuality.low,
+        frameBuilder: (ctx, child, frame, wasSynchronouslyLoaded) {
+          if (wasSynchronouslyLoaded || frame != null) {
+            return AnimatedOpacity(
+              opacity: 1,
+              duration: const Duration(milliseconds: 140),
+              curve: Curves.easeOut,
+              child: child,
+            );
+          }
+          return _placeholder(scheme, failed: false);
+        },
+        errorBuilder: (_, _, _) => _placeholder(scheme, failed: true),
+      );
     }
 
-    if (widget.borderRadius != null) {
+    if (borderRadius != null) {
       return ClipRRect(
-        borderRadius: widget.borderRadius!,
+        borderRadius: borderRadius!,
         child: content,
       );
     }
@@ -115,8 +247,8 @@ class _AssetThumbnailState extends State<AssetThumbnail> {
       child: Center(
         child: Icon(
           failed ? Icons.broken_image_outlined : Icons.image_outlined,
-          size: 28,
-          color: scheme.onSurfaceVariant.withValues(alpha: 0.45),
+          size: 26,
+          color: scheme.onSurfaceVariant.withValues(alpha: 0.42),
         ),
       ),
     );

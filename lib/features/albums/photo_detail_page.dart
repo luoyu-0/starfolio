@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:photo_manager/photo_manager.dart';
 
 import '../../app/providers.dart';
 import '../../core/constants/system_categories.dart';
@@ -10,40 +11,108 @@ import '../../data/services/native_file_ops_service.dart';
 import '../../shared/widgets/asset_thumbnail.dart';
 import '../../shared/widgets/liquid_glass.dart';
 import '../../shared/widgets/section_card.dart';
+import '../pipeline/classification_pipeline.dart';
 
+/// 原生级全屏沉浸式大图浏览器：
+/// - 支持整相簿左右滑切图、双击/双指缩放、下拉跟手关闭、上滑打开 AI 详情抽屉；
+/// - 底部悬浮液态玻璃操作栏：分享（原生 Intent）、改分类、物理整理、详情、删除。
 class PhotoDetailPage extends ConsumerStatefulWidget {
-  const PhotoDetailPage({super.key, required this.photoId});
+  const PhotoDetailPage({
+    super.key,
+    required this.photoId,
+    this.initialPhotos,
+    this.initialIndex = 0,
+  });
 
   final String photoId;
+  final List<PhotoWithClassification>? initialPhotos;
+  final int initialIndex;
 
   @override
   ConsumerState<PhotoDetailPage> createState() => _PhotoDetailPageState();
 }
 
 class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
-  PhotoWithClassification? _photo;
+  late PageController _pageController;
+  List<PhotoWithClassification> _photos = const [];
+  int _currentIndex = 0;
   bool _loading = true;
+  bool _chromeVisible = true;
+  bool _isZoomed = false;
   bool _organizing = false;
+  double _dragOffsetY = 0.0;
+
+  PhotoWithClassification? get _currentPhoto =>
+      (_photos.isNotEmpty && _currentIndex >= 0 && _currentIndex < _photos.length)
+          ? _photos[_currentIndex]
+          : null;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    final passed = widget.initialPhotos;
+    if (passed != null && passed.isNotEmpty) {
+      _photos = List<PhotoWithClassification>.from(passed);
+      final idx = widget.initialIndex.clamp(0, _photos.length - 1);
+      final found = _photos.indexWhere((e) => e.photoId == widget.photoId);
+      _currentIndex = found >= 0 ? found : idx;
+      _loading = false;
+      _pageController = PageController(initialPage: _currentIndex);
+    } else {
+      _pageController = PageController();
+      _loadSingle();
+    }
   }
 
-  Future<void> _load() async {
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadSingle() async {
     setState(() => _loading = true);
     final detail =
         await ref.read(appDatabaseProvider).getPhotoDetail(widget.photoId);
     if (!mounted) return;
     setState(() {
-      _photo = detail;
+      _photos = detail != null ? [detail] : const [];
+      _currentIndex = 0;
       _loading = false;
     });
   }
 
+  Future<void> _refreshCurrentPhoto() async {
+    final cur = _currentPhoto;
+    if (cur == null) return;
+    final detail =
+        await ref.read(appDatabaseProvider).getPhotoDetail(cur.photoId);
+    if (!mounted || detail == null) return;
+    setState(() {
+      final copy = List<PhotoWithClassification>.from(_photos);
+      if (_currentIndex < copy.length) {
+        copy[_currentIndex] = detail;
+        _photos = copy;
+      }
+    });
+  }
+
+  Future<void> _shareCurrent() async {
+    final photo = _currentPhoto;
+    if (photo == null) return;
+    final ok = await ref.read(nativeFileOpsServiceProvider).sharePhoto(
+          mediaStoreId: photo.mediaStoreId,
+          mimeType: photo.mimeType,
+          title: '分享「${photo.displayTitle}」',
+        );
+    if (!mounted || ok) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('暂时无法调起系统分享，请确认原图仍存在')),
+    );
+  }
+
   Future<void> _changeCategory() async {
-    final photo = _photo;
+    final photo = _currentPhoto;
     if (photo == null) return;
     final categories = (await ref.read(allCategoriesWithSystemProvider.future))
         .where((c) => c.id != SystemCategories.duplicates)
@@ -67,6 +136,9 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
             const SizedBox(height: 8),
             for (final cat in categories)
               ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
                 leading: CircleAvatar(
                   radius: 12,
                   backgroundColor: Color(cat.colorValue),
@@ -87,16 +159,15 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
           categoryId: picked.id,
         );
     ref.read(dataRevisionProvider.notifier).state++;
-    await _load();
+    await _refreshCurrentPhoto();
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('已归入「${picked.name}」')),
     );
   }
 
-  /// 补齐 Side Question 缝隙：单张照片详情页直接支持物理整理（含权限与相机保护）。
-  Future<void> _physicalOrganizeSingle() async {
-    final photo = _photo;
+  Future<void> _physicalOrganizeCurrent() async {
+    final photo = _currentPhoto;
     if (photo == null) return;
 
     final nativeOps = ref.read(nativeFileOpsServiceProvider);
@@ -199,7 +270,7 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
             cameraVirtualOnly: settings.cameraVirtualOnly,
           );
       ref.read(dataRevisionProvider.notifier).state++;
-      await _load();
+      await _refreshCurrentPhoto();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -219,118 +290,525 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final photo = _photo;
-    final settings = ref.watch(settingsProvider);
-    final isWide = MediaQuery.sizeOf(context).width >= 800;
+  Future<void> _deleteCurrent() async {
+    final photo = _currentPhoto;
+    if (photo == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除这张照片？'),
+        content: const Text('将调用系统相册确认删除原图，此操作不可撤销。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('确认删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
 
-    return LiquidGlassBackground(
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          title: Text(photo?.displayTitle ?? '照片详情'),
-          actions: [
-            if (photo != null)
-              TextButton(
-                onPressed: _organizing ? null : _physicalOrganizeSingle,
-                child: Text(_organizing ? '整理中…' : '物理整理'),
-              ),
-            if (photo != null)
-              TextButton.icon(
-                onPressed: _changeCategory,
-                icon: const Icon(Icons.drive_file_move_outline, size: 18),
-                label: const Text('改分类'),
-              ),
-          ],
-        ),
-        body: SafeArea(
-          top: false,
-          child: _loading
-              ? const Center(child: CircularProgressIndicator())
-              : photo == null
-                  ? const EmptyStateView(
-                      icon: Icons.broken_image_outlined,
-                      title: '照片记录不存在',
-                      message: '可能已被系统相册移除。',
-                    )
-                  : isWide
-                      ? Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Expanded(
-                              flex: 5,
-                              child: Padding(
-                                padding: const EdgeInsets.all(16),
-                                child: _buildPreviewCard(photo),
-                              ),
-                            ),
-                            Expanded(
-                              flex: 5,
-                              child: SingleChildScrollView(
-                                padding:
-                                    const EdgeInsets.fromLTRB(0, 16, 16, 24),
-                                child: _buildMetaPanels(
-                                  context,
-                                  photo,
-                                  settings.namingTemplate,
-                                ),
-                              ),
-                            ),
-                          ],
-                        )
-                      : SingleChildScrollView(
-                          padding: const EdgeInsets.all(16),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              ConstrainedBox(
-                                constraints: BoxConstraints(
-                                  maxHeight:
-                                      MediaQuery.sizeOf(context).height * 0.42,
-                                ),
-                                child: _buildPreviewCard(photo),
-                              ),
-                              const SizedBox(height: 16),
-                              _buildMetaPanels(
-                                context,
-                                photo,
-                                settings.namingTemplate,
-                              ),
-                            ],
-                          ),
-                        ),
-        ),
+    try {
+      final deleted =
+          await PhotoManager.editor.deleteWithIds([photo.mediaStoreId]);
+      if (deleted.isEmpty || !mounted) return;
+      await ref.read(appDatabaseProvider).deletePhotoRecords([photo.photoId]);
+      ref.read(dataRevisionProvider.notifier).state++;
+      if (!mounted) return;
+
+      final remaining = List<PhotoWithClassification>.from(_photos)
+        ..removeAt(_currentIndex);
+      if (remaining.isEmpty) {
+        Navigator.of(context).pop();
+        return;
+      }
+      setState(() {
+        _photos = remaining;
+        if (_currentIndex >= remaining.length) {
+          _currentIndex = remaining.length - 1;
+        }
+      });
+      if (_pageController.hasClients) {
+        _pageController.jumpToPage(_currentIndex);
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('已删除照片')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('删除失败：$e')),
+      );
+    }
+  }
+
+  Future<void> _requeueForAi() async {
+    final photo = _currentPhoto;
+    if (photo == null) return;
+    await ref.read(appDatabaseProvider).saveClassificationResult(
+          photoId: photo.photoId,
+          categoryId: SystemCategories.uncategorized,
+          confidence: 0.0,
+          suggestedName: photo.suggestedName ?? '',
+          reason: '等待重新 AI 分类',
+          tags: photo.tags,
+          ruleSetHash: '',
+          modelName: '',
+          isManualOverride: false,
+        );
+    await ref.read(appDatabaseProvider).applyRuleRerunScope(
+          scope: RuleRerunScope.newOnly,
+          confidenceThreshold: ref.read(settingsProvider).confidenceThreshold,
+        );
+    ref.read(dataRevisionProvider.notifier).state++;
+    await _refreshCurrentPhoto();
+    if (!mounted) return;
+    ref.read(classificationPipelineProvider.notifier).startOrResumeClassification();
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('已加入待归类并触发 AI 重新识别')),
+    );
+  }
+
+  Future<void> _showDetailsSheet() async {
+    final photo = _currentPhoto;
+    if (photo == null) return;
+    final template = ref.read(settingsProvider).namingTemplate;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => _PhotoMetaSheet(
+        photo: photo,
+        namingTemplate: template,
+        onRequeueAi: () {
+          Navigator.of(ctx).pop();
+          _requeueForAi();
+        },
+        onChangeCategory: () {
+          Navigator.of(ctx).pop();
+          _changeCategory();
+        },
       ),
     );
   }
 
-  Widget _buildPreviewCard(PhotoWithClassification photo) {
-    return GlassSurfaceCard(
-      padding: EdgeInsets.zero,
-      borderRadius: BorderRadius.circular(24),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(24),
-        child: InteractiveViewer(
-          minScale: 1,
-          maxScale: 4,
-          child: AssetThumbnail(
-            mediaStoreId: photo.mediaStoreId,
-            size: 1024,
-            fit: BoxFit.contain,
+  void _onVerticalDragUpdate(DragUpdateDetails details) {
+    if (_isZoomed) return;
+    if (details.delta.dy > 0 || _dragOffsetY > 0) {
+      setState(() {
+        _dragOffsetY = (_dragOffsetY + details.delta.dy).clamp(0.0, 260.0);
+      });
+    }
+  }
+
+  void _onVerticalDragEnd(DragEndDetails details) {
+    if (_isZoomed) return;
+    final velocity = details.primaryVelocity ?? 0;
+    if (_dragOffsetY > 110 || velocity > 650) {
+      Navigator.of(context).pop();
+      return;
+    }
+    if (velocity < -500 && _dragOffsetY <= 4) {
+      _showDetailsSheet();
+    }
+    if (_dragOffsetY != 0) {
+      setState(() => _dragOffsetY = 0.0);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final photo = _currentPhoto;
+    final bgOpacity = (1.0 - (_dragOffsetY / 320.0)).clamp(0.35, 1.0);
+    final dragScale = (1.0 - (_dragOffsetY / 900.0)).clamp(0.84, 1.0);
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light.copyWith(
+        statusBarColor: Colors.transparent,
+        systemNavigationBarColor: Colors.black,
+        systemNavigationBarIconBrightness: Brightness.light,
+      ),
+      child: Scaffold(
+        backgroundColor: Colors.black.withValues(alpha: bgOpacity),
+        body: _loading
+            ? const Center(
+                child: CircularProgressIndicator(color: Colors.white),
+              )
+            : photo == null
+                ? SafeArea(
+                    child: Column(
+                      children: [
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: IconButton(
+                            onPressed: () => Navigator.of(context).pop(),
+                            icon: const Icon(
+                              Icons.arrow_back_rounded,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                        const Expanded(
+                          child: EmptyStateView(
+                            icon: Icons.broken_image_outlined,
+                            title: '照片记录不存在',
+                            message: '可能已被系统相册移除。',
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                : Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onTap: () =>
+                            setState(() => _chromeVisible = !_chromeVisible),
+                        onVerticalDragUpdate: _onVerticalDragUpdate,
+                        onVerticalDragEnd: _onVerticalDragEnd,
+                        child: Transform.translate(
+                          offset: Offset(0, _dragOffsetY),
+                          child: Transform.scale(
+                            scale: dragScale,
+                            child: PageView.builder(
+                              controller: _pageController,
+                              physics: _isZoomed
+                                  ? const NeverScrollableScrollPhysics()
+                                  : const PageScrollPhysics(),
+                              itemCount: _photos.length,
+                              onPageChanged: (idx) {
+                                setState(() {
+                                  _currentIndex = idx;
+                                  _isZoomed = false;
+                                });
+                              },
+                              itemBuilder: (context, idx) {
+                                final item = _photos[idx];
+                                return _ZoomablePhotoSlide(
+                                  photo: item,
+                                  onZoomChanged: (zoomed) {
+                                    if (idx == _currentIndex &&
+                                        _isZoomed != zoomed) {
+                                      setState(() => _isZoomed = zoomed);
+                                    }
+                                  },
+                                );
+                              },
+                            ),
+                          ),
+                        ),
+                      ),
+                      // 顶部悬浮栏
+                      AnimatedPositioned(
+                        duration: const Duration(milliseconds: 200),
+                        curve: Curves.easeOutCubic,
+                        top: _chromeVisible ? 0 : -110,
+                        left: 0,
+                        right: 0,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                Colors.black.withValues(alpha: 0.70),
+                                Colors.transparent,
+                              ],
+                            ),
+                          ),
+                          child: SafeArea(
+                            bottom: false,
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(6, 4, 12, 16),
+                              child: Row(
+                                children: [
+                                  IconButton(
+                                    onPressed: () =>
+                                        Navigator.of(context).pop(),
+                                    icon: const Icon(
+                                      Icons.arrow_back_rounded,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          photo.displayTitle,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        Text(
+                                          '${_formatDateTime(photo.dateTaken ?? photo.dateModified)}'
+                                          '${_photos.length > 1 ? ' · ${_currentIndex + 1}/${_photos.length}' : ''}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: Colors.white
+                                                .withValues(alpha: 0.78),
+                                            fontSize: 11.5,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: '详情',
+                                    onPressed: _showDetailsSheet,
+                                    icon: const Icon(
+                                      Icons.info_outline_rounded,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      // 底部液态玻璃动作栏
+                      AnimatedPositioned(
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeOutCubic,
+                        bottom: _chromeVisible ? 0 : -120,
+                        left: 0,
+                        right: 0,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.bottomCenter,
+                              end: Alignment.topCenter,
+                              colors: [
+                                Colors.black.withValues(alpha: 0.72),
+                                Colors.transparent,
+                              ],
+                            ),
+                          ),
+                          child: SafeArea(
+                            top: false,
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+                              child: Center(
+                                child: ConstrainedBox(
+                                  constraints:
+                                      const BoxConstraints(maxWidth: 520),
+                                  child: LiquidGlassSurface(
+                                    borderRadius: BorderRadius.circular(28),
+                                    blurSigma: 14,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 6,
+                                    ),
+                                    child: Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceAround,
+                                      children: [
+                                        _ViewerActionButton(
+                                          icon: Icons.share_outlined,
+                                          label: '分享',
+                                          onTap: _shareCurrent,
+                                        ),
+                                        _ViewerActionButton(
+                                          icon: Icons.drive_file_move_outline,
+                                          label: '改分类',
+                                          onTap: _changeCategory,
+                                        ),
+                                        _ViewerActionButton(
+                                          icon: Icons.folder_copy_outlined,
+                                          label: _organizing ? '整理中' : '物理整理',
+                                          onTap: _organizing
+                                              ? null
+                                              : _physicalOrganizeCurrent,
+                                        ),
+                                        _ViewerActionButton(
+                                          icon: Icons.info_outline_rounded,
+                                          label: '详情',
+                                          onTap: _showDetailsSheet,
+                                        ),
+                                        _ViewerActionButton(
+                                          icon: Icons.delete_outline_rounded,
+                                          label: '删除',
+                                          onTap: _deleteCurrent,
+                                          destructive: true,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+      ),
+    );
+  }
+
+  static String _formatDateTime(DateTime dt) {
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    return '${dt.year}-$m-$d $hh:$mm';
+  }
+}
+
+class _ZoomablePhotoSlide extends StatefulWidget {
+  const _ZoomablePhotoSlide({
+    required this.photo,
+    required this.onZoomChanged,
+  });
+
+  final PhotoWithClassification photo;
+  final ValueChanged<bool> onZoomChanged;
+
+  @override
+  State<_ZoomablePhotoSlide> createState() => _ZoomablePhotoSlideState();
+}
+
+class _ZoomablePhotoSlideState extends State<_ZoomablePhotoSlide> {
+  final TransformationController _transformCtrl = TransformationController();
+  TapDownDetails? _doubleTapDetails;
+
+  @override
+  void initState() {
+    super.initState();
+    _transformCtrl.addListener(_notifyZoom);
+  }
+
+  @override
+  void dispose() {
+    _transformCtrl.removeListener(_notifyZoom);
+    _transformCtrl.dispose();
+    super.dispose();
+  }
+
+  void _notifyZoom() {
+    final scale = _transformCtrl.value.getMaxScaleOnAxis();
+    widget.onZoomChanged(scale > 1.02);
+  }
+
+  void _handleDoubleTap() {
+    final scale = _transformCtrl.value.getMaxScaleOnAxis();
+    if (scale > 1.05) {
+      _transformCtrl.value = Matrix4.identity();
+      return;
+    }
+    final pos = _doubleTapDetails?.localPosition ?? Offset.zero;
+    const zoom = 2.5;
+    _transformCtrl.value = Matrix4.identity()
+      ..translateByDouble(-pos.dx * (zoom - 1), -pos.dy * (zoom - 1), 0, 1)
+      ..scaleByDouble(zoom, zoom, 1, 1);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onDoubleTapDown: (d) => _doubleTapDetails = d,
+      onDoubleTap: _handleDoubleTap,
+      child: InteractiveViewer(
+        transformationController: _transformCtrl,
+        minScale: 1.0,
+        maxScale: 4.5,
+        child: Center(
+          child: Hero(
+            tag: 'photo_${widget.photo.photoId}',
+            child: AssetThumbnail(
+              mediaStoreId: widget.photo.mediaStoreId,
+              size: 1440,
+              fit: BoxFit.contain,
+              fullResolution: false,
+            ),
           ),
         ),
       ),
     );
   }
+}
 
-  Widget _buildMetaPanels(
-    BuildContext context,
-    PhotoWithClassification photo,
-    String template,
-  ) {
+class _ViewerActionButton extends StatelessWidget {
+  const _ViewerActionButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.destructive = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+  final bool destructive;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = destructive
+        ? Theme.of(context).colorScheme.error
+        : Theme.of(context).colorScheme.onSurface;
+    return Expanded(
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 20, color: onTap == null ? fg.withValues(alpha: 0.45) : fg),
+                const SizedBox(height: 2),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: onTap == null ? fg.withValues(alpha: 0.45) : fg,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PhotoMetaSheet extends StatelessWidget {
+  const _PhotoMetaSheet({
+    required this.photo,
+    required this.namingTemplate,
+    required this.onRequeueAi,
+    required this.onChangeCategory,
+  });
+
+  final PhotoWithClassification photo;
+  final String namingTemplate;
+  final VoidCallback onRequeueAi;
+  final VoidCallback onChangeCategory;
+
+  @override
+  Widget build(BuildContext context) {
     final renamedPreview = NamingFormatter.formatFileName(
-      template: template,
+      template: namingTemplate,
       categoryName: photo.categoryName ?? SystemCategories.uncategorizedName,
       suggestedTitle: photo.suggestedName ?? photo.displayName,
       originalFileName: photo.displayName,
@@ -340,149 +818,166 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
     final catColor = Color(
       photo.categoryColorValue ?? SystemCategories.uncategorizedColor,
     );
+    final sizeText = photo.fileSize <= 0
+        ? '未知'
+        : photo.fileSize < 1024 * 1024
+            ? '${(photo.fileSize / 1024).toStringAsFixed(0)} KB'
+            : '${(photo.fileSize / (1024 * 1024)).toStringAsFixed(2)} MB';
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        GlassSurfaceCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '分类与命名',
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                    ),
+    return SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.78,
+        ),
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(18, 0, 18, 24),
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '照片详情与 AI 信息',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
                   ),
-                  if (photo.isManualOverride)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: catColor.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(99),
-                      ),
-                      child: Text(
-                        '已手动确认',
-                        style: TextStyle(fontSize: 11, color: catColor),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
+                ),
+                if (photo.isManualOverride)
                   Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 5,
+                      horizontal: 8,
+                      vertical: 2,
                     ),
                     decoration: BoxDecoration(
                       color: catColor.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: BorderRadius.circular(99),
                     ),
                     child: Text(
-                      photo.categoryName ?? SystemCategories.uncategorizedName,
-                      style: TextStyle(
-                        color: catColor,
-                        fontWeight: FontWeight.w700,
-                      ),
+                      '已手动确认',
+                      style: TextStyle(fontSize: 11, color: catColor),
                     ),
                   ),
-                  if (photo.confidence != null && photo.confidence! > 0)
-                    Text(
-                      '把握度 ${(photo.confidence! * 100).toStringAsFixed(0)}%',
-                      style: Theme.of(context).textTheme.bodySmall,
+              ],
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: catColor.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    photo.categoryName ?? SystemCategories.uncategorizedName,
+                    style: TextStyle(
+                      color: catColor,
+                      fontWeight: FontWeight.w700,
                     ),
-                ],
+                  ),
+                ),
+                if (photo.confidence != null && photo.confidence! > 0)
+                  Text(
+                    '把握度 ${(photo.confidence! * 100).toStringAsFixed(0)}%',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ActionChip(
+                  visualDensity: VisualDensity.compact,
+                  avatar: const Icon(Icons.drive_file_move_outline, size: 15),
+                  label: const Text('改分类'),
+                  onPressed: onChangeCategory,
+                ),
+                ActionChip(
+                  visualDensity: VisualDensity.compact,
+                  avatar: const Icon(Icons.auto_awesome_outlined, size: 15),
+                  label: const Text('重新 AI 分类'),
+                  onPressed: onRequeueAi,
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            _InfoRow(label: '原文件名', value: photo.displayName),
+            const SizedBox(height: 6),
+            _InfoRow(label: '智能标题', value: photo.displayTitle),
+            const SizedBox(height: 6),
+            _InfoRow(label: '命名预览', value: renamedPreview),
+            const SizedBox(height: 6),
+            _InfoRow(
+              label: '尺寸大小',
+              value:
+                  '${photo.width > 0 ? '${photo.width}×${photo.height}' : '未知'} · $sizeText',
+            ),
+            const SizedBox(height: 6),
+            _InfoRow(label: '所在相册', value: photo.relativePath),
+            if ((photo.reason ?? '').isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text(
+                '归类说明',
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
               ),
+              const SizedBox(height: 4),
+              Text(photo.reason!),
+            ],
+            if (photo.tags.isNotEmpty) ...[
               const SizedBox(height: 12),
-              _InfoRow(label: '原文件名', value: photo.displayName),
-              const SizedBox(height: 6),
-              _InfoRow(label: '智能标题', value: photo.displayTitle),
-              const SizedBox(height: 6),
-              _InfoRow(label: '命名预览', value: renamedPreview),
-              const SizedBox(height: 6),
-              _InfoRow(label: '所在相册', value: photo.relativePath),
-              if ((photo.reason ?? '').isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Text(
-                  '归类说明',
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                ),
-                const SizedBox(height: 4),
-                Text(photo.reason!),
-              ],
-              if (photo.tags.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final tag in photo.tags)
-                      Chip(
-                        label: Text(tag),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                  ],
-                ),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        GlassSurfaceCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
                 children: [
-                  Expanded(
-                    child: Text(
-                      '图片文字（离线识别）',
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                    ),
-                  ),
-                  if (photo.ocrText.isNotEmpty)
-                    IconButton(
-                      tooltip: '复制文字',
+                  for (final tag in photo.tags)
+                    Chip(
+                      label: Text(tag),
                       visualDensity: VisualDensity.compact,
-                      onPressed: () {
-                        Clipboard.setData(ClipboardData(text: photo.ocrText));
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('已复制文字')),
-                        );
-                      },
-                      icon: const Icon(Icons.copy_rounded, size: 18),
                     ),
                 ],
               ),
-              const SizedBox(height: 6),
-              SelectableText(
-                photo.ocrText.isEmpty ? '（未识别到明显文字）' : photo.ocrText,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: photo.ocrText.isEmpty
-                          ? Theme.of(context).colorScheme.onSurfaceVariant
-                          : null,
-                    ),
-              ),
             ],
-          ),
+            const Divider(height: 24),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '图片文字（离线识别）',
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                  ),
+                ),
+                if (photo.ocrText.isNotEmpty)
+                  IconButton(
+                    tooltip: '复制文字',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: photo.ocrText));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('已复制文字')),
+                      );
+                    },
+                    icon: const Icon(Icons.copy_rounded, size: 18),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            SelectableText(
+              photo.ocrText.isEmpty ? '（未识别到明显文字）' : photo.ocrText,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: photo.ocrText.isEmpty
+                        ? Theme.of(context).colorScheme.onSurfaceVariant
+                        : null,
+                  ),
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }

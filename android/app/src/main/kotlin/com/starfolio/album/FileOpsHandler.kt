@@ -1,11 +1,14 @@
 package com.starfolio.album
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ContentUris
 import android.content.Intent
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -40,6 +43,12 @@ class FileOpsHandler(
                     val outcomes = ops.map { revertSingleOperation(it) }
                     activity.runOnUiThread { result.success(outcomes) }
                 }.start()
+            }
+            "sharePhoto" -> {
+                val mediaStoreId = call.argument<String>("mediaStoreId") ?: ""
+                val mimeType = call.argument<String>("mimeType") ?: "image/*"
+                val title = call.argument<String>("title") ?: "分享图片"
+                result.success(sharePhoto(mediaStoreId, mimeType, title))
             }
             else -> result.notImplemented()
         }
@@ -214,6 +223,30 @@ class FileOpsHandler(
             if (!numbered.exists()) return numbered
         }
         return File(dir, "${stem}_${System.currentTimeMillis()}$ext")
+    }
+
+    private fun sharePhoto(mediaStoreId: String, mimeType: String, title: String): Boolean {
+        val numericId = mediaStoreId.trim().toLongOrNull() ?: return false
+        return try {
+            val contentUri = ContentUris.withAppendedId(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                numericId,
+            )
+            val safeMime = mimeType.trim().takeIf { it.startsWith("image/") } ?: "image/*"
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = safeMime
+                putExtra(Intent.EXTRA_STREAM, contentUri)
+                clipData = ClipData.newRawUri("photo", contentUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(sendIntent, title.ifBlank { "分享图片" }).apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            activity.startActivity(chooser)
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun errorOutcome(photoId: String, srcPath: String, message: String): Map<String, Any?> {
