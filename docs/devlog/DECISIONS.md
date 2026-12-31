@@ -1,0 +1,43 @@
+# 架构与设计决策日志（ADR）
+
+> 本文档仅记录关键决策的“原因、取舍与放弃方案”，避免后续迭代无意回退或重复踩坑。
+
+## ADR-001：FTS5 `trigram` 结合 1~2 字中文短词 `LIKE` 兜底
+
+- **背景**：SQLite FTS5 `tokenize='trigram'` 以连续 3 字符建倒排索引，搜 1~2 字中文（如“报销”“猫猫”）无法命中。
+- **决策**：检索词长度 `>= 3` 走 `photos_fts MATCH`；`< 3` 字走转义后的跨字段 `LIKE '%kw%'`（混合查询用 `AND` 组合）；同时依赖 `sqlite3_flutter_libs` 避开部分系统 SQLite 缺 FTS5。
+- **状态**：已采纳并由 `test/data/database_fts_test.dart` 守护。
+
+## ADR-002：Windows 跨盘符环境关闭 Kotlin 增量缓存
+
+- **背景**：本机 Pub 缓存在 `C:` 盘、工程在 `D:` 盘，Kotlin 增量编译关闭缓存时触发 `this and base files have different roots` 报错。
+- **决策**：在 `android/gradle.properties` 显式配置 `kotlin.incremental=false`；网络代理仅通过单次命令环境变量注入（`GRADLE_OPTS` / `JAVA_TOOL_OPTIONS`），不污染全局或受追踪配置。
+- **状态**：已采纳。
+
+## ADR-003：双色液态玻璃视觉体系与实时 Blur 性能红线
+
+- **背景**：用户在原型对比后确认保留「晴空浅玻璃」与「深空暗玻璃」作为双色模式。Flutter Android 在长列表网格上叠加大量 `BackdropFilter` 会导致显存带宽开销激增与滚动掉帧。
+- **决策**：实时 `BackdropFilter` 严格限定于悬浮 Chrome（悬浮底部胶囊导航/侧边胶囊轨、搜索胶囊、顶栏动作胶囊、待审确认浮板、弹窗/抽屉），单屏活跃 Blur ≤ 4 处；相册网格与列表卡片采用无 Blur 高透半透明表面 + 镜面高光描边；响应高对比度/降透明设置自动回退至更不透明表面。
+- **状态**：已采纳。
+
+## ADR-004：面向 toC 的设置页渐进式披露
+
+- **背景**：初版设置页首屏直接平铺 Base URL、主力/复判模型、阈值、并发、预算、Tokens 与 M2 预告，对普通用户认知负担过重。
+- **决策**：首屏仅保留 AI 服务连接（1 个 API Key + 测试保存）、隐私拦截总开关、命名 3 预设、外观双色切换与紧凑索引花费条；Base URL、模型名、阈值、并发、预算保护与 Token 明细收拢至二级折叠或子页。
+- **状态**：已采纳。
+
+## ADR-005：扫描直入「未分类」与零依赖 dHash 去重虚拟相册
+
+- **背景**：用户希望扫描后的图片先统一进入「未分类（待归类）」兜底，自动分类再从未分类取图上传；同时需要专门的去重虚拟相册展示完全相同与极其相似的图片，由用户自主决定是否删除。
+- **决策**：
+  - 增量扫描新图直接写入 `classifications(category_id = 'uncategorized')` + `status = 'pending'`；流水线从 `uncategorized` 中筛选非隐私拦截照片上传。
+  - 新增系统不可删除兜底相册 `duplicates`（「重复与相似」）。
+  - 完全相同使用快速 `fileHash`（头尾 64KB + 文件大小 SHA-256）；极其接近使用纯 Dart 64-bit dHash（`dart:ui` 解码 64px 缩略图下采样为 `9×8` 灰度，汉明距离 `<= 5` 归组），零新增第三方图像库。
+  - 删除必须经用户主动选择并调用系统 `PhotoManager.editor.deleteWithIds` 确认，严禁自动静默删图。
+- **状态**：已采纳。
+
+## ADR-006：Kotlin 四步原子物理事务与 `DCIM/Camera` 安全保护
+
+- **背景**：Android 11+ 分区存储与云相册同步存在文件覆写、黑图残影、时间线错乱与误移相机目录同步删云端照片的风险。
+- **决策**：物理操作统一收敛于 Kotlin `MethodChannel`（`com.starfolio.album/file_ops`），按“目标冲突自动后缀 → 复制并校验字节一致后删源 → 回写 `original_mtime` → `MediaScannerConnection.scanFile`”四步执行，并全量记录 `move_ledger` 支持逆向撤销。首次触发才申请 `MANAGE_EXTERNAL_STORAGE`；`DCIM/Camera` 默认启用「仅虚拟分类」保护并需首次风险确认。
+- **状态**：已采纳。

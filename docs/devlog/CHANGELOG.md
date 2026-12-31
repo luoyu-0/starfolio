@@ -1,0 +1,34 @@
+# 开发变更日志
+
+> 按日期倒序记录每轮迭代的核心变更、验证结果与 Commit 索引。
+
+## 2026-12-31 — 双色液态玻璃 UX 重构、去重虚拟相册与 Milestone 2
+
+- **文档与协作规范**：
+  - 新增根目录 `AGENTS.md`（上下文指针路由、工程红线与常用验证命令）。
+  - 新增 `docs/devlog/{PROGRESS,DECISIONS,CHANGELOG}.md`，并同步更新 `SPEC.md`、`ARCHITECTURE.md`、`PROMPT_AND_PIPELINE.md`、`README.md`。
+- **数据库与去重（Drift v2）**：
+  - `photos` 新增 `perceptual_hash`、`duplicate_group_id`、`duplicate_kind`、`duplicate_ignored`。
+  - 扫描新图/变动图直入「待归类（`uncategorized`）」，自动 AI 分类从「待归类」取图上传。
+  - 新增内置兜底相册「重复与相似（`duplicates`）」，结合快速 `fileHash` 与纯 Dart 64-bit dHash（修复 64 位有符号 `int` 转 hex 负数缺陷，改用 `BigInt`）聚类；新增 `DuplicatesPage` 支持预览、系统确认删除或忽略。
+  - 同步刷新 v1 升级用户的系统兜底类名称（`待归类` / `重复与相似` / `隐私与排除`）。
+- **Milestone 2 原生与后台能力**：
+  - 新增 Kotlin `FileOpsHandler`（`com.starfolio.album/file_ops`）四步原子物理事务 + 按需 `MANAGE_EXTERNAL_STORAGE` + `DCIM/Camera` 风险保护 + `MoveLedgerPage` 一键撤销。
+  - `BailianApiClient` 与流水线接入低置信度（`0.50 <= confidence < 0.80`）参考样图二次复判。
+  - 接入 `workmanager`（`^0.10.11`）充电 + Wi-Fi 定期增量扫描（不自动消耗云端 Token）。
+- **双色液态玻璃与 toC 体验重构**：
+  - 新增 `StarfolioGlassTheme` 与 `LiquidGlassBackground` / `LiquidGlassSurface` / `GlassSurfaceCard`（晴空浅玻璃 / 深空暗玻璃 / 跟随系统）。
+  - 重构悬浮玻璃胶囊底栏/侧边轨、首页 3 步引导与三格「其他相簿」、审阅单手确认浮板（含撤销）、规则页灵感标签与进阶折叠、精简设置页（渐进披露）。
+  - 视觉复核修复手机竖屏底部提示被悬浮底栏遮挡问题（留白改为 `112 + 系统安全区`）。
+- **验证结论**：`flutter analyze` 0 issues；`flutter test --no-pub` 27/27 通过；真机 `2710407a` 与模拟器 `emulator-5554` 同步装包冷启零异常。
+
+## 2026-12-30 — Milestone 1 核心可用 MVP
+
+- **Commits（分支 `main`）**：
+  - `35a396e`：`docs: 落盘星匣相册规格书、架构与 Prompt 规范文档`
+  - `d1d0af1`：`chore: 初始化 Flutter Android 工程并配置包名、ML Kit 中文离线模型与构建参数`
+  - `11f0ce3`：`feat: 实现核心规则工具、隐私守卫、命名清洗与 Drift FTS5 数据库`
+  - `f848a4b`：`feat: 实现百炼 API 客户端、离线 OCR、增量扫描与并发分类流水线`
+  - `e60c341`：`feat: 实现四大 MVP 页面与自适应导航壳（含平板双列与安全区打磨）`
+  - `8af39bf`：`test: 添加核心工具单测、FTS5 检索测试与四视口布局校验`
+- **验证结论**：`flutter analyze` 0 issues；`flutter test --no-pub` 21/21 通过；`End_Pixel_Tablet_API35` 4 视口深浅双色验收 0 P0 / 0 P1。
