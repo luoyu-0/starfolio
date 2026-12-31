@@ -344,6 +344,25 @@ class _DuplicateGroupCard extends StatelessWidget {
                   ),
                 ),
               ),
+              if (group.hasScreenshotOrText) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: scheme.tertiaryContainer,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: Text(
+                    '含截图/文字 · 请核对',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onTertiaryContainer,
+                    ),
+                  ),
+                ),
+              ],
               const SizedBox(width: 8),
               Text(
                 '${group.photos.length} 张',
@@ -466,7 +485,7 @@ class _DuplicateGroupCard extends StatelessWidget {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          _formatSize(photo.fileSize),
+                          '${_formatSize(photo.fileSize)} · ${_albumLabel(photo.relativePath)}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: Theme.of(context).textTheme.labelSmall,
@@ -489,6 +508,14 @@ class _DuplicateGroupCard extends StatelessWidget {
       return '${(bytes / 1024).toStringAsFixed(0)} KB';
     }
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  String _albumLabel(String relativePath) {
+    final cleaned =
+        relativePath.replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '');
+    if (cleaned.isEmpty) return '未知';
+    final segs = cleaned.split('/').where((s) => s.isNotEmpty).toList();
+    return segs.isEmpty ? '未知' : segs.last;
   }
 }
 

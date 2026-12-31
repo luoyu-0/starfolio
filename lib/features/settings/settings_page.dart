@@ -57,6 +57,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
   bool _testOk = false;
   bool _apiAdvancedOpen = false;
   bool _customTemplateOpen = false;
+  bool _automationOpen = false;
   bool _classifyAdvancedOpen = false;
   bool _syncedFromSettings = false;
 
@@ -283,6 +284,33 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
           );
     } catch (_) {
       // 忽略测试环境无平台通道
+    }
+  }
+
+  Future<void> _confirmResetUsage() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('清零累计花费统计？'),
+        content: const Text('仅清空设置页的累计 Tokens 与估算费用显示，不影响相册照片和历史记录。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('确认清零'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && mounted) {
+      await ref.read(settingsProvider.notifier).resetUsageStats();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('已清零累计花费统计')),
+      );
     }
   }
 
@@ -513,18 +541,40 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                   ),
                   const SizedBox(height: 12),
 
-                  // 2. 隐私与安全
+                  // 2. 扫描与隐私安全（保护应用/游戏内置资源与敏感图）
                   GlassSurfaceCard(
                     padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Text(
-                          '隐私与安全',
+                          '扫描与隐私安全',
                           style: Theme.of(context)
                               .textTheme
                               .titleSmall
                               ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('仅扫描常用用户目录'),
+                          subtitle: const Text(
+                            '默认仅扫 DCIM / Pictures / Download / Documents',
+                          ),
+                          value: settings.scanUserDirsOnly,
+                          onChanged: (v) => notifier.update(
+                            settings.copyWith(scanUserDirsOnly: v),
+                          ),
+                        ),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('自动排除应用缓存与资源'),
+                          subtitle: const Text(
+                            '拦截 Android/data、隐藏目录与包名贴图，严禁物理移动',
+                          ),
+                          value: settings.excludeAppResourceDirs,
+                          onChanged: (v) => notifier.update(
+                            settings.copyWith(excludeAppResourceDirs: v),
+                          ),
                         ),
                         SwitchListTile(
                           contentPadding: EdgeInsets.zero,
@@ -572,13 +622,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                   ),
                   const SizedBox(height: 12),
 
-                  // 3. 整理与命名（含自定义模板、自动整理模式、后台定时自动分类开关）
+                  // 3. 整理、命名与角色词典（高频项外露，物理与后台自动化收拢）
                   GlassSurfaceCard(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Text(
-                          '整理与命名',
+                          '整理、命名与角色词典',
                           style: Theme.of(context)
                               .textTheme
                               .titleSmall
@@ -652,49 +702,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                             ),
                           ),
                         ),
-                        const Divider(height: 20),
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text('高把握度自动物理整理'),
-                          subtitle: const Text('≥ 85% 自动处理，全程记录可撤销'),
-                          value: settings.autoPhysicalOrganize,
-                          onChanged: _toggleAutoPhysical,
-                        ),
-                        if (settings.autoPhysicalOrganize) ...[
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: Wrap(
-                              spacing: 8,
-                              runSpacing: 6,
-                              children: [
-                                for (final mode in const [
-                                  PhysicalActionType.moveAndRename,
-                                  PhysicalActionType.move,
-                                  PhysicalActionType.rename,
-                                ])
-                                  ChoiceChip(
-                                    label: Text(PhysicalActionType.label(mode)),
-                                    selected:
-                                        settings.physicalActionMode == mode,
-                                    onSelected: (_) => notifier.update(
-                                      settings.copyWith(
-                                        physicalActionMode: mode,
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ],
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text('相机目录仅虚拟分类'),
-                          subtitle: const Text('保护 DCIM/Camera 避免云相册误同步'),
-                          value: settings.cameraVirtualOnly,
-                          onChanged: (v) => notifier.update(
-                            settings.copyWith(cameraVirtualOnly: v),
-                          ),
-                        ),
+                        const Divider(height: 16),
                         ListTile(
                           contentPadding: EdgeInsets.zero,
                           title: const Text('常驻角色词典'),
@@ -722,25 +730,154 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                             ),
                           ),
                         ),
-                        const Divider(),
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text('充电 + Wi-Fi 定时扫描'),
-                          subtitle: const Text('自动将新图扫入「待归类」并查重'),
-                          value: settings.backgroundScanEnabled,
-                          onChanged: _toggleBackgroundScan,
-                        ),
-                        if (settings.backgroundScanEnabled)
-                          SwitchListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title: const Text('后台同时自动 AI 分类'),
-                            subtitle: const Text('每轮最多处理 20 张，受隐私与预算保护'),
-                            value: settings.backgroundAutoClassify,
-                            onChanged: (v) => notifier.update(
-                              settings.copyWith(backgroundAutoClassify: v),
+                        const Divider(height: 12),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () => setState(
+                            () => _automationOpen = !_automationOpen,
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    '物理整理与后台自动化',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall
+                                        ?.copyWith(
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .onSurfaceVariant,
+                                        ),
+                                  ),
+                                ),
+                                Icon(
+                                  _automationOpen
+                                      ? Icons.expand_less_rounded
+                                      : Icons.expand_more_rounded,
+                                  size: 18,
+                                ),
+                              ],
                             ),
                           ),
-                        const Divider(height: 16),
+                        ),
+                        if (_automationOpen) ...[
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('高把握度自动物理整理'),
+                            subtitle: const Text('≥ 85% 自动处理，全程记录可撤销'),
+                            value: settings.autoPhysicalOrganize,
+                            onChanged: _toggleAutoPhysical,
+                          ),
+                          if (settings.autoPhysicalOrganize)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                children: [
+                                  for (final mode in const [
+                                    PhysicalActionType.moveAndRename,
+                                    PhysicalActionType.move,
+                                    PhysicalActionType.rename,
+                                  ])
+                                    ChoiceChip(
+                                      label:
+                                          Text(PhysicalActionType.label(mode)),
+                                      selected:
+                                          settings.physicalActionMode == mode,
+                                      onSelected: (_) => notifier.update(
+                                        settings.copyWith(
+                                          physicalActionMode: mode,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('相机目录仅虚拟分类'),
+                            subtitle: const Text('保护 DCIM/Camera 避免云相册误同步'),
+                            value: settings.cameraVirtualOnly,
+                            onChanged: (v) => notifier.update(
+                              settings.copyWith(cameraVirtualOnly: v),
+                            ),
+                          ),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('充电 + Wi-Fi 定时扫描'),
+                            subtitle: const Text('自动将新图扫入「待归类」并查重'),
+                            value: settings.backgroundScanEnabled,
+                            onChanged: _toggleBackgroundScan,
+                          ),
+                          if (settings.backgroundScanEnabled)
+                            SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: const Text('后台同时自动 AI 分类'),
+                              subtitle: const Text('每轮最多处理 20 张，受隐私与预算保护'),
+                              value: settings.backgroundAutoClassify,
+                              onChanged: (v) => notifier.update(
+                                settings.copyWith(backgroundAutoClassify: v),
+                              ),
+                            ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+
+                  // 4. 外观与进阶参数
+                  GlassSurfaceCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          '外观风格',
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleSmall
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          width: double.infinity,
+                          child: SegmentedButton<ThemeMode>(
+                            segments: const [
+                              ButtonSegment(
+                                value: ThemeMode.system,
+                                label: Text(
+                                  '自动',
+                                  maxLines: 1,
+                                  softWrap: false,
+                                ),
+                              ),
+                              ButtonSegment(
+                                value: ThemeMode.light,
+                                label: Text(
+                                  '晴空浅',
+                                  maxLines: 1,
+                                  softWrap: false,
+                                ),
+                              ),
+                              ButtonSegment(
+                                value: ThemeMode.dark,
+                                label: Text(
+                                  '深空暗',
+                                  maxLines: 1,
+                                  softWrap: false,
+                                ),
+                              ),
+                            ],
+                            selected: {settings.themeMode},
+                            onSelectionChanged: (next) => notifier.update(
+                              settings.copyWith(themeMode: next.first),
+                            ),
+                          ),
+                        ),
+                        const Divider(height: 20),
                         InkWell(
                           borderRadius: BorderRadius.circular(10),
                           onTap: () => setState(() =>
@@ -749,7 +886,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                             children: [
                               Expanded(
                                 child: Text(
-                                  '高级识别偏好（把握度 / 速度 / 预算保护）',
+                                  '进阶识别与开发者工具（阈值 / 并发 / 日志）',
                                   style: Theme.of(context)
                                       .textTheme
                                       .bodySmall
@@ -885,48 +1022,20 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                             trailing: const Icon(Icons.chevron_right_rounded),
                             onTap: _openDiagnosticLogs,
                           ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-
-                  // 4. 双色液态玻璃外观
-                  GlassSurfaceCard(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text(
-                          '外观风格',
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleSmall
-                              ?.copyWith(fontWeight: FontWeight.w700),
-                        ),
-                        const SizedBox(height: 10),
-                        SizedBox(
-                          width: double.infinity,
-                          child: SegmentedButton<ThemeMode>(
-                            segments: const [
-                              ButtonSegment(
-                                value: ThemeMode.system,
-                                label: Text('跟随系统'),
+                          const Divider(),
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(
+                              '清零累计花费统计',
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.error,
                               ),
-                              ButtonSegment(
-                                value: ThemeMode.light,
-                                label: Text('晴空浅玻璃'),
-                              ),
-                              ButtonSegment(
-                                value: ThemeMode.dark,
-                                label: Text('深空暗玻璃'),
-                              ),
-                            ],
-                            selected: {settings.themeMode},
-                            onSelectionChanged: (next) => notifier.update(
-                              settings.copyWith(themeMode: next.first),
                             ),
+                            subtitle: const Text('不影响已分类照片与数据库历史'),
+                            trailing: const Icon(Icons.restart_alt_rounded),
+                            onTap: _confirmResetUsage,
                           ),
-                        ),
+                        ],
                       ],
                     ),
                   ),

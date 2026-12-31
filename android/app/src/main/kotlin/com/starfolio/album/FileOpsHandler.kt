@@ -50,6 +50,10 @@ class FileOpsHandler(
                 val title = call.argument<String>("title") ?: "分享图片"
                 result.success(sharePhoto(mediaStoreId, mimeType, title))
             }
+            "openFolder" -> {
+                val folderPath = call.argument<String>("folderPath") ?: ""
+                result.success(openFolder(folderPath))
+            }
             else -> result.notImplemented()
         }
     }
@@ -247,6 +251,59 @@ class FileOpsHandler(
         } catch (_: Exception) {
             false
         }
+    }
+
+    private fun openFolder(rawPath: String): Boolean {
+        val root = Environment.getExternalStorageDirectory().absolutePath.trimEnd('/')
+        var cleaned = rawPath.trim().replace('\\', '/')
+        if (cleaned.startsWith(root)) {
+            cleaned = cleaned.removePrefix(root)
+        }
+        cleaned = cleaned.removePrefix("/storage/emulated/0").trim('/')
+        if (cleaned.isNotEmpty()) {
+            val maybeFile = File(root, cleaned)
+            if (maybeFile.exists() && maybeFile.isFile) {
+                cleaned = maybeFile.parentFile?.absolutePath
+                    ?.removePrefix(root)
+                    ?.trim('/') ?: ""
+            }
+        }
+        val encodedRel = Uri.encode(cleaned, "/")
+        val docUri = Uri.parse(
+            if (encodedRel.isNotEmpty()) {
+                "content://com.android.externalstorage.documents/document/primary%3A${Uri.encode(cleaned)}"
+            } else {
+                "content://com.android.externalstorage.documents/root/primary"
+            }
+        )
+        val candidates = listOf(
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(docUri, "vnd.android.document/directory")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            },
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(Uri.fromFile(File(root, cleaned)), "resource/folder")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(
+                    Uri.parse("content://com.android.externalstorage.documents/root/primary"),
+                    "vnd.android.document/root",
+                )
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            },
+        )
+        for (intent in candidates) {
+            try {
+                if (intent.resolveActivity(activity.packageManager) != null) {
+                    activity.startActivity(intent)
+                    return true
+                }
+            } catch (_: Exception) {
+                // 尝试下一个兼容 Intent
+            }
+        }
+        return false
     }
 
     private fun errorOutcome(photoId: String, srcPath: String, message: String): Map<String, Any?> {

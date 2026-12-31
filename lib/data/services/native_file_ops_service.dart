@@ -149,4 +149,17 @@ class NativeFileOpsService {
       return false;
     }
   }
+
+  /// 调用系统文件管理器跳转到指定文件夹路径。
+  Future<bool> openFolder(String folderPath) async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'openFolder',
+            {'folderPath': folderPath.trim()},
+          ) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
 }

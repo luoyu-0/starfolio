@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -6,6 +8,7 @@ import '../features/albums/albums_page.dart';
 import '../features/rules/rules_page.dart';
 import '../features/settings/settings_page.dart';
 import '../shared/widgets/liquid_glass.dart';
+import 'providers.dart';
 
 class AppShell extends ConsumerStatefulWidget {
   const AppShell({super.key});
@@ -17,6 +20,18 @@ class AppShell extends ConsumerStatefulWidget {
 class _AppShellState extends ConsumerState<AppShell> {
   final PageController _pageController = PageController();
   int _selectedIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    // 首帧渲染后预热其他 Tab 依赖的数据，避免首次滑到右侧「规则/设置」Tab 时卡顿。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(settingsProvider);
+      ref.read(customCategoriesProvider);
+      ref.read(libraryStatsProvider);
+    });
+  }
 
   @override
   void dispose() {
@@ -32,7 +47,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     if (_pageController.hasClients) {
       _pageController.animateToPage(
         target,
-        duration: const Duration(milliseconds: 260),
+        duration: const Duration(milliseconds: 280),
         curve: Curves.easeOutCubic,
       );
     }
@@ -51,6 +66,7 @@ class _AppShellState extends ConsumerState<AppShell> {
 
     final pageView = PageView(
       controller: _pageController,
+      allowImplicitScrolling: true,
       physics: const PageScrollPhysics(),
       onPageChanged: _onPageChanged,
       children: [
@@ -109,6 +125,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                       }
                     },
                     child: _FloatingGlassBottomBar(
+                      controller: _pageController,
                       selectedIndex: _selectedIndex,
                       onSelect: _navigateTo,
                     ),
@@ -139,10 +156,12 @@ const _navItems = <_NavSpec>[
 
 class _FloatingGlassBottomBar extends StatelessWidget {
   const _FloatingGlassBottomBar({
+    required this.controller,
     required this.selectedIndex,
     required this.onSelect,
   });
 
+  final PageController controller;
   final int selectedIndex;
   final ValueChanged<int> onSelect;
 
@@ -150,26 +169,153 @@ class _FloatingGlassBottomBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final g = StarfolioGlassTheme.of(context);
     final scheme = Theme.of(context).colorScheme;
+    final count = _navItems.length;
 
     return LiquidGlassSurface(
       borderRadius: BorderRadius.circular(99),
       padding: const EdgeInsets.all(6),
       child: SizedBox(
         height: 52,
-        child: Row(
-          children: [
-            for (var i = 0; i < _navItems.length; i++)
-              Expanded(
-                child: _GlassNavButton(
-                  spec: _navItems[i],
-                  selected: selectedIndex == i,
-                  activeBg: g.navActiveBg,
-                  activeColor: g.accent,
-                  inactiveColor: scheme.onSurfaceVariant,
-                  onTap: () => onSelect(i),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final itemWidth = constraints.maxWidth / count;
+            return AnimatedBuilder(
+              animation: controller,
+              builder: (context, _) {
+                final double page = (controller.hasClients &&
+                        controller.position.haveDimensions &&
+                        controller.page != null)
+                    ? controller.page!.clamp(0.0, (count - 1).toDouble())
+                    : selectedIndex.toDouble();
+                // 移动中段触发水滴水平拉伸与垂直轻收，静止时回落圆润胶囊。
+                final frac = (page - page.floorToDouble()).clamp(0.0, 1.0);
+                final wave = math.sin(math.pi * frac);
+                final stretchX = 18.0 * wave;
+                final squeezeY = 4.5 * wave;
+                final dropWidth = itemWidth + stretchX;
+                final dropHeight = 52.0 - squeezeY;
+                final centerX = (page + 0.5) * itemWidth;
+                final left = (centerX - dropWidth / 2)
+                    .clamp(0.0, constraints.maxWidth - dropWidth);
+                final top = (52.0 - dropHeight) / 2;
+
+                return Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Positioned(
+                      left: left,
+                      top: top,
+                      width: dropWidth,
+                      height: dropHeight,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(99),
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              g.navActiveBg.withValues(
+                                alpha: g.isDark ? 0.92 : 0.98,
+                              ),
+                              g.navActiveBg.withValues(
+                                alpha: g.isDark ? 0.68 : 0.80,
+                              ),
+                            ],
+                          ),
+                          border: Border.all(
+                            color: Colors.white.withValues(
+                              alpha: g.isDark ? 0.22 : 0.72,
+                            ),
+                            width: 1.0,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: g.accent.withValues(
+                                alpha: g.isDark ? 0.24 : 0.16,
+                              ),
+                              blurRadius: 10 + 4 * wave,
+                              offset: const Offset(0, 3),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        for (var i = 0; i < count; i++)
+                          Expanded(
+                            child: _LiquidNavLabel(
+                              spec: _navItems[i],
+                              proximity: (1.0 - (page - i).abs()).clamp(0.0, 1.0),
+                              activeColor: g.accent,
+                              inactiveColor: scheme.onSurfaceVariant,
+                              onTap: () => onSelect(i),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                );
+              },
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _LiquidNavLabel extends StatelessWidget {
+  const _LiquidNavLabel({
+    required this.spec,
+    required this.proximity,
+    required this.activeColor,
+    required this.inactiveColor,
+    required this.onTap,
+  });
+
+  final _NavSpec spec;
+  final double proximity;
+  final Color activeColor;
+  final Color inactiveColor;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = Color.lerp(inactiveColor, activeColor, proximity) ?? inactiveColor;
+    final selected = proximity >= 0.5;
+    final iconScale = 1.0 + 0.08 * proximity;
+
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(99),
+        onTap: onTap,
+        child: Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Transform.scale(
+                scale: iconScale,
+                child: Icon(
+                  selected ? spec.selectedIcon : spec.icon,
+                  size: 20,
+                  color: fg,
                 ),
               ),
-          ],
+              const SizedBox(height: 2),
+              Text(
+                spec.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: fg,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

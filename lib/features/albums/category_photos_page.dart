@@ -1,5 +1,7 @@
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:uuid/uuid.dart';
@@ -58,6 +60,15 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
   double _scrollFraction = 0.0;
   bool _draggingScroller = false;
   String _scrollerLabel = '';
+
+  // 短长按滑动多选状态
+  final Map<String, GlobalKey> _tileKeys = {};
+  bool _isDragSelecting = false;
+  bool _dragSelectValue = true;
+  int _dragStartIdx = -1;
+  int _dragLastIdx = -1;
+  Set<String> _dragBaseSelected = const {};
+  final GlobalKey _gridAreaKey = GlobalKey();
 
   bool get _selectionMode => _selectedIds.isNotEmpty;
   bool get _isUncategorized =>
@@ -349,6 +360,99 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
       ),
     );
     await _loadPhotos();
+  }
+
+  void _onLongPressStart(
+    LongPressStartDetails details,
+    List<PhotoWithClassification> displayList,
+  ) {
+    final hitIdx = _hitTestPhotoIndex(details.globalPosition, displayList);
+    if (hitIdx < 0) return;
+    HapticFeedback.selectionClick();
+    final photoId = displayList[hitIdx].photoId;
+    final alreadySelected = _selectedIds.contains(photoId);
+    _dragBaseSelected = Set<String>.from(_selectedIds);
+    _dragStartIdx = hitIdx;
+    _dragLastIdx = hitIdx;
+    _dragSelectValue = !alreadySelected;
+    _isDragSelecting = true;
+    setState(() {
+      if (_dragSelectValue) {
+        _selectedIds.add(photoId);
+      } else {
+        _selectedIds.remove(photoId);
+      }
+    });
+  }
+
+  void _onLongPressMoveUpdate(
+    LongPressMoveUpdateDetails details,
+    List<PhotoWithClassification> displayList,
+  ) {
+    if (!_isDragSelecting || _dragStartIdx < 0) return;
+    _maybeAutoScrollDuringDrag(details.globalPosition);
+    final hitIdx = _hitTestPhotoIndex(details.globalPosition, displayList);
+    if (hitIdx < 0 || hitIdx == _dragLastIdx) return;
+    _dragLastIdx = hitIdx;
+    final lo = _dragStartIdx < hitIdx ? _dragStartIdx : hitIdx;
+    final hi = _dragStartIdx < hitIdx ? hitIdx : _dragStartIdx;
+    final next = Set<String>.from(_dragBaseSelected);
+    for (var i = lo; i <= hi; i++) {
+      final id = displayList[i].photoId;
+      if (_dragSelectValue) {
+        next.add(id);
+      } else {
+        next.remove(id);
+      }
+    }
+    setState(() {
+      _selectedIds
+        ..clear()
+        ..addAll(next);
+    });
+  }
+
+  void _onLongPressEnd(LongPressEndDetails details) {
+    if (!_isDragSelecting) return;
+    _isDragSelecting = false;
+    _dragStartIdx = -1;
+    _dragLastIdx = -1;
+    _dragBaseSelected = const {};
+  }
+
+  int _hitTestPhotoIndex(
+    Offset globalPosition,
+    List<PhotoWithClassification> displayList,
+  ) {
+    for (var i = 0; i < displayList.length; i++) {
+      final key = _tileKeys[displayList[i].photoId];
+      final ctx = key?.currentContext;
+      if (ctx == null) continue;
+      final ro = ctx.findRenderObject();
+      if (ro is! RenderBox || !ro.hasSize || !ro.attached) continue;
+      final topLeft = ro.localToGlobal(Offset.zero);
+      final rect = topLeft & ro.size;
+      if (rect.contains(globalPosition)) return i;
+    }
+    return -1;
+  }
+
+  void _maybeAutoScrollDuringDrag(Offset globalPosition) {
+    if (!_scrollController.hasClients) return;
+    final areaBox =
+        _gridAreaKey.currentContext?.findRenderObject() as RenderBox?;
+    if (areaBox == null || !areaBox.hasSize) return;
+    final top = areaBox.localToGlobal(Offset.zero).dy;
+    final bottom = top + areaBox.size.height;
+    final maxScroll = _scrollController.position.maxScrollExtent;
+    final current = _scrollController.offset;
+    const edge = 72.0;
+    const step = 18.0;
+    if (globalPosition.dy < top + edge && current > 0) {
+      _scrollController.jumpTo((current - step).clamp(0.0, maxScroll));
+    } else if (globalPosition.dy > bottom - edge && current < maxScroll) {
+      _scrollController.jumpTo((current + step).clamp(0.0, maxScroll));
+    }
   }
 
   Future<void> _batchMoveCategory() async {
@@ -747,10 +851,31 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
                               : null,
                         )
                       : Stack(
+                          key: _gridAreaKey,
                           children: [
-                            CustomScrollView(
-                              controller: _scrollController,
-                              slivers: [
+                            RawGestureDetector(
+                              gestures: {
+                                LongPressGestureRecognizer:
+                                    GestureRecognizerFactoryWithHandlers<
+                                        LongPressGestureRecognizer>(
+                                  () => LongPressGestureRecognizer(
+                                    duration: const Duration(milliseconds: 240),
+                                  ),
+                                  (instance) {
+                                    instance
+                                      ..onLongPressStart = (d) {
+                                        _onLongPressStart(d, displayList);
+                                      }
+                                      ..onLongPressMoveUpdate = (d) {
+                                        _onLongPressMoveUpdate(d, displayList);
+                                      }
+                                      ..onLongPressEnd = _onLongPressEnd;
+                                  },
+                                ),
+                              },
+                              child: CustomScrollView(
+                                controller: _scrollController,
+                                slivers: [
                                 SliverToBoxAdapter(
                                   child: SingleChildScrollView(
                                     scrollDirection: Axis.horizontal,
@@ -883,7 +1008,8 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
                                     height: _selectionMode ? 96 : 28,
                                   ),
                                 ),
-                              ],
+                                ],
+                              ),
                             ),
                             if (displayList.length > 24 && !_selectionMode)
                               Positioned(
@@ -917,31 +1043,55 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
                                     children: [
                                       Expanded(
                                         child: TextButton.icon(
+                                          style: TextButton.styleFrom(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 8,
+                                            ),
+                                          ),
                                           onPressed: _batchMoveCategory,
                                           icon: const Icon(
                                             Icons.drive_file_move_outline,
-                                            size: 18,
+                                            size: 17,
                                           ),
-                                          label: const Text('改分类'),
-                                        ),
-                                      ),
-                                      Expanded(
-                                        child: TextButton.icon(
-                                          onPressed: _organizing
-                                              ? null
-                                              : _batchPhysicalOrganize,
-                                          icon: const Icon(
-                                            Icons.folder_copy_outlined,
-                                            size: 18,
-                                          ),
-                                          label: Text(
-                                            _organizing ? '整理中' : '物理整理',
+                                          label: const Text(
+                                            '改分类',
+                                            maxLines: 1,
+                                            softWrap: false,
+                                            overflow: TextOverflow.fade,
                                           ),
                                         ),
                                       ),
                                       Expanded(
                                         child: TextButton.icon(
                                           style: TextButton.styleFrom(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 8,
+                                            ),
+                                          ),
+                                          onPressed: _organizing
+                                              ? null
+                                              : _batchPhysicalOrganize,
+                                          icon: const Icon(
+                                            Icons.folder_copy_outlined,
+                                            size: 17,
+                                          ),
+                                          label: Text(
+                                            _organizing ? '整理中' : '物理整理',
+                                            maxLines: 1,
+                                            softWrap: false,
+                                            overflow: TextOverflow.fade,
+                                          ),
+                                        ),
+                                      ),
+                                      Expanded(
+                                        child: TextButton.icon(
+                                          style: TextButton.styleFrom(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 8,
+                                            ),
                                             foregroundColor: Theme.of(context)
                                                 .colorScheme
                                                 .error,
@@ -949,9 +1099,14 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
                                           onPressed: _batchDeleteSelected,
                                           icon: const Icon(
                                             Icons.delete_outline_rounded,
-                                            size: 18,
+                                            size: 17,
                                           ),
-                                          label: const Text('删除'),
+                                          label: const Text(
+                                            '删除',
+                                            maxLines: 1,
+                                            softWrap: false,
+                                            overflow: TextOverflow.fade,
+                                          ),
                                         ),
                                       ),
                                     ],
@@ -981,7 +1136,9 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
       itemBuilder: (context, index) {
         final item = items[index];
         final selected = _selectedIds.contains(item.photoId);
+        final tileKey = _tileKeys.putIfAbsent(item.photoId, GlobalKey.new);
         return _PhotoGridTile(
+          key: tileKey,
           photo: item,
           selected: selected,
           selectionMode: _selectionMode,
@@ -999,9 +1156,6 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
                   .indexWhere((e) => e.photoId == item.photoId);
               _openDetail(fullDisplayList, globalIdx >= 0 ? globalIdx : 0);
             }
-          },
-          onLongPress: () {
-            setState(() => _selectedIds.add(item.photoId));
           },
         );
       },
@@ -1110,18 +1264,17 @@ class _TimelineFastScroller extends StatelessWidget {
 
 class _PhotoGridTile extends StatelessWidget {
   const _PhotoGridTile({
+    super.key,
     required this.photo,
     required this.selected,
     required this.selectionMode,
     required this.onTap,
-    required this.onLongPress,
   });
 
   final PhotoWithClassification photo;
   final bool selected;
   final bool selectionMode;
   final VoidCallback onTap;
-  final VoidCallback onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -1130,90 +1283,87 @@ class _PhotoGridTile extends StatelessWidget {
       borderRadius: BorderRadius.circular(14),
       padding: EdgeInsets.zero,
       onTap: onTap,
-      child: GestureDetector(
-        onLongPress: onLongPress,
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: selected
-                ? Border.all(color: scheme.primary, width: 2.2)
-                : null,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(
-                child: ClipRRect(
-                  borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(13),
-                  ),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      Hero(
-                        tag: 'photo_${photo.photoId}',
-                        child: AssetThumbnail(
-                          mediaStoreId: photo.mediaStoreId,
-                          size: 280,
-                        ),
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(14),
+          border: selected
+              ? Border.all(color: scheme.primary, width: 2.2)
+              : null,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: ClipRRect(
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(13),
+                ),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Hero(
+                      tag: 'photo_${photo.photoId}',
+                      child: AssetThumbnail(
+                        mediaStoreId: photo.mediaStoreId,
+                        size: 280,
                       ),
-                      if (photo.privacyFlag)
-                        Positioned(
-                          top: 6,
-                          left: 6,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.red.shade700.withValues(alpha: 0.9),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: const Text(
-                              '隐私',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 10,
-                              ),
-                            ),
+                    ),
+                    if (photo.privacyFlag)
+                      Positioned(
+                        top: 6,
+                        left: 6,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
                           ),
-                        ),
-                      if (selectionMode)
-                        Positioned(
-                          top: 6,
-                          right: 6,
-                          child: CircleAvatar(
-                            radius: 12,
-                            backgroundColor: selected
-                                ? scheme.primary
-                                : Colors.black.withValues(alpha: 0.45),
-                            child: Icon(
-                              selected
-                                  ? Icons.check_rounded
-                                  : Icons.circle_outlined,
-                              size: 15,
+                          decoration: BoxDecoration(
+                            color: Colors.red.shade700.withValues(alpha: 0.9),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: const Text(
+                            '隐私',
+                            style: TextStyle(
                               color: Colors.white,
+                              fontSize: 10,
                             ),
                           ),
                         ),
-                    ],
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-                child: Text(
-                  photo.displayTitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
                       ),
+                    if (selectionMode)
+                      Positioned(
+                        top: 6,
+                        right: 6,
+                        child: CircleAvatar(
+                          radius: 12,
+                          backgroundColor: selected
+                              ? scheme.primary
+                              : Colors.black.withValues(alpha: 0.45),
+                          child: Icon(
+                            selected
+                                ? Icons.check_rounded
+                                : Icons.circle_outlined,
+                            size: 15,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
-            ],
-          ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+              child: Text(
+                photo.displayTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+              ),
+            ),
+          ],
         ),
       ),
     );

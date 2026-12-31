@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
@@ -12,6 +14,7 @@ import '../../shared/widgets/asset_thumbnail.dart';
 import '../../shared/widgets/liquid_glass.dart';
 import '../../shared/widgets/section_card.dart';
 import '../pipeline/classification_pipeline.dart';
+import '../rules/rule_editor_page.dart';
 import 'category_photos_page.dart';
 import 'duplicates_page.dart';
 import 'photo_detail_page.dart';
@@ -160,6 +163,325 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
     );
     if (!mounted) return;
     ref.read(dataRevisionProvider.notifier).state++;
+  }
+
+  Future<void> _showAlbumContextMenu(CategorySummary summary) async {
+    HapticFeedback.mediumImpact();
+    final g = StarfolioGlassTheme.of(context);
+    final action = await showGeneralDialog<String>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: '关闭相簿菜单',
+      barrierColor: Colors.black.withValues(alpha: g.isDark ? 0.38 : 0.18),
+      transitionDuration: const Duration(milliseconds: 220),
+      pageBuilder: (dialogCtx, _, _) {
+        final scheme = Theme.of(dialogCtx).colorScheme;
+        final cat = summary.category;
+        final coverId = summary.coverMediaStoreId;
+        final catColor = Color(cat.colorValue);
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+              child: const SizedBox.expand(),
+            ),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => Navigator.of(dialogCtx).pop(),
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 28),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 320),
+                    child: GestureDetector(
+                      onTap: () {},
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          LiquidGlassSurface(
+                            borderRadius: BorderRadius.circular(20),
+                            blurSigma: 0,
+                            enableBlur: false,
+                            padding: const EdgeInsets.all(10),
+                            child: Row(
+                              children: [
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(12),
+                                  child: SizedBox(
+                                    width: 52,
+                                    height: 52,
+                                    child: (coverId != null &&
+                                            coverId.isNotEmpty)
+                                        ? AssetThumbnail(
+                                            mediaStoreId: coverId,
+                                            size: 160,
+                                          )
+                                        : DecoratedBox(
+                                            decoration: BoxDecoration(
+                                              color: catColor.withValues(
+                                                alpha: 0.22,
+                                              ),
+                                            ),
+                                            child: Icon(
+                                              Icons.folder_special_outlined,
+                                              color: catColor,
+                                            ),
+                                          ),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        cat.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: Theme.of(dialogCtx)
+                                            .textTheme
+                                            .titleSmall
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Row(
+                                        children: [
+                                          Icon(
+                                            Icons.photo_outlined,
+                                            size: 13,
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            '${summary.photoCount} 张${cat.enabled ? '' : ' · 已停用'}',
+                                            style: Theme.of(dialogCtx)
+                                                .textTheme
+                                                .labelSmall
+                                                ?.copyWith(
+                                                  color:
+                                                      scheme.onSurfaceVariant,
+                                                ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          LiquidGlassSurface(
+                            borderRadius: BorderRadius.circular(24),
+                            blurSigma: 0,
+                            enableBlur: false,
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _ContextMenuItem(
+                                  icon: cat.pinned
+                                      ? Icons.push_pin_outlined
+                                      : Icons.push_pin_rounded,
+                                  label: cat.pinned ? '取消置顶' : '置顶相册',
+                                  onTap: () =>
+                                      Navigator.of(dialogCtx).pop('pin'),
+                                ),
+                                _ContextMenuItem(
+                                  icon: Icons.edit_outlined,
+                                  label: '编辑规则',
+                                  onTap: () =>
+                                      Navigator.of(dialogCtx).pop('edit'),
+                                ),
+                                _ContextMenuItem(
+                                  icon: Icons.image_outlined,
+                                  label: '更换封面',
+                                  onTap: () =>
+                                      Navigator.of(dialogCtx).pop('cover'),
+                                ),
+                                _ContextMenuItem(
+                                  icon: cat.enabled
+                                      ? Icons.visibility_off_outlined
+                                      : Icons.visibility_outlined,
+                                  label: cat.enabled ? '停用分类' : '启用分类',
+                                  onTap: () =>
+                                      Navigator.of(dialogCtx).pop('toggle'),
+                                ),
+                                _ContextMenuItem(
+                                  icon: Icons.delete_outline_rounded,
+                                  label: '删除分类',
+                                  destructive: true,
+                                  onTap: () =>
+                                      Navigator.of(dialogCtx).pop('delete'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+      transitionBuilder: (_, anim, _, child) {
+        final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutBack);
+        return FadeTransition(
+          opacity: anim,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.90, end: 1.0).animate(curved),
+            child: child,
+          ),
+        );
+      },
+    );
+
+    if (action == null || !mounted) return;
+    switch (action) {
+      case 'pin':
+        await _togglePinFromCard(summary);
+        break;
+      case 'edit':
+        final changed = await Navigator.of(context).push<bool>(
+          MaterialPageRoute(
+            builder: (_) => RuleEditorPage(existing: summary.category),
+          ),
+        );
+        if (changed == true && mounted) {
+          ref.read(dataRevisionProvider.notifier).state++;
+        }
+        break;
+      case 'cover':
+        await _pickAlbumCoverFromCard(summary);
+        break;
+      case 'toggle':
+        await ref.read(appDatabaseProvider).upsertCategory(
+              summary.category.copyWith(
+                enabled: !summary.category.enabled,
+                updatedAt: DateTime.now(),
+              ),
+            );
+        ref.read(dataRevisionProvider.notifier).state++;
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              summary.category.enabled
+                  ? '已停用「${summary.category.name}」'
+                  : '已启用「${summary.category.name}」',
+            ),
+          ),
+        );
+        break;
+      case 'delete':
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text('删除「${summary.category.name}」？'),
+            content: const Text('删除分类规则后，原相册内的照片不会被删掉，将安全退回「待归类」。'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: const Text('确认删除'),
+              ),
+            ],
+          ),
+        );
+        if (confirmed == true && mounted) {
+          await ref
+              .read(appDatabaseProvider)
+              .deleteCustomCategory(summary.category.id);
+          ref.read(dataRevisionProvider.notifier).state++;
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('已删除分类「${summary.category.name}」')),
+          );
+        }
+        break;
+    }
+  }
+
+  Future<void> _pickAlbumCoverFromCard(CategorySummary summary) async {
+    final photos = await ref
+        .read(appDatabaseProvider)
+        .getPhotosByCategory(summary.category.id);
+    if (!mounted) return;
+    if (photos.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('当前相册暂无照片可设为封面')),
+      );
+      return;
+    }
+    final picked = await showModalBottomSheet<PhotoWithClassification>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.sizeOf(ctx).height * 0.62,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '选择「${summary.category.name}」封面图',
+                    style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: GridView.builder(
+                  padding: const EdgeInsets.all(8),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 4,
+                    crossAxisSpacing: 4,
+                    mainAxisSpacing: 4,
+                  ),
+                  itemCount: photos.length,
+                  itemBuilder: (_, idx) {
+                    final item = photos[idx];
+                    return InkWell(
+                      onTap: () => Navigator.of(ctx).pop(item),
+                      child: AssetThumbnail(
+                        mediaStoreId: item.mediaStoreId,
+                        size: 200,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    await ref
+        .read(appDatabaseProvider)
+        .setCategoryCover(summary.category.id, picked.mediaStoreId);
+    ref.read(dataRevisionProvider.notifier).state++;
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('已更新相册封面')),
+    );
   }
 
   Future<void> _togglePinFromCard(CategorySummary summary) async {
@@ -813,7 +1135,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
               itemBuilder: (context, index) => _GalleryCategoryCard(
                 summary: customList[index],
                 onTap: () => _openCategory(customList[index]),
-                onLongPress: () => _togglePinFromCard(customList[index]),
+                onLongPress: () => _showAlbumContextMenu(customList[index]),
               ),
             ),
           const SizedBox(height: 20),
@@ -1039,6 +1361,51 @@ class _StepRow extends StatelessWidget {
                   fontSize: 11.5,
                   fontWeight: FontWeight.w600,
                   color: badgeColor,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ContextMenuItem extends StatelessWidget {
+  const _ContextMenuItem({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.destructive = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool destructive;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = destructive
+        ? Theme.of(context).colorScheme.error
+        : Theme.of(context).colorScheme.onSurface;
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
+          child: Row(
+            children: [
+              Icon(icon, size: 19, color: fg),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Text(
+                  label,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: fg,
+                      ),
                 ),
               ),
             ],

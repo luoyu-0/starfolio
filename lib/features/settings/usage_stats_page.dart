@@ -19,33 +19,12 @@ abstract final class _ChartPalette {
 class UsageStatsPage extends ConsumerWidget {
   const UsageStatsPage({super.key});
 
-  Future<void> _confirmReset(BuildContext context, WidgetRef ref) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('清零花费统计？'),
-        content: const Text(
-          '将清空设置中累计的总 Tokens、估算费用及分模型记录（不会删除已分类照片或历史数据库记录）。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('确认清零'),
-          ),
-        ],
-      ),
+  void _refreshStats(BuildContext context, WidgetRef ref) {
+    ref.invalidate(libraryStatsProvider);
+    ref.invalidate(dbModelUsageProvider);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('已刷新最新统计')),
     );
-    if (ok == true && context.mounted) {
-      await ref.read(settingsProvider.notifier).resetUsageStats();
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('已清零累计花费统计')),
-      );
-    }
   }
 
   @override
@@ -80,9 +59,9 @@ class UsageStatsPage extends ConsumerWidget {
           title: const Text('用量与模型对比'),
           actions: [
             IconButton(
-              tooltip: '清零花费统计',
-              onPressed: () => _confirmReset(context, ref),
-              icon: const Icon(Icons.restart_alt_rounded),
+              tooltip: '刷新统计',
+              onPressed: () => _refreshStats(context, ref),
+              icon: const Icon(Icons.refresh_rounded),
             ),
           ],
         ),

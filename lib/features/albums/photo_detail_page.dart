@@ -394,6 +394,19 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
     );
   }
 
+  Future<void> _openFolder(String folderPath) async {
+    final trimmed = folderPath.trim();
+    if (trimmed.isEmpty) return;
+    final ok =
+        await ref.read(nativeFileOpsServiceProvider).openFolder(trimmed);
+    if (!mounted || ok) return;
+    await Clipboard.setData(ClipboardData(text: trimmed));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('未找到可用的文件管理器，已复制文件夹路径')),
+    );
+  }
+
   Future<void> _showDetailsSheet() async {
     final photo = _currentPhoto;
     if (photo == null) return;
@@ -409,14 +422,11 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
           Navigator.of(ctx).pop();
           _requeueForAi();
         },
-        onChangeCategory: () {
-          Navigator.of(ctx).pop();
-          _changeCategory();
-        },
         onAddToGlossary: () {
           Navigator.of(ctx).pop();
           _addCurrentToCharacterGlossary();
         },
+        onOpenFolder: () => _openFolder(photo.relativePath),
       ),
     );
   }
@@ -830,15 +840,15 @@ class _PhotoMetaSheet extends StatelessWidget {
     required this.photo,
     required this.namingTemplate,
     required this.onRequeueAi,
-    required this.onChangeCategory,
     required this.onAddToGlossary,
+    required this.onOpenFolder,
   });
 
   final PhotoWithClassification photo;
   final String namingTemplate;
   final VoidCallback onRequeueAi;
-  final VoidCallback onChangeCategory;
   final VoidCallback onAddToGlossary;
+  final VoidCallback onOpenFolder;
 
   @override
   Widget build(BuildContext context) {
@@ -923,23 +933,52 @@ class _PhotoMetaSheet extends StatelessWidget {
                     '把握度 ${(photo.confidence! * 100).toStringAsFixed(0)}%',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
-                ActionChip(
-                  visualDensity: VisualDensity.compact,
-                  avatar: const Icon(Icons.drive_file_move_outline, size: 15),
-                  label: const Text('改分类'),
-                  onPressed: onChangeCategory,
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                    ),
+                    onPressed: onRequeueAi,
+                    icon: const Icon(Icons.auto_awesome_outlined, size: 16),
+                    label: const Text(
+                      '重新 AI 分类',
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
                 ),
-                ActionChip(
-                  visualDensity: VisualDensity.compact,
-                  avatar: const Icon(Icons.auto_awesome_outlined, size: 15),
-                  label: const Text('重新 AI 分类'),
-                  onPressed: onRequeueAi,
-                ),
-                ActionChip(
-                  visualDensity: VisualDensity.compact,
-                  avatar: const Icon(Icons.person_add_alt_1_outlined, size: 15),
-                  label: const Text('记入角色词典'),
-                  onPressed: onAddToGlossary,
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                    ),
+                    onPressed: onAddToGlossary,
+                    icon: const Icon(
+                      Icons.person_add_alt_1_outlined,
+                      size: 16,
+                    ),
+                    label: const Text(
+                      '记入角色词典',
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -956,7 +995,64 @@ class _PhotoMetaSheet extends StatelessWidget {
                   '${photo.width > 0 ? '${photo.width}×${photo.height}' : '未知'} · $sizeText',
             ),
             const SizedBox(height: 6),
-            _InfoRow(label: '所在相册', value: photo.relativePath),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 72,
+                  child: Text(
+                    '所在文件夹',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                  ),
+                ),
+                Expanded(
+                  child: photo.relativePath.trim().isEmpty
+                      ? Text(
+                          '—',
+                          style: Theme.of(context)
+                              .textTheme
+                              .bodySmall
+                              ?.copyWith(fontWeight: FontWeight.w600),
+                        )
+                      : InkWell(
+                          borderRadius: BorderRadius.circular(6),
+                          onTap: onOpenFolder,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  photo.relativePath,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .bodySmall
+                                      ?.copyWith(
+                                        fontWeight: FontWeight.w600,
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .primary,
+                                        decoration: TextDecoration.underline,
+                                        decorationColor: Theme.of(context)
+                                            .colorScheme
+                                            .primary
+                                            .withValues(alpha: 0.55),
+                                      ),
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Icon(
+                                Icons.open_in_new_rounded,
+                                size: 13,
+                                color: Theme.of(context).colorScheme.primary,
+                              ),
+                            ],
+                          ),
+                        ),
+                ),
+              ],
+            ),
             if ((photo.reason ?? '').isNotEmpty) ...[
               const SizedBox(height: 10),
               Text(
@@ -969,15 +1065,37 @@ class _PhotoMetaSheet extends StatelessWidget {
               Text(photo.reason!),
             ],
             if (photo.tags.isNotEmpty) ...[
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               Wrap(
                 spacing: 6,
                 runSpacing: 6,
                 children: [
                   for (final tag in photo.tags)
-                    Chip(
-                      label: Text(tag),
-                      visualDensity: VisualDensity.compact,
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context)
+                            .colorScheme
+                            .surfaceContainerHighest
+                            .withValues(alpha: 0.65),
+                        borderRadius: BorderRadius.circular(7),
+                        border: Border.all(
+                          color: Theme.of(context)
+                              .colorScheme
+                              .outline
+                              .withValues(alpha: 0.45),
+                        ),
+                      ),
+                      child: Text(
+                        tag,
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w500,
+                            ),
+                      ),
                     ),
                 ],
               ),
