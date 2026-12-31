@@ -36,6 +36,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
   Timer? _debounce;
+  int _searchSeq = 0;
   String _query = '';
   bool _searching = false;
   bool _searchFocused = false;
@@ -125,6 +126,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
     final trimmed = value.trim();
     final filter = _buildActiveFilter(trimmed);
     if (!filter.hasAnyCriteria) {
+      _searchSeq++;
       setState(() {
         _query = '';
         _searching = false;
@@ -139,10 +141,11 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
     if (saveHistory && trimmed.isNotEmpty) {
       ref.read(settingsProvider.notifier).addSearchHistory(trimmed);
     }
+    final seq = ++_searchSeq;
     _debounce = Timer(const Duration(milliseconds: 220), () async {
       final hits =
           await ref.read(appDatabaseProvider).searchPhotosAdvanced(filter);
-      if (!mounted) return;
+      if (!mounted || seq != _searchSeq) return;
       setState(() {
         _searchHits = hits;
         _searching = false;
@@ -546,7 +549,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
     final g = StarfolioGlassTheme.of(context);
     final useBottomInset = MediaQuery.sizeOf(context).width < 720;
     final bottomPadding = useBottomInset
-        ? 112.0 + MediaQuery.paddingOf(context).bottom
+        ? 112.0 + MediaQuery.viewPaddingOf(context).bottom
         : 32.0;
 
     // 图1需求：扫描阶段不显示中部“正在扫描新照片…”提示横幅，仅保留右上角处理动画。
@@ -1594,11 +1597,7 @@ class _SystemAlbumTile extends StatelessWidget {
         : id == SystemCategories.excluded
             ? Icons.shield_outlined
             : Icons.inbox_outlined;
-    final subtitle = id == SystemCategories.duplicates
-        ? '相同与相似照片'
-        : id == SystemCategories.excluded
-            ? '未上传云端'
-            : '待自动分类';
+    final subtitle = id == SystemCategories.excluded ? '未上传云端' : '';
 
     if (compactRow) {
       return GlassSurfaceCard(
@@ -1626,12 +1625,14 @@ class _SystemAlbumTile extends StatelessWidget {
                           fontWeight: FontWeight.w600,
                         ),
                   ),
-                  Text(
-                    subtitle,
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
-                  ),
+                  if (subtitle.isNotEmpty)
+                    Text(
+                      subtitle,
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                            color:
+                                Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
+                    ),
                 ],
               ),
             ),
@@ -1681,15 +1682,17 @@ class _SystemAlbumTile extends StatelessWidget {
                   fontWeight: FontWeight.w600,
                 ),
           ),
-          const SizedBox(height: 2),
-          Text(
-            subtitle,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-          ),
+          if (subtitle.isNotEmpty) ...[
+            const SizedBox(height: 2),
+            Text(
+              subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+            ),
+          ],
         ],
       ),
     );

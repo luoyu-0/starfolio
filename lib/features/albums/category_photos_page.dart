@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -8,6 +10,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../app/providers.dart';
 import '../../core/constants/system_categories.dart';
+import '../../core/theme/app_theme.dart';
 import '../../data/database/app_database.dart';
 import '../../data/models/domain_models.dart';
 import '../../data/services/native_file_ops_service.dart';
@@ -55,11 +58,15 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
   PhotoSortOrder _sortOrder = PhotoSortOrder.newestFirst;
   _PhotoQuickFilter _quickFilter = _PhotoQuickFilter.all;
   final Set<String> _selectedIds = {};
+  bool _inSelectionMode = false;
 
-  // 右侧 Fast Scroller 状态
-  double _scrollFraction = 0.0;
-  bool _draggingScroller = false;
-  String _scrollerLabel = '';
+  // 右侧自动弹出日期滑动条（ValueNotifier 局部刷新，避免滚动时全页 setState）
+  final ValueNotifier<({double fraction, bool visible, bool dragging, String label})>
+      _scrollerNotifier = ValueNotifier(
+    (fraction: 0.0, visible: false, dragging: false, label: ''),
+  );
+  Timer? _scrollerHideTimer;
+  List<PhotoWithClassification> _currentDisplayList = const [];
 
   // 短长按滑动多选状态
   final Map<String, GlobalKey> _tileKeys = {};
@@ -70,7 +77,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
   Set<String> _dragBaseSelected = const {};
   final GlobalKey _gridAreaKey = GlobalKey();
 
-  bool get _selectionMode => _selectedIds.isNotEmpty;
+  bool get _selectionMode => _inSelectionMode;
   bool get _isUncategorized =>
       widget.categoryId == SystemCategories.uncategorized;
   bool get _isAllPhotos => widget.categoryId == SystemCategories.allPhotos;
@@ -88,19 +95,53 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
 
   @override
   void dispose() {
+    _scrollerHideTimer?.cancel();
+    _scrollerNotifier.dispose();
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     super.dispose();
   }
 
+  String _formatDateBubble(PhotoWithClassification photo) {
+    final dt = photo.dateTaken ?? photo.dateModified;
+    return '${dt.year}年${dt.month}月${dt.day}日';
+  }
+
+  void _scheduleHideScroller() {
+    _scrollerHideTimer?.cancel();
+    _scrollerHideTimer = Timer(const Duration(milliseconds: 1400), () {
+      if (!mounted) return;
+      final cur = _scrollerNotifier.value;
+      if (cur.dragging) return;
+      _scrollerNotifier.value = (
+        fraction: cur.fraction,
+        visible: false,
+        dragging: false,
+        label: cur.label,
+      );
+    });
+  }
+
   void _onScroll() {
-    if (_draggingScroller || !_scrollController.hasClients) return;
-    final max = _scrollController.position.maxScrollExtent;
-    if (max <= 0) return;
-    final frac = (_scrollController.position.pixels / max).clamp(0.0, 1.0);
-    if ((frac - _scrollFraction).abs() > 0.01) {
-      setState(() => _scrollFraction = frac);
+    if (_scrollerNotifier.value.dragging || !_scrollController.hasClients) {
+      return;
     }
+    final max = _scrollController.position.maxScrollExtent;
+    if (max <= 120) return;
+    final frac = (_scrollController.position.pixels / max).clamp(0.0, 1.0);
+    final items = _currentDisplayList;
+    String label = '';
+    if (_useMonthGrouping && items.isNotEmpty) {
+      final idx = (frac * (items.length - 1)).round().clamp(0, items.length - 1);
+      label = _formatDateBubble(items[idx]);
+    }
+    _scrollerNotifier.value = (
+      fraction: frac,
+      visible: true,
+      dragging: false,
+      label: label,
+    );
+    _scheduleHideScroller();
   }
 
   List<PhotoWithClassification> get _displayPhotos {
@@ -377,6 +418,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
     _dragSelectValue = !alreadySelected;
     _isDragSelecting = true;
     setState(() {
+      _inSelectionMode = true;
       if (_dragSelectValue) {
         _selectedIds.add(photoId);
       } else {
@@ -500,7 +542,10 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('已将 ${_selectedIds.length} 张照片归入「${picked.name}」')),
     );
-    setState(() => _selectedIds.clear());
+    setState(() {
+      _selectedIds.clear();
+      _inSelectionMode = false;
+    });
     await _loadPhotos();
   }
 
@@ -627,12 +672,16 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
           content: Text(
             '已整理 ${summary.succeeded} 张'
             '${summary.skippedCamera > 0 ? ' · 相机保护跳过 ${summary.skippedCamera}' : ''}'
+            '${summary.skippedAppResource > 0 ? ' · 应用资源保护跳过 ${summary.skippedAppResource}' : ''}'
             '${summary.failed > 0 ? ' · 失败 ${summary.failed}' : ''}'
             '（可在设置 → 整理记录中一键撤销）',
           ),
         ),
       );
-      setState(() => _selectedIds.clear());
+      setState(() {
+      _selectedIds.clear();
+      _inSelectionMode = false;
+    });
       await _loadPhotos();
     } finally {
       if (mounted) setState(() => _organizing = false);
@@ -675,7 +724,10 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
           .toList();
       await ref.read(appDatabaseProvider).deletePhotoRecords(deletedPhotoIds);
       ref.read(dataRevisionProvider.notifier).state++;
-      setState(() => _selectedIds.clear());
+      setState(() {
+      _selectedIds.clear();
+      _inSelectionMode = false;
+    });
       await _loadPhotos();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -690,192 +742,221 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
   }
 
   void _onScrollerDrag(double fraction, List<PhotoWithClassification> items) {
+    _scrollerHideTimer?.cancel();
     final clamped = fraction.clamp(0.0, 1.0);
     String label = '';
-    if (items.isNotEmpty) {
+    if (_useMonthGrouping && items.isNotEmpty) {
       final idx = (clamped * (items.length - 1)).round().clamp(0, items.length - 1);
-      final dt = items[idx].dateTaken ?? items[idx].dateModified;
-      label = '${dt.year}年${dt.month}月';
+      label = _formatDateBubble(items[idx]);
     }
-    setState(() {
-      _draggingScroller = true;
-      _scrollFraction = clamped;
-      _scrollerLabel = label;
-    });
+    _scrollerNotifier.value = (
+      fraction: clamped,
+      visible: true,
+      dragging: true,
+      label: label,
+    );
     if (_scrollController.hasClients) {
       final max = _scrollController.position.maxScrollExtent;
       _scrollController.jumpTo(clamped * max);
     }
   }
 
+  void _onScrollerDragEnd() {
+    final cur = _scrollerNotifier.value;
+    _scrollerNotifier.value = (
+      fraction: cur.fraction,
+      visible: true,
+      dragging: false,
+      label: cur.label,
+    );
+    _scheduleHideScroller();
+  }
+
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
+    final g = StarfolioGlassTheme.of(context);
+    final bottomSafe = MediaQuery.viewPaddingOf(context).bottom;
     final crossAxisCount = width >= 1100
         ? 5
         : width >= 720
             ? 4
             : 3;
     final displayList = _displayPhotos;
+    _currentDisplayList = displayList;
     final monthGroups =
         _useMonthGrouping ? _groupByMonth(displayList) : const <_MonthGroup>[];
     final allSelected = displayList.isNotEmpty &&
         displayList.every((p) => _selectedIds.contains(p.photoId));
 
-    return LiquidGlassBackground(
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          leading: _selectionMode
-              ? IconButton(
-                  tooltip: '取消多选',
-                  onPressed: () => setState(() => _selectedIds.clear()),
-                  icon: const Icon(Icons.close_rounded),
-                )
-              : null,
-          title: Text(
-            _selectionMode
-                ? '已选 ${_selectedIds.length} 张'
-                : widget.categoryName,
-          ),
-          actions: [
-            if (_selectionMode)
-              TextButton(
-                onPressed: () {
-                  setState(() {
-                    if (allSelected) {
+    return PopScope(
+      canPop: !_selectionMode,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _selectionMode) {
+          setState(() {
+            _inSelectionMode = false;
+            _selectedIds.clear();
+          });
+        }
+      },
+      child: LiquidGlassBackground(
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          appBar: AppBar(
+            leading: _selectionMode
+                ? IconButton(
+                    tooltip: '退出多选',
+                    onPressed: () => setState(() {
+                      _inSelectionMode = false;
                       _selectedIds.clear();
-                    } else {
-                      _selectedIds.addAll(displayList.map((e) => e.photoId));
-                    }
-                  });
-                },
-                child: Text(allSelected ? '取消全选' : '全选'),
-              )
-            else ...[
-              if (_isCustomCategory)
-                TextButton.icon(
-                  onPressed: _manualAddPhotos,
-                  icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
-                  label: const Text('添加'),
-                ),
-              if (_isUncategorized)
-                TextButton.icon(
+                    }),
+                    icon: const Icon(Icons.close_rounded),
+                  )
+                : null,
+            title: Text(
+              _selectionMode
+                  ? '已选 ${_selectedIds.length} 张'
+                  : widget.categoryName,
+            ),
+            actions: [
+              if (_selectionMode)
+                TextButton(
                   onPressed: () {
-                    ref
-                        .read(classificationPipelineProvider.notifier)
-                        .startOrResumeClassification();
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('已开始从「待归类」调用百炼 API 自动分类'),
-                      ),
-                    );
+                    setState(() {
+                      if (allSelected) {
+                        _selectedIds.clear();
+                      } else {
+                        _selectedIds.addAll(displayList.map((e) => e.photoId));
+                      }
+                    });
                   },
-                  icon: const Icon(Icons.auto_awesome_outlined, size: 18),
-                  label: const Text('AI 分类'),
-                ),
-              PopupMenuButton<PhotoSortOrder>(
-                tooltip: '排序',
-                icon: const Icon(Icons.sort_rounded),
-                onSelected: (order) => setState(() => _sortOrder = order),
-                itemBuilder: (_) => const [
-                  PopupMenuItem(
-                    value: PhotoSortOrder.newestFirst,
-                    child: Text('时间最新优先'),
+                  child: Text(allSelected ? '取消全选' : '全选'),
+                )
+              else ...[
+                if (_isUncategorized)
+                  TextButton.icon(
+                    onPressed: () {
+                      ref
+                          .read(classificationPipelineProvider.notifier)
+                          .startOrResumeClassification();
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('已开始从「待归类」调用百炼 API 自动分类'),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.auto_awesome_outlined, size: 18),
+                    label: const Text('AI 分类'),
                   ),
-                  PopupMenuItem(
-                    value: PhotoSortOrder.oldestFirst,
-                    child: Text('时间最早优先'),
-                  ),
-                  PopupMenuItem(
-                    value: PhotoSortOrder.largestFirst,
-                    child: Text('文件最大优先'),
-                  ),
-                  PopupMenuItem(
-                    value: PhotoSortOrder.confidenceDesc,
-                    child: Text('AI 把握度优先'),
-                  ),
-                ],
-              ),
-              if (_isCustomCategory)
-                PopupMenuButton<String>(
-                  tooltip: '更多',
-                  onSelected: (v) {
-                    if (v == 'pin') _togglePinCategory();
-                    if (v == 'cover') _pickCategoryCover();
-                  },
-                  itemBuilder: (_) => [
+                PopupMenuButton<PhotoSortOrder>(
+                  tooltip: '排序',
+                  icon: const Icon(Icons.sort_rounded),
+                  onSelected: (order) => setState(() => _sortOrder = order),
+                  itemBuilder: (_) => const [
                     PopupMenuItem(
-                      value: 'pin',
-                      child: Text(_isPinned ? '取消置顶' : '置顶相册'),
+                      value: PhotoSortOrder.newestFirst,
+                      child: Text('时间最新优先'),
                     ),
-                    const PopupMenuItem(
-                      value: 'cover',
-                      child: Text('设置自定义封面'),
+                    PopupMenuItem(
+                      value: PhotoSortOrder.oldestFirst,
+                      child: Text('时间最早优先'),
+                    ),
+                    PopupMenuItem(
+                      value: PhotoSortOrder.largestFirst,
+                      child: Text('文件最大优先'),
+                    ),
+                    PopupMenuItem(
+                      value: PhotoSortOrder.confidenceDesc,
+                      child: Text('AI 把握度优先'),
                     ),
                   ],
                 ),
-            ],
-          ],
-        ),
-        body: SafeArea(
-          top: false,
-          child: _loading
-              ? const Center(child: CircularProgressIndicator())
-              : _error != null
-                  ? EmptyStateView(
-                      icon: Icons.error_outline,
-                      title: '加载失败',
-                      message: _error!,
-                      action: FilledButton(
-                        onPressed: _loadPhotos,
-                        child: const Text('重试'),
+                if (_isCustomCategory)
+                  PopupMenuButton<String>(
+                    tooltip: '更多',
+                    onSelected: (v) {
+                      if (v == 'pin') _togglePinCategory();
+                      if (v == 'cover') _pickCategoryCover();
+                    },
+                    itemBuilder: (_) => [
+                      PopupMenuItem(
+                        value: 'pin',
+                        child: Text(_isPinned ? '取消置顶' : '置顶相册'),
                       ),
-                    )
-                  : (_photos == null || _photos!.isEmpty)
-                      ? EmptyStateView(
-                          icon: Icons.photo_outlined,
-                          title: '此相簿暂无照片',
-                          message: _isCustomCategory
-                              ? '可以等待 AI 自动归类，或点右上角「添加」手动移入照片。'
-                              : '扫描新图或完成整理后，对应照片会显示在这里。',
-                          action: _isCustomCategory
-                              ? FilledButton.icon(
-                                  onPressed: _manualAddPhotos,
-                                  icon: const Icon(
-                                    Icons.add_photo_alternate_outlined,
-                                    size: 18,
+                      const PopupMenuItem(
+                        value: 'cover',
+                        child: Text('设置自定义封面'),
+                      ),
+                    ],
+                  ),
+              ],
+            ],
+          ),
+          body: SafeArea(
+            top: false,
+            bottom: false,
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _error != null
+                    ? EmptyStateView(
+                        icon: Icons.error_outline,
+                        title: '加载失败',
+                        message: _error!,
+                        action: FilledButton(
+                          onPressed: _loadPhotos,
+                          child: const Text('重试'),
+                        ),
+                      )
+                    : (_photos == null || _photos!.isEmpty)
+                        ? EmptyStateView(
+                            icon: Icons.photo_outlined,
+                            title: '此相簿暂无照片',
+                            message: _isCustomCategory
+                                ? '可以等待 AI 自动归类，或点右下角「+」手动移入照片。'
+                                : '扫描新图或完成整理后，对应照片会显示在这里。',
+                            action: _isCustomCategory
+                                ? FilledButton.icon(
+                                    onPressed: _manualAddPhotos,
+                                    icon: const Icon(
+                                      Icons.add_photo_alternate_outlined,
+                                      size: 18,
+                                    ),
+                                    label: const Text('手动添加照片'),
+                                  )
+                                : null,
+                          )
+                        : Stack(
+                            key: _gridAreaKey,
+                            children: [
+                              RawGestureDetector(
+                                gestures: {
+                                  LongPressGestureRecognizer:
+                                      GestureRecognizerFactoryWithHandlers<
+                                          LongPressGestureRecognizer>(
+                                    () => LongPressGestureRecognizer(
+                                      duration: const Duration(milliseconds: 240),
+                                    ),
+                                    (instance) {
+                                      instance
+                                        ..onLongPressStart = (d) {
+                                          _onLongPressStart(d, displayList);
+                                        }
+                                        ..onLongPressMoveUpdate = (d) {
+                                          _onLongPressMoveUpdate(d, displayList);
+                                        }
+                                        ..onLongPressEnd = _onLongPressEnd
+                                        ..onLongPressCancel = () {
+                                          _isDragSelecting = false;
+                                          _dragStartIdx = -1;
+                                          _dragLastIdx = -1;
+                                          _dragBaseSelected = const {};
+                                        };
+                                    },
                                   ),
-                                  label: const Text('手动添加照片'),
-                                )
-                              : null,
-                        )
-                      : Stack(
-                          key: _gridAreaKey,
-                          children: [
-                            RawGestureDetector(
-                              gestures: {
-                                LongPressGestureRecognizer:
-                                    GestureRecognizerFactoryWithHandlers<
-                                        LongPressGestureRecognizer>(
-                                  () => LongPressGestureRecognizer(
-                                    duration: const Duration(milliseconds: 240),
-                                  ),
-                                  (instance) {
-                                    instance
-                                      ..onLongPressStart = (d) {
-                                        _onLongPressStart(d, displayList);
-                                      }
-                                      ..onLongPressMoveUpdate = (d) {
-                                        _onLongPressMoveUpdate(d, displayList);
-                                      }
-                                      ..onLongPressEnd = _onLongPressEnd;
-                                  },
-                                ),
-                              },
-                              child: CustomScrollView(
-                                controller: _scrollController,
-                                slivers: [
+                                },
+                                child: CustomScrollView(
+                                  controller: _scrollController,
+                                  slivers: [
                                 SliverToBoxAdapter(
                                   child: SingleChildScrollView(
                                     scrollDirection: Axis.horizontal,
@@ -1005,25 +1086,98 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
                                   ),
                                 SliverToBoxAdapter(
                                   child: SizedBox(
-                                    height: _selectionMode ? 96 : 28,
+                                    height: (_selectionMode ? 104 : 84) +
+                                        bottomSafe,
                                   ),
                                 ),
                                 ],
                               ),
                             ),
-                            if (displayList.length > 24 && !_selectionMode)
+                            // 顶部/底部渐变羽化边界（参考原生相册视觉）
+                            Positioned(
+                              top: 0,
+                              left: 0,
+                              right: 0,
+                              height: 22,
+                              child: IgnorePointer(
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: [
+                                        g.backgroundBase.withValues(alpha: 0.72),
+                                        g.backgroundBase.withValues(alpha: 0.0),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Positioned(
+                              bottom: 0,
+                              left: 0,
+                              right: 0,
+                              height: 44 + bottomSafe,
+                              child: IgnorePointer(
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.bottomCenter,
+                                      end: Alignment.topCenter,
+                                      colors: [
+                                        g.backgroundBase.withValues(alpha: 0.85),
+                                        g.backgroundBase.withValues(alpha: 0.0),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            // 滚动时自动弹出的右侧滑条（按时间排序时展示具体日期气泡）
+                            if (!_selectionMode)
                               Positioned(
-                                top: 64,
-                                bottom: 20,
+                                top: 56,
+                                bottom: 92 + bottomSafe,
                                 right: 2,
-                                child: _TimelineFastScroller(
-                                  fraction: _scrollFraction,
-                                  dragging: _draggingScroller,
-                                  label: _scrollerLabel,
-                                  onDrag: (f) =>
-                                      _onScrollerDrag(f, displayList),
-                                  onDragEnd: () => setState(
-                                    () => _draggingScroller = false,
+                                child: ValueListenableBuilder<
+                                    ({
+                                      double fraction,
+                                      bool visible,
+                                      bool dragging,
+                                      String label
+                                    })>(
+                                  valueListenable: _scrollerNotifier,
+                                  builder: (_, s, _) => _TimelineFastScroller(
+                                    fraction: s.fraction,
+                                    visible: s.visible,
+                                    dragging: s.dragging,
+                                    label: _useMonthGrouping ? s.label : '',
+                                    onDrag: (f) =>
+                                        _onScrollerDrag(f, displayList),
+                                    onDragEnd: _onScrollerDragEnd,
+                                  ),
+                                ),
+                              ),
+                            // 自定义分类右下角悬浮圆形加号按钮
+                            if (_isCustomCategory && !_selectionMode)
+                              Positioned(
+                                right: 20,
+                                bottom: 20 + bottomSafe,
+                                child: SizedBox(
+                                  width: 56,
+                                  height: 56,
+                                  child: FloatingActionButton(
+                                    shape: const CircleBorder(),
+                                    tooltip: '添加照片',
+                                    backgroundColor: g.accent,
+                                    foregroundColor: Colors.white,
+                                    elevation: 6,
+                                    onPressed: _manualAddPhotos,
+                                    child: const Icon(
+                                      Icons.add_rounded,
+                                      size: 28,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -1031,7 +1185,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
                               Positioned(
                                 left: 16,
                                 right: 16,
-                                bottom: 14,
+                                bottom: 14 + bottomSafe,
                                 child: LiquidGlassSurface(
                                   borderRadius: BorderRadius.circular(24),
                                   blurSigma: 14,
@@ -1049,7 +1203,9 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
                                               vertical: 8,
                                             ),
                                           ),
-                                          onPressed: _batchMoveCategory,
+                                          onPressed: _selectedIds.isEmpty
+                                              ? null
+                                              : _batchMoveCategory,
                                           icon: const Icon(
                                             Icons.drive_file_move_outline,
                                             size: 17,
@@ -1070,7 +1226,8 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
                                               vertical: 8,
                                             ),
                                           ),
-                                          onPressed: _organizing
+                                          onPressed: (_organizing ||
+                                                  _selectedIds.isEmpty)
                                               ? null
                                               : _batchPhysicalOrganize,
                                           icon: const Icon(
@@ -1096,7 +1253,9 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
                                                 .colorScheme
                                                 .error,
                                           ),
-                                          onPressed: _batchDeleteSelected,
+                                          onPressed: _selectedIds.isEmpty
+                                              ? null
+                                              : _batchDeleteSelected,
                                           icon: const Icon(
                                             Icons.delete_outline_rounded,
                                             size: 17,
@@ -1115,6 +1274,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
                               ),
                           ],
                         ),
+          ),
         ),
       ),
     );
@@ -1166,6 +1326,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
 class _TimelineFastScroller extends StatelessWidget {
   const _TimelineFastScroller({
     required this.fraction,
+    required this.visible,
     required this.dragging,
     required this.label,
     required this.onDrag,
@@ -1173,6 +1334,7 @@ class _TimelineFastScroller extends StatelessWidget {
   });
 
   final double fraction;
+  final bool visible;
   final bool dragging;
   final String label;
   final ValueChanged<double> onDrag;
@@ -1181,9 +1343,10 @@ class _TimelineFastScroller extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final showBar = visible || dragging;
     return LayoutBuilder(
       builder: (context, constraints) {
-        final trackH = (constraints.maxHeight - 36).clamp(1.0, 2000.0);
+        final trackH = (constraints.maxHeight - 40).clamp(1.0, 2000.0);
         final topOffset = (fraction * trackH).clamp(0.0, trackH);
         return GestureDetector(
           behavior: HitTestBehavior.translucent,
@@ -1193,67 +1356,74 @@ class _TimelineFastScroller extends StatelessWidget {
               onDrag((d.localPosition.dy / trackH).clamp(0.0, 1.0)),
           onVerticalDragEnd: (_) => onDragEnd(),
           onVerticalDragCancel: onDragEnd,
-          child: SizedBox(
-            width: dragging ? 132 : 28,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                if (dragging && label.isNotEmpty)
-                  Positioned(
-                    right: 34,
-                    top: topOffset + 2,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: scheme.inverseSurface,
-                        borderRadius: BorderRadius.circular(99),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.2),
-                            blurRadius: 10,
+          child: AnimatedOpacity(
+            duration: const Duration(milliseconds: 200),
+            opacity: showBar ? 1.0 : 0.0,
+            child: IgnorePointer(
+              ignoring: !showBar,
+              child: SizedBox(
+                width: (showBar && label.isNotEmpty) ? 156 : 32,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    if (showBar && label.isNotEmpty)
+                      Positioned(
+                        right: 34,
+                        top: topOffset + 4,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 11,
+                            vertical: 5,
                           ),
-                        ],
+                          decoration: BoxDecoration(
+                            color: scheme.surface.withValues(alpha: 0.94),
+                            borderRadius: BorderRadius.circular(99),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.16),
+                                blurRadius: 10,
+                                offset: const Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                          child: Text(
+                            label,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: scheme.onSurface,
+                            ),
+                          ),
+                        ),
                       ),
-                      child: Text(
-                        label,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                          color: scheme.onInverseSurface,
+                    Positioned(
+                      right: 2,
+                      top: topOffset,
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 120),
+                        width: dragging ? 26 : 22,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: scheme.surface.withValues(alpha: 0.92),
+                          borderRadius: BorderRadius.circular(99),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.16),
+                              blurRadius: 8,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        child: Icon(
+                          Icons.unfold_more_rounded,
+                          size: 15,
+                          color: dragging ? scheme.primary : scheme.onSurface,
                         ),
                       ),
                     ),
-                  ),
-                Positioned(
-                  right: 2,
-                  top: topOffset,
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 120),
-                    width: dragging ? 22 : 14,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      color: dragging
-                          ? scheme.primary
-                          : scheme.onSurface.withValues(alpha: 0.26),
-                      borderRadius: BorderRadius.circular(99),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.65),
-                        width: 1,
-                      ),
-                    ),
-                    child: dragging
-                        ? const Icon(
-                            Icons.unfold_more_rounded,
-                            size: 14,
-                            color: Colors.white,
-                          )
-                        : null,
-                  ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         );
@@ -1283,88 +1453,80 @@ class _PhotoGridTile extends StatelessWidget {
       borderRadius: BorderRadius.circular(14),
       padding: EdgeInsets.zero,
       onTap: onTap,
-      child: Container(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
-          border: selected
-              ? Border.all(color: scheme.primary, width: 2.2)
-              : null,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(
-              child: ClipRRect(
-                borderRadius: const BorderRadius.vertical(
-                  top: Radius.circular(13),
-                ),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Hero(
-                      tag: 'photo_${photo.photoId}',
-                      child: AssetThumbnail(
-                        mediaStoreId: photo.mediaStoreId,
-                        size: 280,
-                      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: ClipRRect(
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(13),
+              ),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Hero(
+                    tag: 'photo_${photo.photoId}',
+                    child: AssetThumbnail(
+                      mediaStoreId: photo.mediaStoreId,
+                      size: 280,
                     ),
-                    if (photo.privacyFlag)
-                      Positioned(
-                        top: 6,
-                        left: 6,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.red.shade700.withValues(alpha: 0.9),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: const Text(
-                            '隐私',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 10,
-                            ),
-                          ),
+                  ),
+                  if (photo.privacyFlag)
+                    Positioned(
+                      top: 6,
+                      left: 6,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
                         ),
-                      ),
-                    if (selectionMode)
-                      Positioned(
-                        top: 6,
-                        right: 6,
-                        child: CircleAvatar(
-                          radius: 12,
-                          backgroundColor: selected
-                              ? scheme.primary
-                              : Colors.black.withValues(alpha: 0.45),
-                          child: Icon(
-                            selected
-                                ? Icons.check_rounded
-                                : Icons.circle_outlined,
-                            size: 15,
+                        decoration: BoxDecoration(
+                          color: Colors.red.shade700.withValues(alpha: 0.9),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: const Text(
+                          '隐私',
+                          style: TextStyle(
                             color: Colors.white,
+                            fontSize: 10,
                           ),
                         ),
                       ),
-                  ],
-                ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-              child: Text(
-                photo.displayTitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
                     ),
+                  if (selectionMode)
+                    Positioned(
+                      top: 6,
+                      right: 6,
+                      child: CircleAvatar(
+                        radius: 12,
+                        backgroundColor: selected
+                            ? scheme.primary
+                            : Colors.black.withValues(alpha: 0.45),
+                        child: Icon(
+                          selected
+                              ? Icons.check_rounded
+                              : Icons.circle_outlined,
+                          size: 15,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
-          ],
-        ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+            child: Text(
+              photo.displayTitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -350,21 +350,7 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
   Future<void> _requeueForAi() async {
     final photo = _currentPhoto;
     if (photo == null) return;
-    await ref.read(appDatabaseProvider).saveClassificationResult(
-          photoId: photo.photoId,
-          categoryId: SystemCategories.uncategorized,
-          confidence: 0.0,
-          suggestedName: photo.suggestedName ?? '',
-          reason: '等待重新 AI 分类',
-          tags: photo.tags,
-          ruleSetHash: '',
-          modelName: '',
-          isManualOverride: false,
-        );
-    await ref.read(appDatabaseProvider).applyRuleRerunScope(
-          scope: RuleRerunScope.newOnly,
-          confidenceThreshold: ref.read(settingsProvider).confidenceThreshold,
-        );
+    await ref.read(appDatabaseProvider).requeuePhotoForAi(photo.photoId);
     ref.read(dataRevisionProvider.notifier).state++;
     await _refreshCurrentPhoto();
     if (!mounted) return;
@@ -525,6 +511,7 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                               itemBuilder: (context, idx) {
                                 final item = _photos[idx];
                                 return _ZoomablePhotoSlide(
+                                  key: ValueKey(item.photoId),
                                   photo: item,
                                   onZoomChanged: (zoomed) {
                                     if (idx == _currentIndex &&
@@ -714,6 +701,7 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
 
 class _ZoomablePhotoSlide extends StatefulWidget {
   const _ZoomablePhotoSlide({
+    super.key,
     required this.photo,
     required this.onZoomChanged,
   });

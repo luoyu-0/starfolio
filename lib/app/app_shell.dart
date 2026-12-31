@@ -19,6 +19,7 @@ class AppShell extends ConsumerStatefulWidget {
 
 class _AppShellState extends ConsumerState<AppShell> {
   final PageController _pageController = PageController();
+  final GlobalKey _pageViewKey = GlobalKey();
   int _selectedIndex = 0;
 
   @override
@@ -65,6 +66,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     final useRail = width >= 720;
 
     final pageView = PageView(
+      key: _pageViewKey,
       controller: _pageController,
       allowImplicitScrolling: true,
       physics: const PageScrollPhysics(),
@@ -100,6 +102,8 @@ class _AppShellState extends ConsumerState<AppShell> {
       );
     }
 
+    // 使用恒定的 viewPadding.bottom 固定底栏位置，避免键盘弹起/收回时 SafeArea 触发底栏位移与重算 Blur。
+    final navBottomInset = MediaQuery.viewPaddingOf(context).bottom;
     return Scaffold(
       backgroundColor: Colors.transparent,
       resizeToAvoidBottomInset: false,
@@ -110,26 +114,20 @@ class _AppShellState extends ConsumerState<AppShell> {
             Positioned(
               left: 16,
               right: 16,
-              bottom: 0,
-              child: SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: GestureDetector(
-                    onHorizontalDragEnd: (details) {
-                      final v = details.primaryVelocity ?? 0;
-                      if (v < -180 && _selectedIndex < _navItems.length - 1) {
-                        _navigateTo(_selectedIndex + 1);
-                      } else if (v > 180 && _selectedIndex > 0) {
-                        _navigateTo(_selectedIndex - 1);
-                      }
-                    },
-                    child: _FloatingGlassBottomBar(
-                      controller: _pageController,
-                      selectedIndex: _selectedIndex,
-                      onSelect: _navigateTo,
-                    ),
-                  ),
+              bottom: navBottomInset + 12,
+              child: GestureDetector(
+                onHorizontalDragEnd: (details) {
+                  final v = details.primaryVelocity ?? 0;
+                  if (v < -180 && _selectedIndex < _navItems.length - 1) {
+                    _navigateTo(_selectedIndex + 1);
+                  } else if (v > 180 && _selectedIndex > 0) {
+                    _navigateTo(_selectedIndex - 1);
+                  }
+                },
+                child: _FloatingGlassBottomBar(
+                  controller: _pageController,
+                  selectedIndex: _selectedIndex,
+                  onSelect: _navigateTo,
                 ),
               ),
             ),
@@ -182,16 +180,18 @@ class _FloatingGlassBottomBar extends StatelessWidget {
             return AnimatedBuilder(
               animation: controller,
               builder: (context, _) {
-                final double page = (controller.hasClients &&
-                        controller.position.haveDimensions &&
-                        controller.page != null)
-                    ? controller.page!.clamp(0.0, (count - 1).toDouble())
+                // 严格校验 positions.length == 1，避免切页或断点切换帧触发 ScrollController 断言。
+                final hasSinglePos = controller.positions.length == 1 &&
+                    controller.positions.single.haveDimensions;
+                final double page = hasSinglePos
+                    ? (controller.page ?? selectedIndex.toDouble())
+                        .clamp(0.0, (count - 1).toDouble())
                     : selectedIndex.toDouble();
-                // 移动中段触发水滴水平拉伸与垂直轻收，静止时回落圆润胶囊。
+                // 保持原版通透浅蓝样式，仅在滑动中段做轻微液态拉伸修饰。
                 final frac = (page - page.floorToDouble()).clamp(0.0, 1.0);
                 final wave = math.sin(math.pi * frac);
-                final stretchX = 18.0 * wave;
-                final squeezeY = 4.5 * wave;
+                final stretchX = 14.0 * wave;
+                final squeezeY = 3.0 * wave;
                 final dropWidth = itemWidth + stretchX;
                 final dropHeight = 52.0 - squeezeY;
                 final centerX = (page + 0.5) * itemWidth;
@@ -209,34 +209,8 @@ class _FloatingGlassBottomBar extends StatelessWidget {
                       height: dropHeight,
                       child: DecoratedBox(
                         decoration: BoxDecoration(
+                          color: g.navActiveBg,
                           borderRadius: BorderRadius.circular(99),
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [
-                              g.navActiveBg.withValues(
-                                alpha: g.isDark ? 0.92 : 0.98,
-                              ),
-                              g.navActiveBg.withValues(
-                                alpha: g.isDark ? 0.68 : 0.80,
-                              ),
-                            ],
-                          ),
-                          border: Border.all(
-                            color: Colors.white.withValues(
-                              alpha: g.isDark ? 0.22 : 0.72,
-                            ),
-                            width: 1.0,
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: g.accent.withValues(
-                                alpha: g.isDark ? 0.24 : 0.16,
-                              ),
-                              blurRadius: 10 + 4 * wave,
-                              offset: const Offset(0, 3),
-                            ),
-                          ],
                         ),
                       ),
                     ),
@@ -246,7 +220,8 @@ class _FloatingGlassBottomBar extends StatelessWidget {
                           Expanded(
                             child: _LiquidNavLabel(
                               spec: _navItems[i],
-                              proximity: (1.0 - (page - i).abs()).clamp(0.0, 1.0),
+                              proximity:
+                                  (1.0 - (page - i).abs()).clamp(0.0, 1.0),
                               activeColor: g.accent,
                               inactiveColor: scheme.onSurfaceVariant,
                               onTap: () => onSelect(i),
@@ -286,36 +261,34 @@ class _LiquidNavLabel extends StatelessWidget {
     final selected = proximity >= 0.5;
     final iconScale = 1.0 + 0.08 * proximity;
 
-    return Material(
-      type: MaterialType.transparency,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(99),
-        onTap: onTap,
-        child: Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Transform.scale(
-                scale: iconScale,
-                child: Icon(
-                  selected ? spec.selectedIcon : spec.icon,
-                  size: 20,
-                  color: fg,
-                ),
+    // 已有液态滑块动效，去掉点击波纹避免视觉叠加干扰。
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Transform.scale(
+              scale: iconScale,
+              child: Icon(
+                selected ? spec.selectedIcon : spec.icon,
+                size: 20,
+                color: fg,
               ),
-              const SizedBox(height: 2),
-              Text(
-                spec.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                  color: fg,
-                ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              spec.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                color: fg,
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

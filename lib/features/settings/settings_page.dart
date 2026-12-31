@@ -82,7 +82,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
         s.budgetLimitCny > 0 ? s.budgetLimitCny.toString() : '';
     final isPreset = _namingPresets.any((e) => e.$2 == s.namingTemplate);
     _customTemplateOpen = !isPreset;
-    _syncedFromSettings = true;
+    // 仅在异步配置水合完成后锁定，避免默认值抢先锁死覆写用户已保存配置。
+    if (ref.read(settingsProvider.notifier).isHydrated) {
+      _syncedFromSettings = true;
+    }
   }
 
   Future<void> _testAndSaveApi() async {
@@ -328,15 +331,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
     final notifier = ref.read(settingsProvider.notifier);
     final g = StarfolioGlassTheme.of(context);
     final useBottomInset = MediaQuery.sizeOf(context).width < 720;
-    final bottomSafe = MediaQuery.paddingOf(context).bottom;
+    final bottomSafe = MediaQuery.viewPaddingOf(context).bottom;
     final baseBottomPad =
         useBottomInset ? (116.0 + bottomSafe) : (32.0 + bottomSafe);
 
     ref.listen<AppSettings>(settingsProvider, (prev, next) {
-      if (prev?.apiKey != next.apiKey && _apiKeyController.text.isEmpty) {
+      if (!_syncedFromSettings) {
+        _syncControllers(next);
+      } else if (prev?.apiKey != next.apiKey &&
+          _apiKeyController.text.isEmpty) {
         _apiKeyController.text = next.apiKey;
       }
-      if (!_syncedFromSettings) _syncControllers(next);
     });
     _syncControllers(settings);
 
@@ -995,6 +1000,21 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                               prefixText: '¥ ',
                               isDense: true,
                             ),
+                            onChanged: (v) {
+                              final trimmed = v.trim();
+                              if (trimmed.isEmpty) {
+                                notifier.update(
+                                  settings.copyWith(budgetLimitCny: 0.0),
+                                );
+                                return;
+                              }
+                              final parsed = double.tryParse(trimmed);
+                              if (parsed != null && parsed >= 0) {
+                                notifier.update(
+                                  settings.copyWith(budgetLimitCny: parsed),
+                                );
+                              }
+                            },
                             onSubmitted: (v) {
                               final parsed = double.tryParse(v.trim()) ?? 0.0;
                               notifier.update(
