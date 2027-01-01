@@ -3,6 +3,29 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+/// 应用内视频截取当前帧存图结果。
+class VideoFrameCaptureResult {
+  const VideoFrameCaptureResult({
+    required this.ok,
+    this.savedPath,
+    this.mediaStoreId,
+    this.displayName,
+    this.positionMs = 0,
+    this.width = 0,
+    this.height = 0,
+    this.errorMessage,
+  });
+
+  final bool ok;
+  final String? savedPath;
+  final String? mediaStoreId;
+  final String? displayName;
+  final int positionMs;
+  final int width;
+  final int height;
+  final String? errorMessage;
+}
+
 /// 零第三方依赖的 Android 原生应用内视频播放控制器（基于 `TextureRegistry` + `MediaPlayer`）。
 class InlineVideoController extends ChangeNotifier {
   InlineVideoController({MethodChannel? channel})
@@ -215,6 +238,60 @@ class InlineVideoController extends ChangeNotifier {
       if (_disposed) return;
       _applyStateMap(raw);
     } catch (_) {}
+  }
+
+  /// 截取当前播放进度的高清视频帧并写入相册（`Pictures/Starfolio/Frames/`）。
+  Future<VideoFrameCaptureResult> captureCurrentFrame({int? positionMs}) async {
+    final tid = _textureId;
+    if (_disposed || !_isReady || tid == null) {
+      return const VideoFrameCaptureResult(
+        ok: false,
+        errorMessage: '视频尚未就绪，暂无法截帧',
+      );
+    }
+    final targetPosMs = (positionMs ?? _positionMs).clamp(
+      0,
+      _durationMs > 0 ? _durationMs : (1 << 30),
+    );
+    try {
+      final raw = await _channel.invokeMapMethod<dynamic, dynamic>(
+        'captureCurrentFrame',
+        <String, dynamic>{
+          'playerId': tid,
+          'textureId': tid,
+          'positionMs': targetPosMs,
+        },
+      );
+      if (raw == null) {
+        return const VideoFrameCaptureResult(
+          ok: false,
+          errorMessage: '截取当前帧失败',
+        );
+      }
+      final ok = raw['ok'] == true;
+      return VideoFrameCaptureResult(
+        ok: ok,
+        savedPath: raw['savedPath'] as String?,
+        mediaStoreId: raw['mediaStoreId'] as String?,
+        displayName: raw['displayName'] as String?,
+        positionMs: (raw['positionMs'] as num?)?.toInt() ?? targetPosMs,
+        width: (raw['width'] as num?)?.toInt() ?? 0,
+        height: (raw['height'] as num?)?.toInt() ?? 0,
+        errorMessage: raw['error'] as String?,
+      );
+    } on PlatformException catch (e) {
+      return VideoFrameCaptureResult(
+        ok: false,
+        errorMessage: e.message?.trim().isNotEmpty == true
+            ? e.message!.trim()
+            : '截取当前帧失败',
+      );
+    } catch (_) {
+      return const VideoFrameCaptureResult(
+        ok: false,
+        errorMessage: '截取当前帧失败',
+      );
+    }
   }
 
   /// 控制条显隐切换时按需启停进度轮询，避免无 UI 展示时浪费主线程与 IPC。

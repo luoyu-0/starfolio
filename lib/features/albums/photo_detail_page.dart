@@ -1,10 +1,15 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui' show ImageFilter;
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:photo_manager/photo_manager.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../app/providers.dart';
 import '../../core/constants/system_categories.dart';
@@ -69,6 +74,9 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
   VoidCallback? _refreshDetailsSheet;
   String? _lastReclassifyMessage;
   bool? _lastReclassifyOk;
+  _TeachAiPrompt? _teachAiPrompt;
+  Timer? _teachAiAutoHideTimer;
+  bool _teachingBusy = false;
 
   PhotoWithClassification? get _currentPhoto =>
       (_photos.isNotEmpty && _currentIndex >= 0 && _currentIndex < _photos.length)
@@ -135,6 +143,8 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
   void dispose() {
     _chromeAutoHideTimer?.cancel();
     _chromeAutoHideTimer = null;
+    _teachAiAutoHideTimer?.cancel();
+    _teachAiAutoHideTimer = null;
     _activePointers.clear();
     _pointerCount = 0;
     _refreshDetailsSheet = null;
@@ -346,7 +356,219 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
     ref.read(dataRevisionProvider.notifier).state++;
     await _refreshCurrentPhoto();
     if (!mounted) return;
-    showAppSnackBar(context, '已归入「${picked.name}」');
+
+    final updatedPhoto = _currentPhoto ?? photo;
+    if (!picked.isSystem && !SystemCategories.isSystemId(picked.id)) {
+      _showTeachAiPrompt(
+        _TeachAiPrompt(
+          photoId: updatedPhoto.photoId,
+          icon: Icons.auto_awesome_outlined,
+          message: '已移入「${picked.name}」，要将此图加入参考样图让 AI 记住吗？',
+          actionLabel: '加入样图',
+          onAction: () => _addPhotoToCategoryReferenceImages(
+            photo: updatedPhoto,
+            category: picked,
+          ),
+        ),
+      );
+    } else {
+      showAppSnackBar(context, '已归入「${picked.name}」');
+    }
+  }
+
+  void _showTeachAiPrompt(_TeachAiPrompt prompt) {
+    _teachAiAutoHideTimer?.cancel();
+    setState(() => _teachAiPrompt = prompt);
+    _teachAiAutoHideTimer = Timer(const Duration(seconds: 7), () {
+      if (!mounted) return;
+      if (_teachAiPrompt?.id == prompt.id) {
+        setState(() => _teachAiPrompt = null);
+      }
+    });
+  }
+
+  void _dismissTeachAiPrompt() {
+    _teachAiAutoHideTimer?.cancel();
+    _teachAiAutoHideTimer = null;
+    if (_teachAiPrompt != null && mounted) {
+      setState(() => _teachAiPrompt = null);
+    }
+  }
+
+  Future<void> _addPhotoToCategoryReferenceImages({
+    required PhotoWithClassification photo,
+    required CategoryRuleModel category,
+  }) async {
+    if (_teachingBusy) return;
+    setState(() => _teachingBusy = true);
+    _dismissTeachAiPrompt();
+    try {
+      final db = ref.read(appDatabaseProvider);
+      final latestCategories = await db.getAllCategories(includeSystem: false);
+      CategoryRuleModel? target;
+      for (final c in latestCategories) {
+        if (c.id == category.id) {
+          target = c;
+          break;
+        }
+      }
+      if (target == null) {
+        if (mounted) showAppSnackBar(context, '未找到对应自定义分类，可能已被删除');
+        return;
+      }
+
+      if (target.referenceImages.length >=
+          AppDefaults.maxReferenceImagesPerRule) {
+        if (mounted) {
+          showAppSnackBar(
+            context,
+            '「${target.name}」参考样图已达上限（${AppDefaults.maxReferenceImagesPerRule} 张）',
+          );
+        }
+        return;
+      }
+
+      File? srcFile;
+      try {
+        final asset = await AssetEntity.fromId(photo.mediaStoreId);
+        srcFile = await asset?.file;
+      } catch (_) {}
+      if ((srcFile == null || !await srcFile.exists()) &&
+          photo.contentUri.trim().isNotEmpty &&
+          !photo.contentUri.trim().startsWith('content://')) {
+        final candidate = File(photo.contentUri.trim());
+        if (await candidate.exists()) {
+          srcFile = candidate;
+        }
+      }
+      if (srcFile == null || !await srcFile.exists()) {
+        if (mounted) showAppSnackBar(context, '原图不可访问，无法加入参考样图');
+        return;
+      }
+
+      final srcBytes = await srcFile.readAsBytes();
+      final srcDigest = sha256.convert(srcBytes).toString();
+      for (final existingPath in target.referenceImages) {
+        final existingFile = File(existingPath);
+        if (!await existingFile.exists()) continue;
+        try {
+          final existingBytes = await existingFile.readAsBytes();
+          if (sha256.convert(existingBytes).toString() == srcDigest) {
+            if (mounted) {
+              showAppSnackBar(context, '此图已在「${target.name}」的参考样图中');
+            }
+            return;
+          }
+        } catch (_) {}
+      }
+
+      final appDir = await getApplicationDocumentsDirectory();
+      final refDir = Directory(p.join(appDir.path, 'reference_images'));
+      if (!refDir.existsSync()) {
+        await refDir.create(recursive: true);
+      }
+      final ext = p.extension(srcFile.path).isEmpty
+          ? '.jpg'
+          : p.extension(srcFile.path);
+      final targetPath = p.join(refDir.path, '${const Uuid().v4()}$ext');
+      await srcFile.copy(targetPath);
+
+      final updatedRefs = <String>[...target.referenceImages, targetPath];
+      await db.upsertCategory(
+        target.copyWith(
+          referenceImages: updatedRefs,
+          updatedAt: DateTime.now(),
+        ),
+      );
+      ref.read(dataRevisionProvider.notifier).state++;
+      if (!mounted) return;
+      showAppSnackBar(
+        context,
+        '已加入「${target.name}」参考样图（${updatedRefs.length}/${AppDefaults.maxReferenceImagesPerRule}）',
+      );
+    } catch (e) {
+      if (mounted) showAppSnackBar(context, '加入参考样图失败：$e');
+    } finally {
+      if (mounted) setState(() => _teachingBusy = false);
+    }
+  }
+
+  Future<void> _editSuggestedTitle() async {
+    final photo = _currentPhoto;
+    if (photo == null || photo.isVideo || photo.isTrashed) return;
+
+    final initialTitle = (photo.suggestedName?.trim().isNotEmpty == true)
+        ? photo.suggestedName!.trim()
+        : photo.displayTitle;
+    final edited = await showDialog<String>(
+      context: context,
+      builder: (ctx) => _EditAiTitleDialog(initialTitle: initialTitle),
+    );
+    final trimmed = edited?.trim() ?? '';
+    if (trimmed.isEmpty || trimmed == initialTitle || !mounted) return;
+
+    await ref.read(appDatabaseProvider).manualOverrideCategory(
+          photoIds: [photo.photoId],
+          categoryId: photo.categoryId ?? SystemCategories.uncategorized,
+          suggestedName: trimmed,
+        );
+    ref.read(dataRevisionProvider.notifier).state++;
+    await _refreshCurrentPhoto();
+    _refreshDetailsSheet?.call();
+    if (!mounted) return;
+
+    final updatedPhoto = _currentPhoto ?? photo;
+    _showTeachAiPrompt(
+      _TeachAiPrompt(
+        photoId: updatedPhoto.photoId,
+        icon: Icons.person_add_alt_1_outlined,
+        message: '已更新智能标题，要提取该角色特征到常驻词典吗？',
+        actionLabel: '提取特征',
+        onAction: () => _openCharacterGlossaryForPhoto(
+          photo: updatedPhoto,
+          hintName: trimmed,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openCharacterGlossaryForPhoto({
+    required PhotoWithClassification photo,
+    required String hintName,
+  }) async {
+    _dismissTeachAiPrompt();
+    AssetEntity? asset;
+    try {
+      asset = await AssetEntity.fromId(photo.mediaStoreId);
+    } catch (_) {}
+    if (!mounted) return;
+    if (asset != null) {
+      await showCharacterProfileEditorDialog(
+        context,
+        initialAsset: asset,
+        initialHintName: hintName.trim().isNotEmpty ? hintName.trim() : null,
+      );
+    } else {
+      await showCharacterGlossarySheet(context);
+    }
+  }
+
+  void _handleVideoFrameCaptured(VideoFrameCaptureResult result) {
+    if (!mounted) return;
+    if (result.ok) {
+      unawaited(
+        ref.read(classificationPipelineProvider.notifier).scanOnly(),
+      );
+      ref.read(dataRevisionProvider.notifier).state++;
+      showAppSnackBar(context, '已截取当前帧并保存到相册');
+    } else {
+      showAppSnackBar(
+        context,
+        result.errorMessage?.trim().isNotEmpty == true
+            ? result.errorMessage!.trim()
+            : '截取当前帧失败',
+      );
+    }
   }
 
   /// 物理移动单张照片至用户选定或新建的目标相册文件夹。
@@ -1017,6 +1239,12 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
               Navigator.of(ctx).pop();
               _openFolder(latestPhoto, forceChoose: true);
             },
+            onEditSuggestedTitle: latestPhoto.isVideo || latestPhoto.isTrashed
+                ? null
+                : () {
+                    Navigator.of(ctx).pop();
+                    _editSuggestedTitle();
+                  },
           );
         },
       ),
@@ -1111,6 +1339,11 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                 icon: Icons.label_outline_rounded,
                 label: '改分类',
                 onTap: () => pick(_changeCategory),
+              ),
+              _MoreMenuTile(
+                icon: Icons.title_rounded,
+                label: '编辑智能标题',
+                onTap: () => pick(_editSuggestedTitle),
               ),
               _MoreMenuTile(
                 icon: Icons.auto_awesome_outlined,
@@ -1376,6 +1609,7 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                                 itemCount: _photos.length,
                                 onPageChanged: (idx) {
                                   _chromeAutoHideTimer?.cancel();
+                                  _teachAiAutoHideTimer?.cancel();
                                   setState(() {
                                     _currentIndex = idx;
                                     _isZoomed = false;
@@ -1383,6 +1617,7 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                                     _isCurrentVideoPlaying = false;
                                     _chromeVisible = true;
                                     _dragOffsetY = 0.0;
+                                    _teachAiPrompt = null;
                                   });
                                 },
                                 itemBuilder: (context, idx) {
@@ -1438,6 +1673,8 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                                       },
                                       onOpenExternalFallback:
                                           _openVideoExternally,
+                                      onFrameCaptured:
+                                          _handleVideoFrameCaptured,
                                     );
                                   }
                                   return _ZoomablePhotoSlide(
@@ -1564,6 +1801,95 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                           ),
                         ),
                       ),
+                      // 现场纠偏顺手教 AI 非阻塞引导轻条（悬浮于底栏上方）
+                      if (_teachAiPrompt != null &&
+                          _teachAiPrompt!.photoId == photo.photoId)
+                        AnimatedPositioned(
+                          duration: const Duration(milliseconds: 220),
+                          curve: Curves.easeOutCubic,
+                          left: 16,
+                          right: 16,
+                          bottom: _chromeVisible ? 98 : 24,
+                          child: SafeArea(
+                            top: false,
+                            child: Center(
+                              child: ConstrainedBox(
+                                constraints:
+                                    const BoxConstraints(maxWidth: 520),
+                                child: LiquidGlassSurface(
+                                  borderRadius: BorderRadius.circular(20),
+                                  blurSigma: 16,
+                                  padding: const EdgeInsets.fromLTRB(
+                                    12,
+                                    8,
+                                    6,
+                                    8,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        _teachAiPrompt!.icon,
+                                        size: 18,
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .primary,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          _teachAiPrompt!.message,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodySmall
+                                              ?.copyWith(
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      FilledButton.tonal(
+                                        style: FilledButton.styleFrom(
+                                          visualDensity: VisualDensity.compact,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 6,
+                                          ),
+                                          minimumSize: Size.zero,
+                                          tapTargetSize:
+                                              MaterialTapTargetSize.shrinkWrap,
+                                        ),
+                                        onPressed: _teachingBusy
+                                            ? null
+                                            : _teachAiPrompt!.onAction,
+                                        child: Text(
+                                          _teachAiPrompt!.actionLabel,
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                      IconButton(
+                                        tooltip: '关闭提示',
+                                        visualDensity: VisualDensity.compact,
+                                        iconSize: 16,
+                                        padding: const EdgeInsets.all(4),
+                                        constraints: const BoxConstraints(
+                                          minWidth: 28,
+                                          minHeight: 28,
+                                        ),
+                                        onPressed: _dismissTeachAiPrompt,
+                                        icon: const Icon(Icons.close_rounded),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       // 底部液态玻璃动作栏
                       AnimatedPositioned(
                         duration: const Duration(milliseconds: 220),
@@ -1783,6 +2109,7 @@ class _InlineVideoSlide extends StatefulWidget {
     required this.onPlayingChanged,
     required this.onScrubbingChanged,
     required this.onOpenExternalFallback,
+    required this.onFrameCaptured,
   });
 
   final PhotoWithClassification photo;
@@ -1794,6 +2121,7 @@ class _InlineVideoSlide extends StatefulWidget {
   final ValueChanged<bool> onPlayingChanged;
   final ValueChanged<bool> onScrubbingChanged;
   final VoidCallback onOpenExternalFallback;
+  final ValueChanged<VideoFrameCaptureResult> onFrameCaptured;
 
   @override
   State<_InlineVideoSlide> createState() => _InlineVideoSlideState();
@@ -1804,6 +2132,7 @@ class _InlineVideoSlideState extends State<_InlineVideoSlide>
   InlineVideoController? _controller;
   double? _scrubValueMs;
   bool _hasStarted = false;
+  bool _capturingFrame = false;
 
   @override
   void initState() {
@@ -1907,6 +2236,22 @@ class _InlineVideoSlideState extends State<_InlineVideoSlide>
       fallbackDurationMs: widget.photo.durationMs,
       autoPlay: true,
     );
+  }
+
+  Future<void> _captureCurrentFrame() async {
+    final ctrl = _controller;
+    if (ctrl == null || !ctrl.isReady || _capturingFrame) return;
+    setState(() => _capturingFrame = true);
+    try {
+      final posMs = _scrubValueMs?.round() ?? ctrl.positionMs;
+      final res = await ctrl.captureCurrentFrame(positionMs: posMs);
+      if (!mounted) return;
+      widget.onFrameCaptured(res);
+    } finally {
+      if (mounted) {
+        setState(() => _capturingFrame = false);
+      }
+    }
   }
 
   @override
@@ -2233,6 +2578,26 @@ class _InlineVideoSlideState extends State<_InlineVideoSlide>
                               ),
                             ),
                             IconButton(
+                              tooltip: '截帧存图',
+                              visualDensity: VisualDensity.compact,
+                              onPressed:
+                                  _capturingFrame ? null : _captureCurrentFrame,
+                              icon: _capturingFrame
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  : const Icon(
+                                      Icons.photo_camera_outlined,
+                                      color: Colors.white,
+                                      size: 19,
+                                    ),
+                            ),
+                            IconButton(
                               tooltip: isMuted ? '取消静音' : '静音',
                               visualDensity: VisualDensity.compact,
                               onPressed: ctrl.toggleMute,
@@ -2470,6 +2835,7 @@ class _PhotoMetaSheet extends StatelessWidget {
     required this.onPlayVideo,
     required this.onOpenFolder,
     required this.onChooseFolderOpener,
+    this.onEditSuggestedTitle,
   });
 
   final PhotoWithClassification photo;
@@ -2479,6 +2845,7 @@ class _PhotoMetaSheet extends StatelessWidget {
   final VoidCallback onPlayVideo;
   final VoidCallback onOpenFolder;
   final VoidCallback onChooseFolderOpener;
+  final VoidCallback? onEditSuggestedTitle;
 
   @override
   Widget build(BuildContext context) {
@@ -2788,7 +3155,30 @@ class _PhotoMetaSheet extends StatelessWidget {
             ),
             if (!isVideo) ...[
               const SizedBox(height: 6),
-              _InfoRow(label: '智能标题', value: photo.displayTitle),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(
+                    child: _InfoRow(label: '智能标题', value: photo.displayTitle),
+                  ),
+                  if (onEditSuggestedTitle != null)
+                    IconButton(
+                      tooltip: '编辑智能标题',
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints(
+                        minWidth: 30,
+                        minHeight: 30,
+                      ),
+                      padding: EdgeInsets.zero,
+                      onPressed: onEditSuggestedTitle,
+                      icon: Icon(
+                        Icons.edit_outlined,
+                        size: 16,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
+                ],
+              ),
               const SizedBox(height: 6),
               _InfoRow(label: '命名预览', value: renamedPreview),
             ] else ...[
@@ -2961,11 +3351,31 @@ class _PhotoMetaSheet extends StatelessWidget {
   }
 }
 
-/// 图片离线识别 OCR 文本区：有文字时默认展开并支持一键收起/展开。
+/// 图片离线识别 OCR 文本区：按段落/行拆分为清晰卡片，支持 `SelectableText` 自由划词与单段/全文一键复制。
 class _CollapsibleOcrSection extends StatefulWidget {
   const _CollapsibleOcrSection({required this.ocrText});
 
   final String ocrText;
+
+  static List<String> splitSegments(String raw) {
+    final normalized = raw.replaceAll('\r\n', '\n').replaceAll('\r', '\n').trim();
+    if (normalized.isEmpty) return const [];
+
+    // 优先按空行分段；若全文没有空行且存在多行，则按非空行拆分，便于账单/聊天/笔记逐条复制。
+    final paragraphs = normalized
+        .split(RegExp(r'\n\s*\n+'))
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList(growable: false);
+    if (paragraphs.length > 1) return paragraphs;
+
+    final lines = normalized
+        .split('\n')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList(growable: false);
+    return lines.isNotEmpty ? lines : paragraphs;
+  }
 
   @override
   State<_CollapsibleOcrSection> createState() => _CollapsibleOcrSectionState();
@@ -2976,9 +3386,11 @@ class _CollapsibleOcrSectionState extends State<_CollapsibleOcrSection> {
 
   @override
   Widget build(BuildContext context) {
-    final hasText = widget.ocrText.isNotEmpty;
+    final segments = _CollapsibleOcrSection.splitSegments(widget.ocrText);
+    final hasText = segments.isNotEmpty;
     final scheme = Theme.of(context).colorScheme;
-    final runeCount = widget.ocrText.runes.length;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final runeCount = widget.ocrText.trim().runes.length;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2995,11 +3407,16 @@ class _CollapsibleOcrSectionState extends State<_CollapsibleOcrSection> {
                   padding: const EdgeInsets.symmetric(vertical: 4),
                   child: Row(
                     children: [
-                      Text(
-                        '图片文字（离线识别）',
-                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w700,
-                            ),
+                      Flexible(
+                        child: Text(
+                          '图片文字（离线识别）',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleSmall
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
                       ),
                       if (hasText) ...[
                         const SizedBox(width: 6),
@@ -3025,14 +3442,25 @@ class _CollapsibleOcrSectionState extends State<_CollapsibleOcrSection> {
               ),
             ),
             if (hasText)
-              IconButton(
-                tooltip: '复制文字',
-                visualDensity: VisualDensity.compact,
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
                 onPressed: () {
                   Clipboard.setData(ClipboardData(text: widget.ocrText));
-                  showAppSnackBar(context, '已复制文字');
+                  showAppSnackBar(context, '已复制全部文字');
                 },
-                icon: const Icon(Icons.copy_rounded, size: 18),
+                icon: const Icon(Icons.copy_all_rounded, size: 16),
+                label: const Text(
+                  '复制全部',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                ),
               ),
           ],
         ),
@@ -3049,9 +3477,76 @@ class _CollapsibleOcrSectionState extends State<_CollapsibleOcrSection> {
             duration: const Duration(milliseconds: 180),
             alignment: Alignment.topCenter,
             child: _expanded
-                ? SelectableText(
-                    widget.ocrText,
-                    style: Theme.of(context).textTheme.bodyMedium,
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (segments.length > 1)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Text(
+                            '共 ${segments.length} 段 · $runeCount 字，可长按自由划词或点右侧复制单段',
+                            style:
+                                Theme.of(context).textTheme.labelSmall?.copyWith(
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                          ),
+                        ),
+                      for (var i = 0; i < segments.length; i++) ...[
+                        if (i > 0) const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.fromLTRB(12, 9, 6, 9),
+                          decoration: BoxDecoration(
+                            color: scheme.surfaceContainerHighest.withValues(
+                              alpha: isDark ? 0.42 : 0.58,
+                            ),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: scheme.outlineVariant.withValues(
+                                alpha: isDark ? 0.42 : 0.55,
+                              ),
+                              width: 0.8,
+                            ),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: SelectableText(
+                                  segments[i],
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .bodyMedium
+                                      ?.copyWith(height: 1.42),
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Tooltip(
+                                message: '复制此段',
+                                child: IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.all(6),
+                                  constraints: const BoxConstraints(
+                                    minWidth: 32,
+                                    minHeight: 32,
+                                  ),
+                                  onPressed: () {
+                                    Clipboard.setData(
+                                      ClipboardData(text: segments[i]),
+                                    );
+                                    showAppSnackBar(context, '已复制此段文字');
+                                  },
+                                  icon: Icon(
+                                    Icons.content_copy_rounded,
+                                    size: 16,
+                                    color: scheme.primary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
                   )
                 : InkWell(
                     borderRadius: BorderRadius.circular(10),
@@ -3059,7 +3554,7 @@ class _CollapsibleOcrSectionState extends State<_CollapsibleOcrSection> {
                     child: Padding(
                       padding: const EdgeInsets.symmetric(vertical: 4),
                       child: Text(
-                        '已收起 · 共 $runeCount 字，点击展开',
+                        '已收起 · 共 ${segments.length} 段 $runeCount 字，点击展开',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -3069,6 +3564,98 @@ class _CollapsibleOcrSectionState extends State<_CollapsibleOcrSection> {
                     ),
                   ),
           ),
+      ],
+    );
+  }
+}
+
+class _TeachAiPrompt {
+  _TeachAiPrompt({
+    required this.photoId,
+    required this.icon,
+    required this.message,
+    required this.actionLabel,
+    required this.onAction,
+  }) : id = DateTime.now().microsecondsSinceEpoch;
+
+  final int id;
+  final String photoId;
+  final IconData icon;
+  final String message;
+  final String actionLabel;
+  final VoidCallback onAction;
+}
+
+class _EditAiTitleDialog extends StatefulWidget {
+  const _EditAiTitleDialog({required this.initialTitle});
+
+  final String initialTitle;
+
+  @override
+  State<_EditAiTitleDialog> createState() => _EditAiTitleDialogState();
+}
+
+class _EditAiTitleDialogState extends State<_EditAiTitleDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialTitle);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final trimmed = _controller.text.trim();
+    if (trimmed.isEmpty) return;
+    Navigator.of(context).pop(trimmed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final canSubmit = _controller.text.trim().isNotEmpty;
+    return AlertDialog(
+      title: const Text('编辑智能标题'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '修改后的标题会同步更新本地搜索索引，并保留为人工确认结果。',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            maxLength: 60,
+            textInputAction: TextInputAction.done,
+            onChanged: (_) => setState(() {}),
+            onSubmitted: (_) => _submit(),
+            decoration: const InputDecoration(
+              labelText: '智能标题',
+              hintText: '输入更准确的角色名、场景或主题',
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: canSubmit ? _submit : null,
+          child: const Text('保存'),
+        ),
       ],
     );
   }

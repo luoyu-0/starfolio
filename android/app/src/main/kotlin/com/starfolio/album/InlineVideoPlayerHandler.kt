@@ -2,20 +2,32 @@ package com.starfolio.album
 
 import android.app.Activity
 import android.content.ContentUris
+import android.content.ContentValues
+import android.graphics.Bitmap
 import android.media.AudioAttributes
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.BaseColumns
 import android.provider.MediaStore
 import android.view.Surface
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.view.TextureRegistry
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * 零第三方依赖的 Android 原生应用内视频播放器桥接。
@@ -34,6 +46,8 @@ class InlineVideoPlayerHandler(
         val textureEntry: TextureRegistry.SurfaceTextureEntry?,
         var surface: Surface?,
         val mediaPlayer: MediaPlayer,
+        val mediaStoreId: String = "",
+        val filePath: String = "",
         var rawWidth: Int = 0,
         var rawHeight: Int = 0,
         var width: Int = 0,
@@ -52,6 +66,7 @@ class InlineVideoPlayerHandler(
 
     private val players = ConcurrentHashMap<Long, PlayerEntry>()
     private val prepExecutor = Executors.newSingleThreadExecutor()
+    private val captureExecutor = Executors.newSingleThreadExecutor()
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
@@ -147,6 +162,20 @@ class InlineVideoPlayerHandler(
                 }
                 result.success(buildStateMap(entry))
             }
+            "captureCurrentFrame" -> {
+                val playerId = (call.argument<Any>("playerId") as? Number)?.toLong()
+                    ?: (call.argument<Any>("textureId") as? Number)?.toLong()
+                val positionMsArg = (call.argument<Any>("positionMs") as? Number)?.toLong()
+                val fallbackMediaId = call.argument<String>("mediaStoreId")?.trim().orEmpty()
+                val fallbackFilePath = call.argument<String>("filePath")?.trim().orEmpty()
+                captureCurrentFrame(
+                    playerId = playerId,
+                    requestedPositionMs = positionMsArg,
+                    fallbackMediaStoreId = fallbackMediaId,
+                    fallbackFilePath = fallbackFilePath,
+                    result = result,
+                )
+            }
             "dispose" -> {
                 val textureId = (call.argument<Any>("textureId") as? Number)?.toLong()
                 if (textureId != null) {
@@ -199,6 +228,8 @@ class InlineVideoPlayerHandler(
             textureEntry = legacyTextureEntry,
             surface = initialSurface,
             mediaPlayer = mediaPlayer,
+            mediaStoreId = mediaStoreId,
+            filePath = filePath,
         )
         players[entry.textureId] = entry
 
@@ -573,6 +604,260 @@ class InlineVideoPlayerHandler(
                 }
             }
             entry.surface = null
+        }
+    }
+
+    private fun captureCurrentFrame(
+        playerId: Long?,
+        requestedPositionMs: Long?,
+        fallbackMediaStoreId: String,
+        fallbackFilePath: String,
+        result: MethodChannel.Result,
+    ) {
+        val entry = playerId?.let { players[it] }
+        val effectiveMediaId = entry?.mediaStoreId?.takeIf { it.isNotEmpty() } ?: fallbackMediaStoreId
+        val effectiveFilePath = entry?.filePath?.takeIf { it.isNotEmpty() } ?: fallbackFilePath
+        if (effectiveMediaId.isEmpty() && effectiveFilePath.isEmpty()) {
+            result.success(
+                mapOf(
+                    "ok" to false,
+                    "error" to "未找到视频来源，无法截取当前帧",
+                ),
+            )
+            return
+        }
+
+        val livePosMs = if (requestedPositionMs != null && requestedPositionMs >= 0L) {
+            requestedPositionMs
+        } else if (entry != null && entry.prepared && !entry.disposed) {
+            try {
+                entry.mediaPlayer.currentPosition.toLong().coerceAtLeast(0L)
+            } catch (_: Exception) {
+                0L
+            }
+        } else {
+            0L
+        }
+
+        captureExecutor.execute {
+            val outcome = extractAndSaveVideoFrame(
+                mediaStoreId = effectiveMediaId,
+                filePath = effectiveFilePath,
+                positionMs = livePosMs,
+            )
+            activity.runOnUiThread {
+                if (!activity.isFinishing && !activity.isDestroyed) {
+                    result.success(outcome)
+                }
+            }
+        }
+    }
+
+    private fun extractAndSaveVideoFrame(
+        mediaStoreId: String,
+        filePath: String,
+        positionMs: Long,
+    ): Map<String, Any?> {
+        val retriever = MediaMetadataRetriever()
+        var bitmap: Bitmap? = null
+        try {
+            val contentUri = mediaStoreId.toLongOrNull()?.let { id ->
+                ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id)
+            }
+            var bound = false
+            if (contentUri != null) {
+                try {
+                    retriever.setDataSource(activity, contentUri)
+                    bound = true
+                } catch (_: Exception) {
+                }
+            }
+            if (!bound && filePath.isNotEmpty()) {
+                val file = File(filePath)
+                if (file.exists() && file.canRead()) {
+                    retriever.setDataSource(file.absolutePath)
+                    bound = true
+                }
+            }
+            if (!bound) {
+                return mapOf("ok" to false, "error" to "无法读取视频文件")
+            }
+
+            val timeUs = positionMs.coerceAtLeast(0L) * 1000L
+            bitmap = try {
+                retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+            } catch (_: Exception) {
+                null
+            } ?: try {
+                retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            } catch (_: Exception) {
+                null
+            }
+
+            val frame = bitmap
+                ?: return mapOf("ok" to false, "error" to "未能提取当前时刻的视频画面")
+
+            val frameWidth = frame.width
+            val frameHeight = frame.height
+            val jpegBuffer = ByteArrayOutputStream()
+            val compressed = frame.compress(Bitmap.CompressFormat.JPEG, 92, jpegBuffer)
+            if (!compressed || jpegBuffer.size() == 0) {
+                return mapOf("ok" to false, "error" to "视频帧编码为 JPEG 失败")
+            }
+            val jpegBytes = jpegBuffer.toByteArray()
+            return saveFrameToMediaStore(
+                jpegBytes = jpegBytes,
+                positionMs = positionMs,
+                width = frameWidth,
+                height = frameHeight,
+            )
+        } catch (e: Exception) {
+            return mapOf("ok" to false, "error" to (e.message ?: "截取当前帧失败"))
+        } finally {
+            try {
+                bitmap?.let {
+                    if (!it.isRecycled) {
+                        it.recycle()
+                    }
+                }
+            } catch (_: Exception) {
+            }
+            try {
+                retriever.release()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun saveFrameToMediaStore(
+        jpegBytes: ByteArray,
+        positionMs: Long,
+        width: Int,
+        height: Int,
+    ): Map<String, Any?> {
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+        val posSec = (positionMs.coerceAtLeast(0L) / 1000L)
+        val fileName = "Starfolio_Frame_${stamp}_${posSec}s.jpg"
+        val relativeDir = "Pictures/Starfolio/Frames"
+
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = activity.applicationContext.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "$relativeDir/")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: return mapOf("ok" to false, "error" to "创建相册图片条目失败")
+                try {
+                    resolver.openOutputStream(uri)?.use { it.write(jpegBytes) }
+                        ?: throw IllegalStateException("无法打开相册写入流")
+                    values.clear()
+                    values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                } catch (e: Exception) {
+                    try {
+                        resolver.delete(uri, null, null)
+                    } catch (_: Exception) {
+                    }
+                    return mapOf("ok" to false, "error" to "写入相册失败：${e.message}")
+                }
+                val mediaId = try {
+                    ContentUris.parseId(uri).takeIf { it > 0L }?.toString()
+                } catch (_: Exception) {
+                    null
+                }
+                val storageRoot = Environment.getExternalStorageDirectory().absolutePath
+                val savedPath = queryPathByUri(uri) ?: "$storageRoot/$relativeDir/$fileName"
+                mapOf(
+                    "ok" to true,
+                    "savedPath" to savedPath,
+                    "mediaStoreId" to mediaId,
+                    "displayName" to fileName,
+                    "positionMs" to positionMs,
+                    "width" to width,
+                    "height" to height,
+                    "error" to null,
+                )
+            } else {
+                val storageRoot = Environment.getExternalStorageDirectory().absolutePath
+                val outDir = File(storageRoot, relativeDir)
+                if (!outDir.exists() && !outDir.mkdirs()) {
+                    return mapOf("ok" to false, "error" to "无法创建截帧保存目录")
+                }
+                val dst = File(outDir, fileName)
+                dst.outputStream().use { it.write(jpegBytes) }
+                val scannedId = scanFrameFileAndResolveId(dst.absolutePath)
+                mapOf(
+                    "ok" to true,
+                    "savedPath" to dst.absolutePath,
+                    "mediaStoreId" to scannedId,
+                    "displayName" to dst.name,
+                    "positionMs" to positionMs,
+                    "width" to width,
+                    "height" to height,
+                    "error" to null,
+                )
+            }
+        } catch (e: Exception) {
+            mapOf("ok" to false, "error" to (e.message ?: "保存截帧图片失败"))
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun queryPathByUri(uri: Uri): String? {
+        return try {
+            activity.applicationContext.contentResolver.query(
+                uri,
+                arrayOf(MediaStore.MediaColumns.DATA),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun scanFrameFileAndResolveId(path: String): String? {
+        val latch = CountDownLatch(1)
+        val uriRef = AtomicReference<Uri?>(null)
+        try {
+            MediaScannerConnection.scanFile(
+                activity.applicationContext,
+                arrayOf(path),
+                arrayOf("image/jpeg"),
+            ) { _, uri ->
+                uriRef.set(uri)
+                latch.countDown()
+            }
+            latch.await(3, TimeUnit.SECONDS)
+        } catch (_: Exception) {
+        }
+        uriRef.get()?.let { uri ->
+            try {
+                val id = ContentUris.parseId(uri)
+                if (id > 0L) return id.toString()
+            } catch (_: Exception) {
+            }
+        }
+        return try {
+            activity.applicationContext.contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(BaseColumns._ID),
+                "${MediaStore.MediaColumns.DATA} = ?",
+                arrayOf(path),
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getLong(0).toString() else null
+            }
+        } catch (_: Exception) {
+            null
         }
     }
 
