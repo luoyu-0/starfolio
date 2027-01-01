@@ -46,6 +46,7 @@ class InlineVideoController extends ChangeNotifier {
   int _positionMs = 0;
   int _durationMs = 0;
   double _aspectRatio = 16 / 9;
+  int _rotationDegrees = 0;
   String? _errorMessage;
 
   int? get textureId => _textureId;
@@ -57,6 +58,8 @@ class InlineVideoController extends ChangeNotifier {
   int get positionMs => _positionMs;
   int get durationMs => _durationMs;
   double get aspectRatio => _aspectRatio;
+  int get rotationDegrees => _rotationDegrees;
+  int get quarterTurns => ((_rotationDegrees % 360) + 360) % 360 ~/ 90;
   String? get errorMessage => _errorMessage;
 
   Future<void> initialize({
@@ -120,6 +123,8 @@ class InlineVideoController extends ChangeNotifier {
       if (w > 0 && h > 0) {
         _aspectRatio = (w / h).clamp(0.25, 4.0);
       }
+      final rot = (raw['rotationDegrees'] as num?)?.toInt() ?? 0;
+      _rotationDegrees = ((rot % 360) + 360) % 360;
       final dur = (raw['durationMs'] as num?)?.toInt() ?? 0;
       if (dur > 0) {
         _durationMs = dur;

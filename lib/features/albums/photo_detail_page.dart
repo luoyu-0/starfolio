@@ -1601,8 +1601,10 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                                           child: Row(
                                             mainAxisAlignment:
                                                 MainAxisAlignment.spaceAround,
-                                            children:
-                                                _buildBottomActions(photo),
+                                            children: _buildBottomActions(
+                                              photo,
+                                              darkSurface: true,
+                                            ),
                                           ),
                                         )
                                       : LiquidGlassSurface(
@@ -1616,8 +1618,7 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                                           child: Row(
                                             mainAxisAlignment:
                                                 MainAxisAlignment.spaceAround,
-                                            children:
-                                                _buildBottomActions(photo),
+                                            children: _buildBottomActions(photo),
                                           ),
                                         ),
                                 ),
@@ -1648,24 +1649,30 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
     return parts.join(' · ');
   }
 
-  List<Widget> _buildBottomActions(PhotoWithClassification photo) {
+  List<Widget> _buildBottomActions(
+    PhotoWithClassification photo, {
+    bool darkSurface = false,
+  }) {
     if (photo.isTrashed) {
       return [
         _ViewerActionButton(
           icon: Icons.restore_from_trash_rounded,
           label: '恢复',
           onTap: _restoreCurrentFromTrash,
+          darkSurface: darkSurface,
         ),
         _ViewerActionButton(
           icon: Icons.info_outline_rounded,
           label: '详情',
           onTap: _showDetailsSheet,
+          darkSurface: darkSurface,
         ),
         _ViewerActionButton(
           icon: Icons.delete_forever_rounded,
           label: '彻底删除',
           onTap: _permanentlyDeleteCurrent,
           destructive: true,
+          darkSurface: darkSurface,
         ),
       ];
     }
@@ -1676,6 +1683,7 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
           icon: Icons.share_outlined,
           label: '分享',
           onTap: _shareCurrent,
+          darkSurface: darkSurface,
         ),
         _ViewerActionButton(
           icon: photo.isFavorite
@@ -1684,23 +1692,27 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
           label: photo.isFavorite ? '已收藏' : '收藏',
           onTap: _toggleFavoriteCurrent,
           destructive: photo.isFavorite,
+          darkSurface: darkSurface,
         ),
         _ViewerActionButton(
           icon: Icons.drive_file_move_outline,
           label: _organizing ? '移动中' : '移至视频目录',
           onTap: _organizing ? null : _moveVideoToAppFolder,
+          darkSurface: darkSurface,
         ),
         _ViewerActionButton(
           icon: Icons.delete_outline_rounded,
           label: '删除',
           onTap: _moveCurrentToTrash,
           destructive: true,
+          darkSurface: darkSurface,
         ),
         _ViewerActionButton(
           icon: Icons.pending_outlined,
           label: '更多',
           selected: _moreMenuOpen,
           onTap: _showMoreMenu,
+          darkSurface: darkSurface,
         ),
       ];
     }
@@ -1710,11 +1722,13 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
         icon: Icons.share_outlined,
         label: '分享',
         onTap: _shareCurrent,
+        darkSurface: darkSurface,
       ),
       _ViewerActionButton(
         icon: Icons.edit_outlined,
         label: '编辑',
         onTap: _organizing ? null : _editCurrentPhoto,
+        darkSurface: darkSurface,
       ),
       _ViewerActionButton(
         icon: photo.isFavorite
@@ -1723,18 +1737,21 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
         label: photo.isFavorite ? '已收藏' : '收藏',
         onTap: _toggleFavoriteCurrent,
         destructive: photo.isFavorite,
+        darkSurface: darkSurface,
       ),
       _ViewerActionButton(
         icon: Icons.delete_outline_rounded,
         label: '删除',
         onTap: _moveCurrentToTrash,
         destructive: true,
+        darkSurface: darkSurface,
       ),
       _ViewerActionButton(
         icon: Icons.pending_outlined,
         label: '更多',
         selected: _moreMenuOpen,
         onTap: _showMoreMenu,
+        darkSurface: darkSurface,
       ),
     ];
   }
@@ -1912,7 +1929,12 @@ class _InlineVideoSlideState extends State<_InlineVideoSlide>
                 ? AspectRatio(
                     aspectRatio: ctrl.aspectRatio > 0 ? ctrl.aspectRatio : 16 / 9,
                     child: RepaintBoundary(
-                      child: Texture(textureId: ctrl.textureId!),
+                      child: ctrl.quarterTurns != 0
+                          ? RotatedBox(
+                              quarterTurns: ctrl.quarterTurns,
+                              child: Texture(textureId: ctrl.textureId!),
+                            )
+                          : Texture(textureId: ctrl.textureId!),
                     ),
                   )
                 : Hero(
@@ -2179,16 +2201,6 @@ class _InlineVideoSlideState extends State<_InlineVideoSlide>
                                 size: 19,
                               ),
                             ),
-                            IconButton(
-                              tooltip: '使用外部播放器打开',
-                              visualDensity: VisualDensity.compact,
-                              onPressed: widget.onOpenExternalFallback,
-                              icon: Icon(
-                                Icons.open_in_new_rounded,
-                                color: Colors.white.withValues(alpha: 0.88),
-                                size: 17,
-                              ),
-                            ),
                           ],
                         );
                       },
@@ -2341,6 +2353,7 @@ class _ViewerActionButton extends StatelessWidget {
     required this.onTap,
     this.destructive = false,
     this.selected = false,
+    this.darkSurface = false,
   });
 
   final IconData icon;
@@ -2348,14 +2361,15 @@ class _ViewerActionButton extends StatelessWidget {
   final VoidCallback? onTap;
   final bool destructive;
   final bool selected;
+  final bool darkSurface;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final fg = destructive
-        ? scheme.error
-        : scheme.onSurface;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final fg = darkSurface
+        ? (destructive ? const Color(0xFFFF6B6B) : Colors.white)
+        : (destructive ? scheme.error : scheme.onSurface);
+    final isDark = darkSurface || Theme.of(context).brightness == Brightness.dark;
     final selectedBg = isDark
         ? Colors.white.withValues(alpha: 0.16)
         : Colors.black.withValues(alpha: 0.08);

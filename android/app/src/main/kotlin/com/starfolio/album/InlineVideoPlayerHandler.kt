@@ -34,6 +34,8 @@ class InlineVideoPlayerHandler(
         val textureEntry: TextureRegistry.SurfaceTextureEntry?,
         var surface: Surface?,
         val mediaPlayer: MediaPlayer,
+        var rawWidth: Int = 0,
+        var rawHeight: Int = 0,
         var width: Int = 0,
         var height: Int = 0,
         var rotation: Int = 0,
@@ -360,6 +362,7 @@ class InlineVideoPlayerHandler(
                                             "textureId" to entry.textureId,
                                             "width" to entry.width,
                                             "height" to entry.height,
+                                            "rotationDegrees" to computeDartRotationDegrees(entry),
                                             "durationMs" to entry.durationMs,
                                             "isPlaying" to safeIsPlaying(mp),
                                             "isMuted" to entry.muted,
@@ -411,15 +414,46 @@ class InlineVideoPlayerHandler(
     }
 
     private fun applyBufferSize(entry: PlayerEntry) {
-        if (entry.width <= 0 || entry.height <= 0) return
+        val bufW = if (entry.rawWidth > 0) entry.rawWidth else entry.width
+        val bufH = if (entry.rawHeight > 0) entry.rawHeight else entry.height
+        if (bufW <= 0 || bufH <= 0) return
         try {
             if (entry.surfaceProducer != null) {
-                entry.surfaceProducer.setSize(entry.width, entry.height)
+                entry.surfaceProducer.setSize(bufW, bufH)
             } else {
-                entry.textureEntry?.surfaceTexture()?.setDefaultBufferSize(entry.width, entry.height)
+                entry.textureEntry?.surfaceTexture()?.setDefaultBufferSize(bufW, bufH)
             }
         } catch (_: Exception) {
         }
+    }
+
+    private fun normalizeRotation(degrees: Int): Int {
+        val normalized = ((degrees % 360) + 360) % 360
+        return when (normalized) {
+            90, 180, 270 -> normalized
+            else -> 0
+        }
+    }
+
+    /**
+     * 判断当前渲染后端是否需要由 Flutter 侧执行 RotatedBox 旋转校正：
+     * - Impeller HardwareBuffer/ImageReader 的 SurfaceProducer 中 `handlesCropAndRotation()` 通常返回 false，
+     *   此时硬件解码帧按未旋转原始方向输出，必须把 MP4 元数据旋转角交给 Flutter 侧校正；
+     * - 传统 SurfaceTexture 或 `handlesCropAndRotation() == true` 时，引擎已自动应用纹理变换矩阵，返回 0 防重复旋转。
+     */
+    private fun computeDartRotationDegrees(entry: PlayerEntry): Int {
+        val rot = normalizeRotation(entry.rotation)
+        if (rot == 0) return 0
+        val engineHandlesRotation = try {
+            if (entry.surfaceProducer != null) {
+                entry.surfaceProducer.handlesCropAndRotation()
+            } else {
+                true
+            }
+        } catch (_: Throwable) {
+            false
+        }
+        return if (engineHandlesRotation) 0 else rot
     }
 
     private fun readMetadata(entry: PlayerEntry, uri: Uri?, path: String?) {
@@ -455,7 +489,12 @@ class InlineVideoPlayerHandler(
     }
 
     private fun applyDisplaySize(entry: PlayerEntry, rawWidth: Int, rawHeight: Int) {
-        val rotated = entry.rotation == 90 || entry.rotation == 270
+        if (rawWidth > 0 && rawHeight > 0) {
+            entry.rawWidth = rawWidth
+            entry.rawHeight = rawHeight
+        }
+        val rot = normalizeRotation(entry.rotation)
+        val rotated = rot == 90 || rot == 270
         // 部分设备 MediaPlayer 返回的宽高已旋转、部分未旋转；以元数据旋转角为准校准展示比例。
         if (rotated && rawWidth > rawHeight) {
             entry.width = rawHeight
