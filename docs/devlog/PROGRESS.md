@@ -25,20 +25,19 @@
 - **第 18 轮：编辑器恒定画布与双指缩放重构、首页「全部照片」通栏 3×2 布局及状态横幅 4 情景精简**：已完成。
 - **第 19 轮：照片详情页底栏收口（「更多」悬浮磨砂菜单）、精简详情抽屉与「物理移动到」选文件夹**：已完成。
 - **第 20 轮：编辑器液态玻璃选项菜单、文件定位真实应用图标与默认切换、非表单页防键盘顶起**：已完成。
-- **第 21 轮：多选点图放大与角标热区分离、视频播放旋转校正、深色底栏对比度与精简播放条**：**已完成代码、测试、真机部署与推送**。
+- **第 21 轮：多选点图放大与角标热区分离、视频播放旋转校正、深色底栏对比度与精简播放条**：已完成。
+- **第 22 轮：顶部搜索框点击热区扩大与用量页精简（移除两项柱状对比卡片）**：**已完成代码、测试、真机安装与提交**。
 
 ## 本轮完成清单
 
-- [x] `CategoryPhotosPage` 多选交互重构：选择状态下点击图片主体直接放大进入 `PhotoDetailPage`（返回后完整保留选集），点击右上角角标才切换勾选；角标透明点击热区向左下各扩大 12dp（总 36×36dp，`HitTestBehavior.opaque`）防误触
-- [x] 修复视频播放时底部悬浮导航栏看不清：`PhotoDetailPage` 视频播放态的深色无 Blur 胶囊向 `_ViewerActionButton` 传入 `darkSurface: true`，浅色主题下自动切换为高亮白字/白图标与亮红破坏色，保证清晰锐利
-- [x] 精简视频内嵌播放条：移除播放条右侧易与底栏分享混淆的「外部打开」图标按钮（保留解码失败错误提示卡片中的兜底外部打开入口）
-- [x] 根治竖拍视频起播自动横置 90°：`InlineVideoPlayerHandler.kt` 分离存储原始编码器分辨率（`rawWidth`/`rawHeight`）用于 `SurfaceProducer.setSize`，并依据 `handlesCropAndRotation()` 透传 `rotationDegrees`；`InlineVideoController` 与 `_InlineVideoSlide` 使用 `RotatedBox(quarterTurns: ctrl.quarterTurns)` 精准顺时针旋转校正，画面方向与封面 100% 一致
+- [x] `AlbumsPage` 顶部搜索胶囊热区扩大：外层包裹 `GestureDetector(behavior: HitTestBehavior.opaque)` 主动聚焦 `_searchFocus` 并外扩上下各 4dp 透明热区，内部 `TextField` 移除 `isDense: true` / `contentPadding: EdgeInsets.zero` 改为 `vertical: 12`，彻底消除搜索胶囊上下边界与左侧图标区域的点击死区
+- [x] 精简 `UsageStatsPage` 用量统计页：移除「预设模型千张成本对比」与「各模型实际消耗对比」两张卡片，同步彻底清扫不再使用的 `PricingComparisonBarItem`、`UsageChartBuilder.buildPricingComparisonBars` 及柱状图相关私有绘制/明细组件
 
 ## 最新验证基线
 
-- `flutter analyze`：`No issues found!`（3.7s）
-- `flutter test --no-pub`：136/136 全部通过（含视频 `RotatedBox` 90° 校正、浅色主题深色底栏白字对比度、无多余外部打开图标及多选态角标切换/点图进大图返回保留选集校验）
-- APK 构建：`build/app/outputs/flutter-apk/app-debug.apk` 成功（45.4s，增量构建）
+- `flutter analyze`：`No issues found!`（3.9s）
+- `flutter test --no-pub`：136/136 全部通过（新增搜索框左侧图标与顶部 1px 边界点击聚焦测试，更新用量页 4 视口断言）
+- APK 构建：`build/app/outputs/flutter-apk/app-debug.apk` 成功（33.8s，增量构建）
 - 真机安装：`2710407a`（`24129PN74C`）覆盖安装成功并已冷启拉起 `com.starfolio.album`
 
 ## 下一步建议

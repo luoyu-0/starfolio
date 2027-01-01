@@ -2,6 +2,15 @@
 
 > 按日期倒序记录每轮迭代的核心变更、验证结果与 Commit 索引。
 
+## 2027-01-01（第二十二轮）— 扩大搜索框点击热区与精简用量统计页
+
+- **顶部搜索框点击热区扩大**：
+  - `AlbumsPage._buildSearchCapsule` 外层包裹 `GestureDetector(behavior: HitTestBehavior.opaque)` 触发 `_searchFocus.requestFocus()` 并扩展上下各 4dp 透明命中区，内部 `TextField` 改为 `contentPadding: EdgeInsets.symmetric(vertical: 12)`（移除 `isDense: true`），点击搜索胶囊内部边界或搜索图标区域均可即时拉起输入。
+- **精简用量统计页并全链路清扫死代码**：
+  - `UsageStatsPage` 移除「预设模型千张成本对比」与「各模型实际消耗对比」两张柱状图卡片，保留「累计消耗总览」「每日消耗趋势」「各模型输入/输出占比」「各渠道消耗占比」四张核心图表。
+  - 清扫 `usage_chart_data.dart` 中不再使用的 `PricingComparisonBarItem`、`buildPricingComparisonBars` 及 `usage_stats_page.dart` 中全部柱状图私有组件与状态字段。
+- **测试**：新增首页搜索框边界/图标点击聚焦测试，更新 `usage_chart_data_test.dart` 与 `responsive_layout_test.dart`（136/136 全绿）。
+
 ## 2027-01-01（第二十一轮）— 多选点图放大与角标热区分离、视频旋转校正与播放底栏对比度修复
 
 - **多选态交互与热区优化**：

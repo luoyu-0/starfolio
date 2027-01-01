@@ -538,14 +538,14 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 默认展开的核心卡片
+      // 默认展开的核心卡片（已移除两张模型柱状对比卡片）
       expect(find.text('用量与模型对比'), findsOneWidget);
       expect(find.text('累计消耗总览'), findsOneWidget);
       expect(find.text('每日消耗趋势'), findsOneWidget);
-      expect(find.text('各模型实际消耗对比'), findsOneWidget);
+      expect(find.text('各模型实际消耗对比'), findsNothing);
       expect(find.text('各模型输入/输出占比'), findsOneWidget);
       expect(find.text('各渠道消耗占比'), findsOneWidget);
-      expect(find.text('预设模型千张成本对比'), findsOneWidget);
+      expect(find.text('预设模型千张成本对比'), findsNothing);
 
       // 一键全部展开后验证无溢出
       await tester.tap(find.byTooltip('全部展开'));
@@ -2298,6 +2298,49 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     }
+  });
+
+  testWidgets('AlbumsPage search capsule focuses when tapping edge or search icon',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    tester.view.devicePixelRatio = 2.75;
+    tester.view.physicalSize = const Size(1080, 2340);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: const StarfolioApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 1. 点击搜索框最左侧搜索图标，应聚焦并展开搜索下拉区
+    final searchIcon = find.byIcon(Icons.search_rounded).first;
+    await tester.tap(searchIcon);
+    await tester.pumpAndSettle();
+    expect(find.text('支持组合搜索，如「上周 发票」「截图 猫」'), findsOneWidget);
+
+    // 收起焦点后，再测试点击搜索框顶部边界热区（距离胶囊顶边 1px 处）
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+
+    final searchField = find.byType(TextField).first;
+    final capsule = find
+        .ancestor(
+          of: searchField,
+          matching: find.byType(LiquidGlassSurface),
+        )
+        .first;
+    final rect = tester.getRect(capsule);
+    await tester.tapAt(Offset(rect.center.dx, rect.top + 1));
+    await tester.pumpAndSettle();
+    expect(find.text('支持组合搜索，如「上周 发票」「截图 猫」'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }
 

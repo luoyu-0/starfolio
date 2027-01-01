@@ -1,5 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:starfolio/core/constants/system_categories.dart';
 import 'package:starfolio/core/utils/usage_chart_data.dart';
 import 'package:starfolio/data/models/domain_models.dart';
 
@@ -232,22 +231,6 @@ void main() {
       final dec31 = points.firstWhere((p) => p.dateKey == '2026-12-31');
       expect(dec31.totalTokens, 0);
       expect(dec31.estimatedCostCny, 0.0);
-    });
-
-    test('builds pricing comparison bars for all presets sorted ascending', () {
-      final bars = UsageChartBuilder.buildPricingComparisonBars(
-        primaryModel: 'qwen3.8-flash',
-        secondaryModel: 'qwen3.7-plus',
-      );
-      expect(bars.length, AppDefaults.presetModelIds.length);
-      expect(bars.first.model, 'qwen3.5-flash');
-      expect(bars.last.model, 'qwen4-max');
-      expect(bars.last.ratio, closeTo(1.0, 1e-6));
-      expect(bars.any((b) => b.isPrimary && b.model == 'qwen3.8-flash'), isTrue);
-      expect(
-        bars.any((b) => b.isSecondary && b.model == 'qwen3.7-plus'),
-        isTrue,
-      );
     });
   });
 }
