@@ -2,6 +2,17 @@
 
 > 按日期倒序记录每轮迭代的核心变更、验证结果与 Commit 索引。
 
+## 2027-01-01（第十五轮）— 用量多图型可折叠重构与零依赖应用内视频播放
+
+- **用量与模型对比页多图型升级（ADR-018）**：
+  - 扩展 `UsageChannel`、`ChannelUsageStat`、`DailyUsageStat`，并在 `SettingsRepository`（最多保留 90 天按日记录）、`ClassificationPipelineNotifier`、`BackgroundSyncService` 全链路按渠道（自动初判/样图复判/效果试测/角色词典提取/视觉锚点提炼/后台自动分类）与本地自然日采集；`AppDatabase` 新增只读 `getDailyUsageBreakdown` 兼容历史分类数据。
+  - `UsageChartBuilder` 新增 `formatCompactCny`、`shortModelLabel`、`buildTotalIoDonutSlices`、`buildModelShareDonutSlices`、`buildChannelShareDonutSlices`（自动将升级前历史差额归入「历史分类累计」）与 `buildDailyTrendPoints`。
+  - `UsageStatsPage` 重构为 6 个可独立折叠/展开的液态玻璃卡片（AppBar 支持「全部展开/收起」），采用多元图型：累计总览含「总输入/输出占比」**环形图**（Tokens/费用切换）、每日消耗趋势**折线面积图**（7/14/30 天 + 费用/Tokens 切换 + 点击/横滑节点）、各模型实际消耗对比**竖向堆叠柱状图**、各模型输入/输出占比**环形图**（全部/输入/输出 × Tokens/费用）、各渠道消耗占比**环形图**、预设模型千张成本对比**竖向柱状图**。
+- **应用内原生视频播放器（零新增依赖）**：
+  - 新增 Kotlin `InlineVideoPlayerHandler`（`TextureRegistry` + `Surface` + `MediaPlayer`，注册至 `com.starfolio.album/video_player`）及 Dart `InlineVideoController`，支持 `create`、`play`、`pause`、`seekTo`、`setMuted`、`getState`、`dispose`、`disposeAll` 与旋转角宽高自适应。
+  - `PhotoDetailPage` 将 `_VideoPreviewSlide` 升级为 `_InlineVideoSlide`：点击居中播放按钮直接原地播放，悬浮控制条提供播放/暂停、进度条拖动、静音、重播及手动「外部打开」兜底；切页、后台挂起与销毁自动暂停释放原生资源。
+- **测试**：扩展 `usage_chart_data_test.dart`、`bailian_models_test.dart`、`database_fts_test.dart` 与 `responsive_layout_test.dart`（含 4 视口用量多图表展开/切换与内嵌视频播放 Mock 验证）。
+
 ## 2027-01-01（第十四轮）— UI 精简、非标准目录免误排、角色词典升级、置信度排他校准与极简新图标
 
 - **细节追修（选择器统一与 OCR 折叠）**：

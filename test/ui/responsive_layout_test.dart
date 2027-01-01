@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -471,20 +472,28 @@ void main() {
     );
   });
 
-  testWidgets('UsageStatsPage renders charts cleanly in light and dark themes',
+  testWidgets(
+      'UsageStatsPage renders collapsible multi-charts across 4 viewports',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     final db = AppDatabase(NativeDatabase.memory());
     addTearDown(db.close);
 
-    tester.view.devicePixelRatio = 2.75;
-    tester.view.physicalSize = const Size(1080, 2340);
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    final viewports = <(String, Size, double)>[
+      ('phone_portrait', const Size(1080, 2340), 2.75),
+      ('tablet_portrait', const Size(1600, 2560), 2.0),
+      ('tablet_landscape_16_10', const Size(2560, 1600), 2.0),
+      ('tablet_landscape_4_3', const Size(2048, 1536), 2.0),
+    ];
 
-    for (final theme in [AppTheme.light(), AppTheme.dark()]) {
+    for (final (_, size, dpr) in viewports) {
+      tester.view.devicePixelRatio = dpr;
+      tester.view.physicalSize = size;
+      final theme = size.width > size.height ? AppTheme.dark() : AppTheme.light();
+
       await tester.pumpWidget(
         ProviderScope(
+          key: ValueKey('usage_scope_${size.width}x${size.height}'),
           overrides: [appDatabaseProvider.overrideWithValue(db)],
           child: MaterialApp(
             theme: theme,
@@ -493,12 +502,30 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+
+      // 默认展开的核心卡片
       expect(find.text('用量与模型对比'), findsOneWidget);
       expect(find.text('累计消耗总览'), findsOneWidget);
+      expect(find.text('每日消耗趋势'), findsOneWidget);
       expect(find.text('各模型实际消耗对比'), findsOneWidget);
+      expect(find.text('各模型输入/输出占比'), findsOneWidget);
+      expect(find.text('各渠道消耗占比'), findsOneWidget);
       expect(find.text('预设模型千张成本对比'), findsOneWidget);
+
+      // 一键全部展开后验证无溢出
+      await tester.tap(find.byTooltip('全部展开'));
+      await tester.pumpAndSettle();
+      expect(find.text('输入 / 输出占比'), findsNothing);
+      expect(find.text('总输入 / 输出占比'), findsOneWidget);
+
+      // 切换费用视角与天数范围
+      await tester.tap(find.text('14天'));
+      await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     }
+
+    tester.view.resetPhysicalSize();
+    tester.view.resetDevicePixelRatio();
   });
 
   testWidgets(
@@ -1202,6 +1229,112 @@ void main() {
     await tester.tap(find.text('图片文字（离线识别）'));
     await tester.pumpAndSettle();
     expect(find.text('收起'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('PhotoDetailPage plays video inline instead of external openVideo',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    const videoChannel = MethodChannel('com.starfolio.album/video_player');
+    const fileOpsChannel = MethodChannel('com.starfolio.album/file_ops');
+    final videoCalls = <String>[];
+    final fileOpsCalls = <String>[];
+
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      videoChannel,
+      (call) async {
+        videoCalls.add(call.method);
+        switch (call.method) {
+          case 'create':
+            return {
+              'textureId': 42,
+              'width': 1280,
+              'height': 720,
+              'durationMs': 18000,
+              'isPlaying': true,
+              'isMuted': false,
+            };
+          case 'getState':
+          case 'pause':
+          case 'play':
+          case 'seekTo':
+          case 'setMuted':
+            return {
+              'textureId': 42,
+              'positionMs': 2000,
+              'durationMs': 18000,
+              'isPlaying': call.method == 'play',
+              'isCompleted': false,
+              'isMuted': call.method == 'setMuted',
+            };
+          case 'dispose':
+            return true;
+          default:
+            return null;
+        }
+      },
+    );
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      fileOpsChannel,
+      (call) async {
+        fileOpsCalls.add(call.method);
+        return true;
+      },
+    );
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        videoChannel,
+        null,
+      );
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        fileOpsChannel,
+        null,
+      );
+    });
+
+    final now = DateTime(2027, 1, 1).millisecondsSinceEpoch;
+    await db.upsertPhoto(
+      PhotosCompanion.insert(
+        id: 'vid_inline_1',
+        mediaStoreId: '999001',
+        displayName: 'VID_20270101.mp4',
+        mimeType: const Value('video/mp4'),
+        mediaType: const Value('video'),
+        durationMs: const Value(18000),
+        dateModified: now,
+        updatedAt: now,
+      ),
+    );
+
+    tester.view.devicePixelRatio = 2.75;
+    tester.view.physicalSize = const Size(1080, 2340);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          theme: AppTheme.dark(),
+          home: const PhotoDetailPage(photoId: 'vid_inline_1'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.play_arrow_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(videoCalls, contains('create'));
+    expect(fileOpsCalls, isNot(contains('openVideo')));
+    expect(find.byType(Texture), findsOneWidget);
+    expect(find.byTooltip('静音'), findsOneWidget);
+    expect(find.byTooltip('使用外部播放器打开'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

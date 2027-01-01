@@ -153,3 +153,11 @@
   - **排他校准 + 解耦跨类防漏网 + 多宫格拼图**：Prompt 要求落入低优先级大类前先做反向排除并输出 `has_rule_overlap` / `runner_up_confidence`，代码层执行确定性排他折扣；省流跳过上限仅作用于 `strict_ref_hit`，不再截断跨类防漏网与次选召回；参考样图超 4 张时本地合成为 2×2 多宫格拼图以覆盖全部 9 张样图。
   - **角色词典 3 图提取与分类绑定**：支持 1~3 张图交叉提炼核心不变特征，增加可选 `preferredCategoryId` 打通「认出角色 → 优先归属分类」。
 - **状态**：已采纳并由 `prompt_builder_test.dart`、`bailian_models_test.dart` 与 `responsive_layout_test.dart` 守护。
+
+## ADR-018：用量统计多图型可折叠重构与零依赖 `TextureRegistry + MediaPlayer` 内置视频播放
+
+- **背景**：用户实测提出两项体验改进：①「用量与模型对比」页全部使用横向长条过于同质化，且缺少每日趋势、渠道归因与模块化折叠；② 视频详情页点击播放按钮直接唤起系统分享/外部播放器选择面板，打断浏览体验。
+- **决策**：
+  - **多图型与渠道/日趋势持久化（零新依赖）**：纯 Flutter `CustomPainter` 组合环形图（总输入输出占比、各模型输入输出占比、各渠道占比）、竖向柱状图（各模型实际消耗、预设模型千张成本）与折线面积图（每日消耗趋势 7/14/30 天），全部模块独立可折叠并支持「全部展开/收起」；按模型/渠道/自然日三维度存入 `SharedPreferences`（日统计上限 90 天）并与 Drift 历史只读聚合取大值兼容老数据。
+  - **零依赖原生应用内视频播放**：不引入 `video_player` 第三方包，直接通过 `MethodChannel("com.starfolio.album/video_player")` 桥接 Android 原生 `TextureRegistry` + `Surface` + `MediaPlayer`（`InlineVideoPlayerHandler.kt`），优先使用 `MediaStore` content URI 播放并按 `MediaMetadataRetriever` 旋转角校正宽高比；`PhotoDetailPage` 原地渲染 `Texture` 并提供播放/暂停/进度条/静音/重播控制条，切页/退后台自动暂停释放，保留「外部打开」图标作为特殊编码视频的手动兜底。
+- **状态**：已采纳并由 `usage_chart_data_test.dart`、`bailian_models_test.dart`、`database_fts_test.dart` 与 `responsive_layout_test.dart` 守护。

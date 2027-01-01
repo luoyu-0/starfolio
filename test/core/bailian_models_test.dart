@@ -277,6 +277,45 @@ void main() {
     expect(reloaded.modelUsageStats['qwen3.8-flash']?.totalTokens, 5840);
   });
 
+  test('SettingsNotifier tracks channel and daily usage and resets cleanly',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final repo = SettingsRepository(secureStorage: _MemorySecureStorage());
+    final notifier = SettingsNotifier(repo);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    await notifier.addTokenUsage(
+      promptTokens: 1000,
+      completionTokens: 200,
+      model: 'qwen3.5-flash',
+      channel: UsageChannel.primary,
+      timestamp: DateTime(2027, 1, 1),
+    );
+    await notifier.addTokenUsage(
+      promptTokens: 500,
+      completionTokens: 100,
+      model: 'qwen3.8-flash',
+      channel: UsageChannel.characterExtract,
+      timestamp: DateTime(2027, 1, 1),
+    );
+
+    final reloaded = await repo.load();
+    expect(reloaded.channelUsageStats[UsageChannel.primary]?.totalTokens, 1200);
+    expect(
+      reloaded.channelUsageStats[UsageChannel.characterExtract]?.totalTokens,
+      600,
+    );
+    expect(reloaded.dailyUsageStats['2027-01-01']?.calls, 2);
+    expect(reloaded.dailyUsageStats['2027-01-01']?.totalTokens, 1800);
+
+    await notifier.resetUsageStats();
+    final afterReset = await repo.load();
+    expect(afterReset.channelUsageStats, isEmpty);
+    expect(afterReset.dailyUsageStats, isEmpty);
+    expect(afterReset.modelUsageStats, isEmpty);
+    notifier.dispose();
+  });
+
   test('SettingsRepository migrates scanUserDirsOnly to false once and respects later opt-in',
       () async {
     SharedPreferences.setMockInitialValues({

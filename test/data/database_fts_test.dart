@@ -8,6 +8,7 @@ import 'package:starfolio/core/constants/system_categories.dart';
 import 'package:starfolio/core/utils/perceptual_hash.dart';
 import 'package:starfolio/data/database/app_database.dart';
 import 'package:starfolio/data/models/domain_models.dart';
+import 'package:starfolio/data/repositories/settings_repository.dart';
 import 'package:starfolio/data/services/native_file_ops_service.dart';
 import 'package:starfolio/data/services/physical_organizer_service.dart';
 
@@ -1045,5 +1046,51 @@ void main() {
       ledger.where((e) => e.actionType == PhysicalActionType.move).length,
       1,
     );
+  });
+
+  test('getDailyUsageBreakdown aggregates AI classification tokens by local day',
+      () async {
+    await db.upsertCategory(
+      CategoryRuleModel(
+        id: 'cat-daily',
+        name: '日常',
+        description: 'daily',
+        priority: 1,
+        colorValue: 0xFF3B5BFF,
+        sortOrder: 1,
+        updatedAt: DateTime.now(),
+      ),
+    );
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    for (final id in ['d1', 'd2']) {
+      await db.upsertPhoto(
+        PhotosCompanion.insert(
+          id: id,
+          mediaStoreId: 'ms_$id',
+          displayName: '$id.jpg',
+          dateModified: nowMs,
+          updatedAt: nowMs,
+        ),
+      );
+      await db.saveClassificationResult(
+        photoId: id,
+        categoryId: 'cat-daily',
+        confidence: 0.9,
+        suggestedName: '测试$id',
+        reason: 'ok',
+        tags: const [],
+        ruleSetHash: 'h1',
+        modelName: 'qwen3.8-flash',
+        promptTokens: 600,
+        completionTokens: 100,
+      );
+    }
+
+    final daily = await db.getDailyUsageBreakdown(maxDays: 7);
+    expect(daily.length, 1);
+    expect(daily.first.dateKey, AppSettings.formatDateKey(DateTime.now()));
+    expect(daily.first.calls, 2);
+    expect(daily.first.totalTokens, 1400);
+    expect(daily.first.estimatedCostCny, greaterThan(0));
   });
 }
