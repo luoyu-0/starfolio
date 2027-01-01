@@ -15,7 +15,7 @@
 | 层级 | 选型 | 说明 |
 | --- | --- | --- |
 | 客户端框架 | Flutter + Riverpod | 状态管理与异步任务调度 |
-| 本地数据库 | Drift (SQLite v3) + FTS5 (`trigram`) | `sqlite3_flutter_libs` 捆绑 SQLite，确保 FTS5 `trigram` 全机型可用 |
+| 本地数据库 | Drift (SQLite v4) + FTS5 (`trigram`) | `sqlite3_flutter_libs` 捆绑 SQLite，确保 FTS5 `trigram` 全机型可用 |
 | 相册读取 | `photo_manager` | 增量读取 `MediaStore`、缩略图与系统确认删除 |
 | 本地离线 OCR | `google_mlkit_text_recognition` | 集成 `com.google.mlkit:text-recognition-chinese` 离线包，不依赖 GMS |
 | 网络与凭据 | `dio` + `flutter_secure_storage` | `CancelToken` 暂停、指数退避重试与 Android Keystore 加密存储 API Key |

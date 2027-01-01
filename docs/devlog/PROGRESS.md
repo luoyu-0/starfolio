@@ -15,23 +15,24 @@
 - **路径三层防护、去重截图置顶、滑选多选、仿原生菜单、液态水滴底栏与设置页分层重组**：已完成。
 - **全仓审计 P0/P1 根治 + 7 项真机体验精修（图 1~6 + 键盘视频）**：已完成。
 - **第 10 轮真机体验精修（9 项反馈 + `openFolder` 根因修复 + 详情 Tag 重设计）**：已完成代码与测试。
-- **液态玻璃通透度升级 + 重复组排序与统一白边角标**：**已完成代码与测试**。
+- **液态玻璃通透度升级 + 重复组排序与统一白边角标**：已完成。
+- **Drift v4 回收站、虚拟视频相册、GIF 动图播放、文件夹选择器、网格密度升级与液态玻璃新图标**：**已完成代码、测试、构包与真机安装验收**。
 
 ## 本轮完成清单
 
-- [x] 提升浅色模式液态玻璃通透度与光学层次：`StarfolioGlassTheme.light.glassTint` 调整为 `0x5CFFFFFF`，`LiquidGlassSurface` 默认 `blurSigma` 提升至 `20.0` 并增加镜面渐变填充（无模糊弹窗保持高不透明度回退），底栏/侧边轨未选中文字与图标提升对比度
-- [x] 新增统一圆形选择角标组件 `PhotoSelectionBadge`（`borderWidth: 1.8` 白色外描边贴合阴影最外边界；未选中为空心白边圆圈叠加半透明暗底，选中填充底色并居中白图标）
-- [x] `DuplicatesPage` 组内「建议保留」照片固定排在最左侧（含对比页同步排序），移除左上角放大按钮（保留长按对比），右上角切换为统一白边角标
-- [x] `CategoryPhotosPage` 多选角标切换为 `PhotoSelectionBadge`，统一白边外圈与选中勾标样式
-- [x] 角色词典顶部补充复判模型提示小字；搜索下拉移除「高频标签」、改为紧凑无边框微胶囊（选中无勾勾实色底）并加变速弹出/收回动效；`AppShell` 三主视图切换升级变速曲线与无回弹阻尼物理
-- [x] `AppDatabase.beforeOpen` 补充幂等自愈 SQL `healOrphanClassifications()` 并为 `getCategorySummaries` / `getPhotosByCategory` 的「待归类」分支补充 `LEFT JOIN` + `c.photo_id IS NULL` 兜底
-- [x] 抽离 `CompactGlassPill` 统一相册筛选与搜索下拉胶囊（无边框、无勾勾）；命名模板 4 项去勾勾；「全部照片」移至「其他相簿」下方；`AlbumsPage` 改用 `WidgetsBindingObserver.didChangeMetrics()` 零重建监听键盘实现零延迟同步收回
+- [x] Drift 升级至 schema v4（`photos` 新增 `media_type`、`duration_ms`、`trashed_at`），严格保持仅 3 个系统内置数据库分类，落地虚拟「回收站（`__trash__`）」与虚拟「视频（`__videos__`）」视图
+- [x] 扫描接入本地视频且隔离于 AI 分类队列；普通相簿、大图详情与去重页删除默认软删至回收站并提供「撤销」与恢复，支持「清空回收站」与「彻底删除」；视频与照片均支持保留扩展名重命名，视频支持定向移入 `Movies/Starfolio` 并全量写 `move_ledger`
+- [x] 修复 GIF 缩略图与大图动图渲染（`AssetThumbnail` 支持 `isGif` / `animateGif` 原字节多帧播放）；视频详情页改用 1080px 关键帧封面 + 原生 `openVideo` 拉起外部播放器及 `video/*` 原生分享
+- [x] Kotlin `FileOpsHandler` 升级为 `queryFolderOpeners` / `openFolderWithOption` 用户自选文件管理器弹窗（含系统选择器兜底；仅已安装 MT 管理器时显示「官方适配 · 直达高亮定位」，不再硬编码强制跳转）
+- [x] 首页「我的分类」升级为响应 3/4/5 列，「其他相簿」改为三行对称双列（「待归类 | 重复与相似」「隐私与排除 | 回收站」「全部照片 | 视频」）并移除底部说明文案；相簿网格升级为 4/6/8 列
+- [x] `RuleEditorPage` 移除冗余「启用此分类」开关并重构参考样图网格；`DuplicatesPage` 新增「全局重算」恢复忽略分组并全量重聚；替换 Android 自适应与传统星匣液态玻璃桌面图标
+- [x] 补全 4 视口（手机竖屏、平板竖屏、16:10 横屏、4:3 横屏）+ 软键盘自动化 UI 回归测试（首页 3 列/回收站/视频、回收站与视频相簿视图、规则编辑页与去重全局重算）
 
 ## 最新验证基线
 
-- `flutter analyze`：`No issues found!`（4.0s）
-- `flutter test --no-pub`：74/74 全部通过
-- APK 构建：`build/app/outputs/flutter-apk/app-debug.apk` 成功（33.4s），已覆盖安装并冷启真机 `2710407a`
+- `flutter analyze --no-pub`：`No issues found!`（3.7s）
+- `flutter test --no-pub`：88/88 全部通过（含 4 视口 + 软键盘布局回归）
+- APK 构建：`build/app/outputs/flutter-apk/app-debug.apk`（214.7 MB）成功（43.9s），已覆盖安装并冷启真机 `2710407a`（Xiaomi `24129PN74C`），冷启无崩溃
 
 ## 下一步建议
 
