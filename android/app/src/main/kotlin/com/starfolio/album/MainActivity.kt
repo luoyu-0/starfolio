@@ -5,11 +5,26 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var videoPlayerHandler: InlineVideoPlayerHandler? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "com.starfolio.album/file_ops",
         ).setMethodCallHandler(FileOpsHandler(this))
+
+        val handler = InlineVideoPlayerHandler(this, flutterEngine.renderer)
+        videoPlayerHandler = handler
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.starfolio.album/video_player",
+        ).setMethodCallHandler(handler)
+    }
+
+    override fun onDestroy() {
+        videoPlayerHandler?.disposeAll()
+        videoPlayerHandler = null
+        super.onDestroy()
     }
 }

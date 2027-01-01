@@ -7,6 +7,7 @@ import '../../app/providers.dart';
 import '../../core/constants/system_categories.dart';
 import '../../core/utils/naming_formatter.dart';
 import '../../data/models/domain_models.dart';
+import '../../data/services/inline_video_controller.dart';
 import '../../data/services/native_file_ops_service.dart';
 import '../../shared/widgets/asset_thumbnail.dart';
 import '../../shared/widgets/liquid_glass.dart';
@@ -16,7 +17,7 @@ import '../settings/character_glossary_sheet.dart';
 
 /// 原生级全屏沉浸式媒体浏览器（支持照片、GIF 动图、视频与回收站）：
 /// - 支持整相簿左右滑切图、双击/双指缩放、下拉跟手关闭、上滑打开详情抽屉；
-/// - 动图原字节多帧流畅播放，视频展示高清封面与一键唤起原生播放器；
+/// - 动图原字节多帧流畅播放，视频支持应用内原生播放器直接播放（进度条/暂停/静音/重播 + 外部打开兜底）；
 /// - 底部悬浮液态玻璃操作栏按媒体类型与回收站状态自适应：
 ///   - 照片：分享、改分类、物理整理、详情、删除（移入回收站）+ 顶栏/详情重命名；
 ///   - 视频：分享、重命名、移至视频目录、详情、删除（移入回收站）；
@@ -44,12 +45,14 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
   bool _loading = true;
   bool _chromeVisible = true;
   bool _isZoomed = false;
+  bool _isVideoScrubbing = false;
+  int _videoAutoPlaySignal = 0;
   int _pointerCount = 0;
   final Set<int> _activePointers = <int>{};
   bool _reclassifying = false;
   bool _organizing = false;
   bool _openingFolder = false;
-  bool _playingVideo = false;
+  bool _openingExternalVideo = false;
   double _dragOffsetY = 0.0;
   VoidCallback? _refreshDetailsSheet;
   String? _lastReclassifyMessage;
@@ -173,10 +176,10 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
     );
   }
 
-  Future<void> _playCurrentVideo() async {
+  Future<void> _openVideoExternally() async {
     final photo = _currentPhoto;
-    if (photo == null || !photo.isVideo || _playingVideo) return;
-    setState(() => _playingVideo = true);
+    if (photo == null || !photo.isVideo || _openingExternalVideo) return;
+    setState(() => _openingExternalVideo = true);
     try {
       String? filePath;
       try {
@@ -202,7 +205,7 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
         const SnackBar(content: Text('未找到可用的视频播放器，请确认原视频仍存在')),
       );
     } finally {
-      if (mounted) setState(() => _playingVideo = false);
+      if (mounted) setState(() => _openingExternalVideo = false);
     }
   }
 
@@ -836,7 +839,7 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
             },
             onPlayVideo: () {
               Navigator.of(ctx).pop();
-              _playCurrentVideo();
+              setState(() => _videoAutoPlaySignal++);
             },
             onMoveVideoToFolder: () {
               Navigator.of(ctx).pop();
@@ -925,7 +928,7 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
     final photo = _currentPhoto;
     final bgOpacity = (1.0 - (_dragOffsetY / 320.0)).clamp(0.35, 1.0);
     final dragScale = (1.0 - (_dragOffsetY / 900.0)).clamp(0.84, 1.0);
-    final lockOuterGestures = _isZoomed || _pointerCount >= 2;
+    final lockOuterGestures = _isZoomed || _isVideoScrubbing || _pointerCount >= 2;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light.copyWith(
@@ -995,21 +998,37 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                                   setState(() {
                                     _currentIndex = idx;
                                     _isZoomed = false;
+                                    _isVideoScrubbing = false;
                                     _dragOffsetY = 0.0;
                                   });
                                 },
                                 itemBuilder: (context, idx) {
                                   final item = _photos[idx];
                                   if (item.isVideo) {
-                                    return _VideoPreviewSlide(
+                                    return _InlineVideoSlide(
                                       key: ValueKey(item.photoId),
                                       photo: item,
                                       durationLabel: _formatDuration(
                                         item.durationMs,
                                       ),
-                                      playing: _playingVideo &&
-                                          idx == _currentIndex,
-                                      onPlayTap: _playCurrentVideo,
+                                      isActive: idx == _currentIndex,
+                                      chromeVisible: _chromeVisible,
+                                      autoPlaySignal: idx == _currentIndex
+                                          ? _videoAutoPlaySignal
+                                          : 0,
+                                      onToggleChrome: () => setState(
+                                        () => _chromeVisible = !_chromeVisible,
+                                      ),
+                                      onScrubbingChanged: (scrubbing) {
+                                        if (idx == _currentIndex &&
+                                            _isVideoScrubbing != scrubbing) {
+                                          setState(
+                                            () => _isVideoScrubbing = scrubbing,
+                                          );
+                                        }
+                                      },
+                                      onOpenExternalFallback:
+                                          _openVideoExternally,
                                     );
                                   }
                                   return _ZoomablePhotoSlide(
@@ -1300,110 +1319,426 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
   }
 }
 
-class _VideoPreviewSlide extends StatelessWidget {
-  const _VideoPreviewSlide({
+class _InlineVideoSlide extends StatefulWidget {
+  const _InlineVideoSlide({
     super.key,
     required this.photo,
     required this.durationLabel,
-    required this.playing,
-    required this.onPlayTap,
+    required this.isActive,
+    required this.chromeVisible,
+    required this.autoPlaySignal,
+    required this.onToggleChrome,
+    required this.onScrubbingChanged,
+    required this.onOpenExternalFallback,
   });
 
   final PhotoWithClassification photo;
   final String durationLabel;
-  final bool playing;
-  final VoidCallback onPlayTap;
+  final bool isActive;
+  final bool chromeVisible;
+  final int autoPlaySignal;
+  final VoidCallback onToggleChrome;
+  final ValueChanged<bool> onScrubbingChanged;
+  final VoidCallback onOpenExternalFallback;
+
+  @override
+  State<_InlineVideoSlide> createState() => _InlineVideoSlideState();
+}
+
+class _InlineVideoSlideState extends State<_InlineVideoSlide>
+    with WidgetsBindingObserver {
+  InlineVideoController? _controller;
+  double? _scrubValueMs;
+  bool _hasStarted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didUpdateWidget(covariant _InlineVideoSlide oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isActive && !widget.isActive) {
+      _releasePlayer();
+    }
+    if (widget.isActive && widget.autoPlaySignal != oldWidget.autoPlaySignal) {
+      _startOrTogglePlay();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.detached) {
+      _controller?.pause();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _controller?.dispose();
+    _controller = null;
+    super.dispose();
+  }
+
+  void _releasePlayer() {
+    final ctrl = _controller;
+    _controller = null;
+    ctrl?.removeListener(_onControllerChanged);
+    ctrl?.dispose();
+    if (mounted) {
+      setState(() {
+        _hasStarted = false;
+        _scrubValueMs = null;
+      });
+    }
+  }
+
+  void _onControllerChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _startOrTogglePlay() async {
+    final existing = _controller;
+    if (existing != null && existing.isReady) {
+      await existing.togglePlayPause();
+      return;
+    }
+    if (existing != null && existing.isInitializing) {
+      return;
+    }
+    _releasePlayer();
+    final ctrl = InlineVideoController()..addListener(_onControllerChanged);
+    setState(() {
+      _controller = ctrl;
+      _hasStarted = true;
+    });
+
+    String? filePath;
+    if (widget.photo.contentUri.trim().isNotEmpty &&
+        !widget.photo.contentUri.trim().startsWith('content://')) {
+      filePath = widget.photo.contentUri.trim();
+    }
+    final hasNumericMediaId =
+        int.tryParse(widget.photo.mediaStoreId.trim()) != null;
+    if (!hasNumericMediaId && (filePath == null || filePath.isEmpty)) {
+      try {
+        final asset = await AssetEntity.fromId(widget.photo.mediaStoreId);
+        final file = await asset?.file;
+        if (file != null && file.path.trim().isNotEmpty) {
+          filePath = file.path.trim();
+        }
+      } catch (_) {}
+    }
+    if (!mounted || _controller != ctrl) return;
+
+    final fallbackRatio = (widget.photo.width > 0 && widget.photo.height > 0)
+        ? widget.photo.width / widget.photo.height
+        : 16 / 9;
+    await ctrl.initialize(
+      mediaStoreId: widget.photo.mediaStoreId,
+      filePath: filePath,
+      fallbackAspectRatio: fallbackRatio,
+      fallbackDurationMs: widget.photo.durationMs,
+      autoPlay: true,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    final ctrl = _controller;
+    final isReady = ctrl != null && ctrl.isReady && ctrl.textureId != null;
+    final isInitializing = ctrl != null && ctrl.isInitializing;
+    final isPlaying = ctrl?.isPlaying ?? false;
+    final isCompleted = ctrl?.isCompleted ?? false;
+    final isMuted = ctrl?.isMuted ?? false;
+    final errorMessage = ctrl?.errorMessage;
+    final durationMs = (ctrl != null && ctrl.durationMs > 0)
+        ? ctrl.durationMs
+        : widget.photo.durationMs;
+    final posMs = _scrubValueMs?.round() ?? (ctrl?.positionMs ?? 0);
+    final safeMaxMs = durationMs > 0 ? durationMs.toDouble() : 1.0;
+    final sliderValue = posMs.toDouble().clamp(0.0, safeMaxMs);
+
     return Stack(
       fit: StackFit.expand,
       children: [
-        Center(
-          child: Hero(
-            tag: 'photo_${photo.photoId}',
-            child: AssetThumbnail(
-              mediaStoreId: photo.mediaStoreId,
-              size: 1080,
-              fit: BoxFit.contain,
-              fullResolution: false,
-            ),
+        // 画面主体：起播就绪后显示原生 Texture 视频帧，否则展示高清封面
+        GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onTap: isReady ? widget.onToggleChrome : null,
+          child: Center(
+            child: isReady
+                ? AspectRatio(
+                    aspectRatio: ctrl.aspectRatio > 0 ? ctrl.aspectRatio : 16 / 9,
+                    child: Texture(textureId: ctrl.textureId!),
+                  )
+                : Hero(
+                    tag: 'photo_${widget.photo.photoId}',
+                    child: AssetThumbnail(
+                      mediaStoreId: widget.photo.mediaStoreId,
+                      size: 1080,
+                      fit: BoxFit.contain,
+                      fullResolution: false,
+                    ),
+                  ),
           ),
         ),
-        Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Semantics(
-                button: true,
-                label: '播放视频',
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: InkWell(
-                    customBorder: const CircleBorder(),
-                    onTap: playing ? null : onPlayTap,
-                    child: LiquidGlassSurface(
-                      borderRadius: BorderRadius.circular(999),
-                      blurSigma: 14,
-                      padding: const EdgeInsets.all(18),
-                      child: playing
-                          ? const SizedBox(
-                              width: 34,
-                              height: 34,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2.6,
-                                color: Colors.white,
+
+        // 居中播放 / 加载 / 重播 / 错误提示
+        if (!_hasStarted || isInitializing || isCompleted || !isPlaying || errorMessage != null)
+          Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (errorMessage != null)
+                  Container(
+                    margin: const EdgeInsets.symmetric(horizontal: 28),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.72),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.18),
+                      ),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          errorMessage,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: _startOrTogglePlay,
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Colors.white,
+                                side: const BorderSide(color: Colors.white54),
                               ),
-                            )
-                          : const Icon(
-                              Icons.play_arrow_rounded,
-                              size: 40,
-                              color: Colors.white,
+                              icon: const Icon(Icons.refresh_rounded, size: 16),
+                              label: const Text('重试'),
                             ),
+                            FilledButton.icon(
+                              onPressed: widget.onOpenExternalFallback,
+                              icon: const Icon(
+                                Icons.open_in_new_rounded,
+                                size: 16,
+                              ),
+                              label: const Text('外部打开'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  )
+                else if (widget.chromeVisible || !_hasStarted || isInitializing || isCompleted) ...[
+                  Semantics(
+                    button: true,
+                    label: isCompleted ? '重播视频' : (isPlaying ? '暂停视频' : '播放视频'),
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: isInitializing ? null : _startOrTogglePlay,
+                        child: LiquidGlassSurface(
+                          borderRadius: BorderRadius.circular(999),
+                          blurSigma: 14,
+                          padding: const EdgeInsets.all(18),
+                          child: isInitializing
+                              ? const SizedBox(
+                                  width: 34,
+                                  height: 34,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.6,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : Icon(
+                                  isCompleted
+                                      ? Icons.replay_rounded
+                                      : (isPlaying
+                                          ? Icons.pause_rounded
+                                          : Icons.play_arrow_rounded),
+                                  size: 40,
+                                  color: Colors.white,
+                                ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (!_hasStarted && widget.photo.durationMs > 0) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.56),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.24),
+                          width: 0.8,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.videocam_rounded,
+                            size: 13,
+                            color: Colors.white,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            widget.durationLabel,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ],
+            ),
+          ),
+
+        // 内嵌播放控制条（悬浮于底部操作栏上方，随 chromeVisible 显隐）
+        if (isReady)
+          AnimatedPositioned(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            left: 16,
+            right: 16,
+            bottom: widget.chromeVisible ? 96 : -96,
+            child: SafeArea(
+              top: false,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 520),
+                  child: LiquidGlassSurface(
+                    borderRadius: BorderRadius.circular(20),
+                    blurSigma: 14,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    child: Row(
+                      children: [
+                        IconButton(
+                          tooltip: isCompleted
+                              ? '重播'
+                              : (isPlaying ? '暂停' : '播放'),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: _startOrTogglePlay,
+                          icon: Icon(
+                            isCompleted
+                                ? Icons.replay_rounded
+                                : (isPlaying
+                                    ? Icons.pause_rounded
+                                    : Icons.play_arrow_rounded),
+                            color: Colors.white,
+                            size: 22,
+                          ),
+                        ),
+                        Text(
+                          _PhotoDetailPageState._formatDuration(posMs),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        Expanded(
+                          child: SliderTheme(
+                            data: SliderTheme.of(context).copyWith(
+                              trackHeight: 2.5,
+                              thumbShape: const RoundSliderThumbShape(
+                                enabledThumbRadius: 6,
+                              ),
+                              overlayShape: const RoundSliderOverlayShape(
+                                overlayRadius: 12,
+                              ),
+                              activeTrackColor: Colors.white,
+                              inactiveTrackColor:
+                                  Colors.white.withValues(alpha: 0.30),
+                              thumbColor: Colors.white,
+                            ),
+                            child: Slider(
+                              value: sliderValue,
+                              min: 0.0,
+                              max: safeMaxMs,
+                              onChangeStart: (_) {
+                                widget.onScrubbingChanged(true);
+                              },
+                              onChanged: (v) {
+                                setState(() => _scrubValueMs = v);
+                              },
+                              onChangeEnd: (v) {
+                                widget.onScrubbingChanged(false);
+                                setState(() => _scrubValueMs = null);
+                                ctrl.seekTo(v.round());
+                              },
+                            ),
+                          ),
+                        ),
+                        Text(
+                          _PhotoDetailPageState._formatDuration(durationMs),
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.8),
+                            fontSize: 11,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: isMuted ? '取消静音' : '静音',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: ctrl.toggleMute,
+                          icon: Icon(
+                            isMuted
+                                ? Icons.volume_off_rounded
+                                : Icons.volume_up_rounded,
+                            color: Colors.white,
+                            size: 19,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: '使用外部播放器打开',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: widget.onOpenExternalFallback,
+                          icon: Icon(
+                            Icons.open_in_new_rounded,
+                            color: Colors.white.withValues(alpha: 0.88),
+                            size: 17,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
               ),
-              if (photo.durationMs > 0) ...[
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.56),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.24),
-                      width: 0.8,
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.videocam_rounded,
-                        size: 13,
-                        color: Colors.white,
-                      ),
-                      const SizedBox(width: 5),
-                      Text(
-                        durationLabel,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          fontFeatures: [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ],
+            ),
           ),
-        ),
       ],
     );
   }
