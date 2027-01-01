@@ -22,6 +22,135 @@ abstract final class PromptBuilder {
   static final RegExp _hexOnlyPattern = RegExp(r'^[0-9a-f]+$', caseSensitive: false);
   static final RegExp _stripSeparatorPattern = RegExp(r'[\s_\-]+');
   static final RegExp _meaningfulCharPattern = RegExp(r'[\p{L}\p{N}]', unicode: true);
+  static final RegExp _cjkOrKanaHangulPattern =
+      RegExp(r'[\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF]');
+  static final RegExp _nonDecorativeKeywordPattern = RegExp(
+    r'(?:https?://|www\.|invoice|order|total|price|receipt|error|exception|flutter|dart|￥|\$|€)',
+    caseSensitive: false,
+  );
+  static final RegExp _animeOrCharacterCuePattern = RegExp(
+    r'(?:二次元|动漫|插画|立绘|头像|表情|角色|人物|少女|女孩|少年|猫娘|龙娘|狐娘|兔娘|虚拟|主播|q版|二创|贺图|同人|形象|oc)',
+    caseSensitive: false,
+  );
+
+  /// 判断一段 OCR 文本是否极可能为背景艺术字、标题装饰字或画师水印（低权重外文短串）。
+  static bool isLikelyDecorativeOcr(String normalizedOcr) {
+    final trimmed = normalizedOcr.trim();
+    if (trimmed.isEmpty) return false;
+    if (_cjkOrKanaHangulPattern.hasMatch(trimmed)) return false;
+    if (_nonDecorativeKeywordPattern.hasMatch(trimmed)) return false;
+    final compactLen = trimmed.replaceAll(RegExp(r'\s+'), '').runes.length;
+    if (trimmed.startsWith('@') && compactLen <= 32) return true;
+    final words =
+        trimmed.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).length;
+    return words <= 3 && compactLen <= 28;
+  }
+
+  /// 计算常驻角色词典的定向拼贴参考图复判计划（最多返回 2 个最相关角色 ID）。
+  /// 仅针对配有 1~4 张参考样图的角色，严控高密度文字图与无关风景/文档图不误触发。
+  static ({bool shouldVerify, String reason, List<String> characterIds})
+      planCharacterReferenceVerification({
+    required ParsedAiClassification parsed,
+    required List<CategoryRuleModel> enabledRules,
+    required List<CharacterProfile> characterGlossary,
+    required int ocrCompactLength,
+    double maxVerifyConfidence =
+        AppDefaults.defaultReferenceVerifySkipThreshold,
+  }) {
+    if (ocrCompactLength >= maxRefVerifyOcrCompactChars) {
+      return (shouldVerify: false, reason: '', characterIds: const []);
+    }
+    final charsWithRefs = characterGlossary
+        .where((c) => c.name.trim().isNotEmpty && c.referenceImages.isNotEmpty)
+        .toList(growable: false);
+    if (charsWithRefs.isEmpty) {
+      return (shouldVerify: false, reason: '', characterIds: const []);
+    }
+
+    final activeRules = enabledRules
+        .where((r) => r.enabled && !r.isSystem)
+        .toList(growable: false);
+    final ruleMap = {for (final r in activeRules) r.id: r};
+    final selectedRule = ruleMap[parsed.categoryId];
+    final combinedText = [
+      parsed.suggestedName,
+      parsed.reason,
+      ...parsed.tags,
+      if (selectedRule != null) selectedRule.name,
+    ].join(' ');
+    final lowerCombined = combinedText.toLowerCase();
+
+    // 1. 首轮已提及某带样图角色名，但置信度低于上限或分类与该角色优先归属不一致 -> 核实。
+    final mentionedIds = <String>[];
+    for (final c in charsWithRefs) {
+      final name = c.name.trim().toLowerCase();
+      if (name.isEmpty || !lowerCombined.contains(name)) continue;
+      final preferredId = c.preferredCategoryId.trim();
+      final categoryMismatch = preferredId.isNotEmpty &&
+          ruleMap.containsKey(preferredId) &&
+          parsed.categoryId != preferredId;
+      if (parsed.confidence < maxVerifyConfidence || categoryMismatch) {
+        mentionedIds.add(c.id);
+      }
+    }
+    if (mentionedIds.isNotEmpty) {
+      return (
+        shouldVerify: true,
+        reason: 'character_mention_verify',
+        characterIds: mentionedIds.take(2).toList(growable: false),
+      );
+    }
+
+    // 2. 首轮未命名该角色，但落入待归类，或排在角色优先归属分类之后的低优先级通用大类。
+    if (parsed.categoryId == SystemCategories.uncategorized) {
+      return (
+        shouldVerify: true,
+        reason: 'uncategorized_character_recall',
+        characterIds:
+            charsWithRefs.take(2).map((c) => c.id).toList(growable: false),
+      );
+    }
+
+    if (selectedRule != null) {
+      final higherPriorityChars = <CharacterProfile>[];
+      for (final c in charsWithRefs) {
+        final preferredRule = ruleMap[c.preferredCategoryId.trim()];
+        if (preferredRule != null &&
+            preferredRule.priority < selectedRule.priority) {
+          higherPriorityChars.add(c);
+        }
+      }
+      if (higherPriorityChars.isNotEmpty) {
+        return (
+          shouldVerify: true,
+          reason: 'higher_priority_character_recall',
+          characterIds: higherPriorityChars
+              .take(2)
+              .map((c) => c.id)
+              .toList(growable: false),
+        );
+      }
+    }
+
+    // 3. 置信度低于上限且具备角色/二次元视觉线索 -> 定向召回最多 2 个候选角色。
+    if (parsed.confidence < maxVerifyConfidence &&
+        _animeOrCharacterCuePattern.hasMatch(combinedText)) {
+      final prioritized = List<CharacterProfile>.from(charsWithRefs)
+        ..sort((a, b) {
+          final aMatch = a.preferredCategoryId.trim() == parsed.categoryId ? 0 : 1;
+          final bMatch = b.preferredCategoryId.trim() == parsed.categoryId ? 0 : 1;
+          return aMatch.compareTo(bMatch);
+        });
+      return (
+        shouldVerify: true,
+        reason: 'character_low_conf_recall',
+        characterIds:
+            prioritized.take(2).map((c) => c.id).toList(growable: false),
+      );
+    }
+
+    return (shouldVerify: false, reason: '', characterIds: const []);
+  }
 
   /// 为启用的自定义规则分配稳定短码（`r1`, `r2`, ...），避免模型抄错 36 位 UUID。
   static ({Map<String, String> idToAlias, Map<String, String> aliasToId})
@@ -197,6 +326,8 @@ abstract final class PromptBuilder {
                 'name': c.name.trim(),
                 'work': c.work.trim(),
                 'traits': c.traits.trim(),
+                'flexible_traits': c.flexibleTraits.trim(),
+                'reference_image_count': c.referenceImages.length,
                 'preferred_category_id': c.preferredCategoryId.trim(),
               },
             )
@@ -235,9 +366,10 @@ abstract final class PromptBuilder {
       ..writeln('   - 0.72~0.88：较匹配，但存在换装/不同画风/多主体/主体裁切或轻微跨类相似；')
       ..writeln('   - 0.50~0.71：存在明显跨类重叠（例如与前置特化角色类画风一致但未百分百确认）、边界模糊，必须设置 has_rule_overlap=true 并填写 secondary_category_id 与 runner_up_confidence；')
       ..writeln('   - 0.00~0.49：难以判定，返回 "${SystemCategories.uncategorized}"。')
-      ..writeln('6. suggested_name 为 4~14 字简洁有意义的中文标题，不含日期、序号或文件扩展名。遇动漫、游戏、虚拟主播等角色时，优先结合显著身份特征（发色、瞳色、光环、发饰、标志配饰）与 OCR/文件名线索识别具体角色名与作品简称，或采用规则/词典中指定的专属角色称呼；无法确信时客观描述外貌与动作，严禁臆造不存在的角色名或张冠李戴。')
-      ..writeln('7. tags 为 2~5 个简短中文检索关键词（如有确信角色名或作品名请一并纳入）。')
-      ..writeln('8. 严格输出单个 JSON 对象，reason 字段放在 confidence 之前，禁止输出 Markdown 代码块或任何额外解释：')
+      ..writeln('6. suggested_name 为 4~14 字简洁有意义的中文标题，不含日期、序号或文件扩展名。遇动漫、游戏、虚拟主播等角色时，优先结合显著身份特征（发色、瞳色、光环、发饰、标志配饰）与可靠线索识别具体角色名与作品简称，或采用规则/词典中指定的专属角色称呼；无法确信时客观描述外貌与动作，严禁臆造不存在的角色名或张冠李戴。')
+      ..writeln('7. 反装饰字劫持原则：对二次元/动漫/插画角色图，画面中孤立的陌生英文/拉丁艺术字、背景排版词或画师水印（如单行英文大字）极可能是装饰字，严禁仅因出现此类陌生外文就否定词典或视觉角色特征；角色判定以核心视觉特征为第一依据，仅当 OCR 明确命中已知角色名或作品名时才作佐证。')
+      ..writeln('8. tags 为 2~5 个简短中文检索关键词（如有确信角色名或作品名请一并纳入）。')
+      ..writeln('9. 严格输出单个 JSON 对象，reason 字段放在 confidence 之前，禁止输出 Markdown 代码块或任何额外解释：')
       ..writeln('{"category_id":"r1","reason":"一句话说明归类依据与潜在歧义","confidence":0.78,"has_rule_overlap":false,"runner_up_confidence":0.12,"secondary_category_id":null,"suggested_name":"标题","tags":["词1","词2","词3"]}')
       ..writeln()
       ..writeln('自定义分类规则（按 priority 升序）：');
@@ -263,12 +395,13 @@ abstract final class PromptBuilder {
       final activeById = {for (final r in active) r.id: r};
       buffer
         ..writeln()
-        ..writeln('常驻角色参考词典（命名与优先归类辅助）：')
-        ..writeln('- 判定是否匹配词典角色时，仅对比发色/发型/瞳色（含异色瞳）/耳型/角/光环/标志发饰/面部印记等永久或半永久核心身份特征；严禁因表情（笑脸/哭泣/生气等）、瞬时姿势、服装、背景或画风相似就套用词典角色。')
-        ..writeln('- 仅当核心特征高度吻合时优先使用对应角色名命名与打标，严禁牵强套用；若条目指定了「优先归属分类」，命中该角色时请直接优先归入对应分类；若作品为空或为「未知」，标题只写角色名，不要带「未知」字样。');
+        ..writeln('常驻角色参考词典（分层容错命名与优先归类）：')
+        ..writeln('- 判定是否匹配词典角色时，优先对比【核心强骨架】中的永久或半永久身份特征（发色/发型/瞳色/耳型/角/光环/标志性轮廓）；严禁仅因表情（笑脸/哭泣/生气等）、瞬时姿势、服装、背景或画风相似就套用无关角色。')
+        ..writeln('- 二创与多形态容错：只要同时命中某角色的【核心强骨架】组合特征，即使遇到少女/Q版画风简化、换装，或【允许浮动】中提到的细节变化（如瞳色冷暖偏移、小发饰省略），仍应优先认出该角色（可适度将 confidence 调低至 0.72~0.85 而非保守拒判）。若条目指定了「优先归属分类」，命中该角色时请直接优先归入对应分类；若作品为空或为「未知」，标题只写角色名，不要带「未知」字样。');
       for (final c in validCharacters) {
         final work = c.work.trim();
         final traits = c.traits.trim();
+        final flexible = c.flexibleTraits.trim();
         final showWork = work.isNotEmpty && work != '未知';
         final boundRule = activeById[c.preferredCategoryId.trim()];
         final boundShortId = boundRule != null
@@ -278,7 +411,9 @@ abstract final class PromptBuilder {
           '- 角色="${c.name.trim()}"'
           '${showWork ? ' | 作品="$work"' : ''}'
           '${boundRule != null ? ' | 优先归属分类="$boundShortId（${boundRule.name}）"' : ''}'
-          '${traits.isNotEmpty ? ' | 核心外貌="$traits"' : ''}',
+          '${traits.isNotEmpty ? ' | 核心强骨架="$traits"' : ''}'
+          '${flexible.isNotEmpty ? ' | 允许浮动="$flexible"' : ''}'
+          '${c.referenceImages.isNotEmpty ? ' | 含角色样图=是' : ''}',
         );
       }
     }
@@ -316,7 +451,13 @@ abstract final class PromptBuilder {
     }
 
     if (ocrSummary.isNotEmpty) {
-      buffer.writeln('- ocr_summary: $ocrSummary');
+      if (isLikelyDecorativeOcr(ocrSummary)) {
+        buffer.writeln(
+          '- ocr_decorative_hint (低权重，极可能是背景艺术字/标题装饰字或画师水印，角色归属判定请忽略此字、以核心视觉特征为准): $ocrSummary',
+        );
+      } else {
+        buffer.writeln('- ocr_summary: $ocrSummary');
+      }
     } else {
       buffer.writeln('- ocr_summary: （无明显文字）');
     }

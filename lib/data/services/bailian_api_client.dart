@@ -319,6 +319,7 @@ class BailianApiClient {
         String name,
         String work,
         String traits,
+        String flexibleTraits,
         int promptTokens,
         int completionTokens,
         String modelName,
@@ -335,12 +336,12 @@ class BailianApiClient {
       throw BailianApiException('请先选择至少 1 张角色参考图');
     }
     final trimmedModel = model.trim();
-    final selectedImages = imageBytesList.take(3).toList(growable: false);
+    final selectedImages = imageBytesList.take(4).toList(growable: false);
     final hintClause = (hintName != null && hintName.trim().isNotEmpty)
         ? '参考线索（当前图片标题，仅作辅助，可能不准确）：${hintName.trim()}。\n'
         : '';
     final multiHint = selectedImages.length > 1
-        ? '以上共 ${selectedImages.length} 张均为同一角色的参考图，请交叉比对提炼多图共同保持不变的核心外貌特征，自动剔除不同图中变化的服装、配饰、表情、姿势与背景。\n'
+        ? '以上共 ${selectedImages.length} 张均为同一角色的参考图，请交叉比对提炼多图共同保持不变的核心强骨架特征，并将不同图之间变化的瞳色偏移、配饰增减、形态差异总结到 flexible_traits。\n'
         : '';
 
     final userContent = <Map<String, dynamic>>[
@@ -354,13 +355,14 @@ class BailianApiClient {
       {
         'type': 'text',
         'text': '$hintClause$multiHint请识别图中主要角色并输出严格 JSON：\n'
-            '{"name":"角色名（不确定可留空）","work":"作品简称（若无法确定或疑似原创OC/二创，请明确填写\\"未知\\"）","traits":"40~100字核心外貌特征"}\n'
+            '{"name":"角色名（不确定可留空）","work":"作品简称（若无法确定或疑似原创OC/二创，请明确填写\\"未知\\"）","traits":"35~90字核心强骨架特征","flexible_traits":"20~60字常见形态与允许浮动项"}\n'
             '要求：\n'
             '1. name 仅在确信时填具体角色名，不要编造；\n'
             '2. work 不确定时必须明确写"未知"；\n'
-            '3. traits 仅提炼跨表情、跨姿势、跨换装仍永久/半永久稳定的核心身份特征（发色与渐变、发型、瞳色/异色瞳/瞳纹、兽耳/角/光环/尾型、固定发饰或面部印记）；\n'
-            '4. 严禁写入任何表情与情绪（如笑脸、微笑、哭泣、脸红、眨眼、生气、张嘴等）、瞬时动作姿势（如举手、持物、比耶等）、日常服装款式与背景光线；\n'
-            '5. 禁止输出 Markdown 代码块或任何额外解释。',
+            '3. traits 仅提炼跨表情、跨姿势、跨换装、跨正比/Q版仍永久稳定的核心强骨架特征（主发色与渐变、核心发型轮廓、兽耳/角/光环/尾型、标志发饰或面部印记）；\n'
+            '4. flexible_traits 总结二创或不同画风下容易浮动的次要项（如“含少女/Q版/换装变体，瞳色可随画风偏暖冷、流苏/发夹等小配饰可能省略，服饰与背景可变”）；\n'
+            '5. traits 与 flexible_traits 均严禁写入任何具体表情情绪（笑脸、哭泣、脸红等）或瞬时动作姿势；\n'
+            '6. 禁止输出 Markdown 代码块或任何额外解释。',
       },
     ];
 
@@ -391,6 +393,7 @@ class BailianApiClient {
     String name = '';
     String work = '未知';
     String traits = '';
+    String flexibleTraits = '';
     try {
       var trimmed = result.content.trim();
       if (trimmed.startsWith('```')) {
@@ -408,6 +411,7 @@ class BailianApiClient {
           final rawWork = (decoded['work']?.toString() ?? '').trim();
           work = rawWork.isEmpty ? '未知' : rawWork;
           traits = (decoded['traits']?.toString() ?? '').trim();
+          flexibleTraits = (decoded['flexible_traits']?.toString() ?? '').trim();
         }
       }
     } catch (_) {
@@ -418,6 +422,7 @@ class BailianApiClient {
       name: name,
       work: work,
       traits: traits,
+      flexibleTraits: flexibleTraits,
       promptTokens: result.promptTokens,
       completionTokens: result.completionTokens,
       modelName: result.modelName,
@@ -431,6 +436,7 @@ class BailianApiClient {
         String name,
         String work,
         String traits,
+        String flexibleTraits,
         int promptTokens,
         int completionTokens,
         String modelName,
@@ -453,7 +459,7 @@ class BailianApiClient {
     );
   }
 
-  /// 双向参考样图复判：携带首轮初判摘要与反确认偏误护栏，对比候选分类样图做出终审判定（M2）。
+  /// 双向参考样图复判：支持规则参考样图与角色多态拼贴参考图合并单次调用（省流降延迟）。
   Future<AiCompletionResult> verifyWithReferenceImages({
     required String baseUrl,
     required String apiKey,
@@ -463,6 +469,13 @@ class BailianApiClient {
     required Uint8List targetImageBytes,
     required List<({String categoryId, String categoryName, List<Uint8List> images})>
         candidates,
+    List<({
+      String characterName,
+      String work,
+      String preferredCategoryAlias,
+      Uint8List sheetImage,
+      int sourceImageCount,
+    })> characterCandidates = const [],
     String? primarySummary,
     CancelToken? cancelToken,
   }) async {
@@ -489,12 +502,34 @@ class BailianApiClient {
         });
       }
     }
+    for (final charCandidate in characterCandidates) {
+      final workLabel = charCandidate.work.trim().isNotEmpty &&
+              charCandidate.work.trim() != '未知'
+          ? '（作品：${charCandidate.work.trim()}）'
+          : '';
+      final catHint = charCandidate.preferredCategoryAlias.trim().isNotEmpty
+          ? '，命中时优先归属分类 id="${charCandidate.preferredCategoryAlias.trim()}"'
+          : '';
+      final sheetDesc = charCandidate.sourceImageCount > 1
+          ? '（由 ${charCandidate.sourceImageCount} 张同一角色不同形态拼贴而成，每格代表该角色的少女/Q版/换装等变体）'
+          : '';
+      userContent.add({
+        'type': 'text',
+        'text': '候选词典角色「${charCandidate.characterName}」$workLabel参考图如下$sheetDesc$catHint：',
+      });
+      userContent.add({
+        'type': 'image_url',
+        'image_url': {
+          'url': 'data:image/jpeg;base64,${base64Encode(charCandidate.sheetImage)}',
+        },
+      });
+    }
     userContent.add({
       'type': 'text',
-      'text': '待分类的目标图片如下。请注意：目标图很可能并不属于上述参考样图分类，严禁因提供了参考样图就牵强附会！\n'
-          '1. 只有逐项核对核心身份不变特征（发色渐变、瞳色/异色瞳、耳型/角/光环、标志装饰）高度一致、确属同一角色时，才判定为该参考样图分类；同一分类若含多个不同角色，须严格区分各角色特征，切勿张冠李戴；\n'
-          '2. 若首轮已准确辨认出其他公域动漫/游戏角色（如《蔚蓝档案》《绝区零》等）或存在明显核心特征冲突，严禁改判为参考样图分类，必须保留或改判其他更合适的分类，并沿用或优化首轮准确的角色命名；\n'
-          '3. 严格输出与系统规则一致的短 category_id（如 r1、r2 或 "uncategorized"），在 reason 中明确写出与参考样图逐项对比的相同点与冲突点。',
+      'text': '待分类的目标图片如下。请注意：目标图很可能并不属于上述参考样图分类或角色，严禁因提供了参考图就牵强附会！\n'
+          '1. 逐项核对核心强骨架特征（发色渐变、发型轮廓、耳型/角/光环、标志装饰）。若与某角色多态拼图中任意一格的核心骨架特征匹配，即使二创简化（Q版/省去小流苏/瞳色冷暖偏移）、换装或画面含陌生英文装饰字（如背景艺术字），仍应认出该角色并在标题/tags 写入其名字；\n'
+          '2. 严禁因画面存在孤立英文/拉丁艺术字或画师水印就否定视觉特征匹配的词典角色；但若核心骨架明显冲突，或首轮已准确辨认出其他公域动漫/游戏角色（如《蔚蓝档案》《绝区零》等），严禁改判为参考样图分类或套用无关词典角色；\n'
+          '3. 严格输出与系统规则一致的短 category_id（如 r1、r2 或 "uncategorized"），在 reason 中明确写出与参考图逐项对比的相同点与冲突点。',
     });
     userContent.add({
       'type': 'image_url',

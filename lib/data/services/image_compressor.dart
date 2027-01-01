@@ -68,6 +68,27 @@ class ImageCompressor {
     return result;
   }
 
+  /// 将 1~4 张参考样图合成为 **1 张** 单图拼贴（Contact Sheet）：
+  /// - 0 张返回 `null`；1 张直接返回原图字节；
+  /// - 2 张排 2×1，3~4 张排 2×2，仅花 1 张图的视觉 Token 覆盖多种形态。
+  Future<Uint8List?> composeSingleContactSheet(
+    List<Uint8List> rawImages, {
+    int cellSize = 384,
+  }) async {
+    if (rawImages.isEmpty) return null;
+    if (rawImages.length == 1) return rawImages.first;
+    final clipped = rawImages.take(4).toList(growable: false);
+    try {
+      final sheet = await _renderGridSheet(clipped, cellSize: cellSize);
+      if (sheet != null && sheet.isNotEmpty) {
+        return sheet;
+      }
+    } catch (_) {
+      // 平台解码不可用时回退首图，保障主流程不中断。
+    }
+    return clipped.first;
+  }
+
   /// 将 5~9 张参考样图合成为 1~2 张清晰多宫格拼图（最多 4 张/拼图，单格 384px），
   /// 使复判模型单次即可完整对比同一分类下的多位角色/多角度样图，同时节省 Token。
   /// 当输入 ≤ 4 张或平台解码不可用时，直接返回原始样图列表。

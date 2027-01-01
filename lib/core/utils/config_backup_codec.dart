@@ -259,9 +259,17 @@ abstract final class ConfigBackupCodec {
         .map((r) => r.toJson())
         .toList(growable: false);
 
-    final safeGlossary = settings.characterGlossary
-        .map((c) => c.toJson())
-        .toList(growable: false);
+    final safeGlossary = settings.characterGlossary.map((c) {
+      final json = c.toJson(includeLocalPaths: false);
+      final refNames = c.referenceImages
+          .map(extractFileNameOnly)
+          .where((e) => e.isNotEmpty)
+          .toList(growable: false);
+      if (refNames.isNotEmpty) {
+        json['reference_image_names'] = refNames;
+      }
+      return json;
+    }).toList(growable: false);
 
     final safeKeywords = settings.customSensitiveKeywords
         .map((e) => e.trim())
@@ -607,7 +615,11 @@ abstract final class ConfigBackupCodec {
     var updatedChars = 0;
     var skippedChars = 0;
 
-    CharacterProfile remapCharacter(CharacterProfile src, {String? keepId}) {
+    CharacterProfile remapCharacter(
+      CharacterProfile src, {
+      String? keepId,
+      List<String>? keepReferenceImages,
+    }) {
       final mappedCatId = src.preferredCategoryId.trim().isEmpty
           ? ''
           : (remappedRuleId[src.preferredCategoryId.trim()] ??
@@ -615,6 +627,7 @@ abstract final class ConfigBackupCodec {
       return src.copyWith(
         id: keepId ?? src.id,
         preferredCategoryId: mappedCatId,
+        referenceImages: keepReferenceImages ?? const [],
       );
     }
 
@@ -638,8 +651,11 @@ abstract final class ConfigBackupCodec {
             continue;
           }
           final existingItem = mergedGlossary[existingIdx];
-          mergedGlossary[existingIdx] =
-              remapCharacter(incoming, keepId: existingItem.id);
+          mergedGlossary[existingIdx] = remapCharacter(
+            incoming,
+            keepId: existingItem.id,
+            keepReferenceImages: existingItem.referenceImages,
+          );
           updatedChars++;
         } else {
           indexByKey[key] = mergedGlossary.length;

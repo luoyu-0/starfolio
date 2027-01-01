@@ -1,9 +1,15 @@
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../app/providers.dart';
+import '../../core/constants/system_categories.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/models/domain_models.dart';
 import '../pipeline/classification_pipeline.dart';
@@ -199,6 +205,29 @@ class _CharacterGlossarySheet extends ConsumerWidget {
                                                   ),
                                                 ),
                                               ),
+                                            if (item.referenceImages.isNotEmpty)
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 7,
+                                                  vertical: 2,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: scheme
+                                                      .secondaryContainer,
+                                                  borderRadius:
+                                                      BorderRadius.circular(6),
+                                                ),
+                                                child: Text(
+                                                  '${item.referenceImages.length} 张样图',
+                                                  style: TextStyle(
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: scheme
+                                                        .onSecondaryContainer,
+                                                  ),
+                                                ),
+                                              ),
                                           ],
                                         ),
                                         if (item.traits.trim().isNotEmpty) ...[
@@ -213,6 +242,23 @@ class _CharacterGlossarySheet extends ConsumerWidget {
                                                 ?.copyWith(
                                                   color:
                                                       scheme.onSurfaceVariant,
+                                                ),
+                                          ),
+                                        ],
+                                        if (item.flexibleTraits
+                                            .trim()
+                                            .isNotEmpty) ...[
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            '允许浮动：${item.flexibleTraits.trim()}',
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: Theme.of(ctx)
+                                                .textTheme
+                                                .labelSmall
+                                                ?.copyWith(
+                                                  color: scheme.onSurfaceVariant
+                                                      .withValues(alpha: 0.8),
                                                 ),
                                           ),
                                         ],
@@ -235,9 +281,12 @@ class _CharacterGlossarySheet extends ConsumerWidget {
                                   IconButton(
                                     tooltip: '删除',
                                     visualDensity: VisualDensity.compact,
-                                    onPressed: () => ref
-                                        .read(settingsProvider.notifier)
-                                        .deleteCharacterProfile(item.id),
+                                    onPressed: () =>
+                                        _deleteCharacterWithCleanup(
+                                      ref,
+                                      item,
+                                      glossary,
+                                    ),
                                     icon: Icon(
                                       Icons.delete_outline_rounded,
                                       size: 18,
@@ -256,6 +305,30 @@ class _CharacterGlossarySheet extends ConsumerWidget {
         ),
       ),
     );
+  }
+  Future<void> _deleteCharacterWithCleanup(
+    WidgetRef ref,
+    CharacterProfile target,
+    List<CharacterProfile> allProfiles,
+  ) async {
+    await ref.read(settingsProvider.notifier).deleteCharacterProfile(target.id);
+    if (target.referenceImages.isEmpty) return;
+    final stillUsed = <String>{
+      for (final p in allProfiles)
+        if (p.id != target.id) ...p.referenceImages,
+    };
+    for (final imgPath in target.referenceImages) {
+      if (stillUsed.contains(imgPath)) continue;
+      if (!imgPath.contains('character_reference_images')) continue;
+      try {
+        final f = File(imgPath);
+        if (await f.exists()) {
+          await f.delete();
+        }
+      } catch (_) {
+        // 清理失败不阻断删除操作。
+      }
+    }
   }
 }
 
@@ -281,6 +354,8 @@ class _CharacterProfileEditorDialogState
   late final TextEditingController _nameCtrl;
   late final TextEditingController _workCtrl;
   late final TextEditingController _traitsCtrl;
+  late final TextEditingController _flexibleTraitsCtrl;
+  late List<String> _referenceImages;
   late String _preferredCategoryId;
 
   bool _extracting = false;
@@ -294,6 +369,11 @@ class _CharacterProfileEditorDialogState
     _nameCtrl = TextEditingController(text: e?.name ?? '');
     _workCtrl = TextEditingController(text: e?.work ?? '');
     _traitsCtrl = TextEditingController(text: e?.traits ?? '');
+    _flexibleTraitsCtrl = TextEditingController(text: e?.flexibleTraits ?? '');
+    _referenceImages = List<String>.from(
+      e?.referenceImages.take(AppDefaults.maxReferenceImagesPerCharacter) ??
+          const [],
+    );
     _preferredCategoryId = e?.preferredCategoryId.trim() ?? '';
 
     if (e == null && widget.initialAsset != null) {
@@ -302,6 +382,7 @@ class _CharacterProfileEditorDialogState
           _extractFromAssets(
             [widget.initialAsset!],
             hintName: widget.initialHintName,
+            attachToRefs: true,
           );
         }
       });
@@ -313,22 +394,99 @@ class _CharacterProfileEditorDialogState
     _nameCtrl.dispose();
     _workCtrl.dispose();
     _traitsCtrl.dispose();
+    _flexibleTraitsCtrl.dispose();
     super.dispose();
+  }
+
+  Future<List<String>> _copyAssetsToCharacterRefDir(
+    List<AssetEntity> assets,
+  ) async {
+    final remaining =
+        AppDefaults.maxReferenceImagesPerCharacter - _referenceImages.length;
+    if (remaining <= 0) return const [];
+    final appDir = await getApplicationDocumentsDirectory();
+    final refDir = Directory(p.join(appDir.path, 'character_reference_images'));
+    if (!refDir.existsSync()) {
+      await refDir.create(recursive: true);
+    }
+
+    final existingHashes = <String>{};
+    for (final existingPath in _referenceImages) {
+      final f = File(existingPath);
+      if (!f.existsSync()) continue;
+      try {
+        final digest = sha256.convert(await f.readAsBytes());
+        existingHashes.add(digest.toString());
+      } catch (_) {
+        // 单文件读取失败跳过哈希去重。
+      }
+    }
+
+    final added = <String>[];
+    for (final asset in assets) {
+      if (added.length >= remaining) break;
+      final file = await asset.file;
+      if (file == null || !await file.exists()) continue;
+      try {
+        final bytes = await file.readAsBytes();
+        final digest = sha256.convert(bytes).toString();
+        if (!existingHashes.add(digest)) continue;
+        final ext =
+            p.extension(file.path).isEmpty ? '.jpg' : p.extension(file.path);
+        final targetPath = p.join(refDir.path, '${const Uuid().v4()}$ext');
+        await File(targetPath).writeAsBytes(bytes, flush: true);
+        added.add(targetPath);
+      } catch (_) {
+        // 单张拷贝失败跳过。
+      }
+    }
+    return added;
+  }
+
+  Future<void> _pickReferenceImages() async {
+    final remaining =
+        AppDefaults.maxReferenceImagesPerCharacter - _referenceImages.length;
+    if (remaining <= 0) {
+      showAppSnackBar(
+        context,
+        '每个角色最多添加 ${AppDefaults.maxReferenceImagesPerCharacter} 张参考样图',
+      );
+      return;
+    }
+    final picked = await showGalleryAssetPicker(
+      context: context,
+      maxSelection: remaining,
+      title: '选择角色参考样图（还可再选 $remaining 张）',
+    );
+    if (picked.isEmpty || !mounted) return;
+    final copied = await _copyAssetsToCharacterRefDir(picked);
+    if (!mounted) return;
+    if (copied.isEmpty) {
+      showAppSnackBar(context, '所选图片已存在或无法读取');
+      return;
+    }
+    setState(() => _referenceImages.addAll(copied));
   }
 
   Future<void> _pickAndExtract() async {
     final picked = await showGalleryAssetPicker(
       context: context,
-      maxSelection: 3,
-      title: '选择 1~3 张角色参考图',
+      maxSelection: AppDefaults.maxReferenceImagesPerCharacter,
+      title: '选择 1~${AppDefaults.maxReferenceImagesPerCharacter} 张角色参考图',
     );
     if (picked.isEmpty || !mounted) return;
-    await _extractFromAssets(picked, hintName: picked.first.title);
+    await _extractFromAssets(
+      picked,
+      hintName: picked.first.title,
+      attachToRefs: _referenceImages.length <
+          AppDefaults.maxReferenceImagesPerCharacter,
+    );
   }
 
   Future<void> _extractFromAssets(
     List<AssetEntity> assets, {
     String? hintName,
+    bool attachToRefs = false,
   }) async {
     setState(() {
       _extracting = true;
@@ -345,6 +503,18 @@ class _CharacterProfileEditorDialogState
       _workCtrl.text = res.work.trim().isEmpty ? '未知' : res.work.trim();
       if (res.traits.trim().isNotEmpty) {
         _traitsCtrl.text = res.traits.trim();
+      }
+      if (res.flexibleTraits.trim().isNotEmpty) {
+        _flexibleTraitsCtrl.text = res.flexibleTraits.trim();
+      }
+      if (attachToRefs &&
+          _referenceImages.length <
+              AppDefaults.maxReferenceImagesPerCharacter) {
+        final copied = await _copyAssetsToCharacterRefDir(assets);
+        if (!mounted) return;
+        if (copied.isNotEmpty) {
+          _referenceImages.addAll(copied);
+        }
       }
       setState(() => _extracting = false);
     } catch (e) {
@@ -443,6 +613,10 @@ class _CharacterProfileEditorDialogState
         name: _nameCtrl.text.trim(),
         work: workRaw.isEmpty ? '未知' : workRaw,
         traits: _traitsCtrl.text.trim(),
+        flexibleTraits: _flexibleTraitsCtrl.text.trim(),
+        referenceImages: _referenceImages
+            .take(AppDefaults.maxReferenceImagesPerCharacter)
+            .toList(growable: false),
         preferredCategoryId: _preferredCategoryId,
         updatedAt: DateTime.now(),
       );
@@ -490,7 +664,9 @@ class _CharacterProfileEditorDialogState
                         )
                       : const Icon(Icons.auto_awesome_outlined, size: 17),
                   label: Text(
-                    _extracting ? '正在提取核心外貌与作品…' : '从相册选图 AI 提取（≤3 张）',
+                    _extracting
+                        ? '正在提取核心强骨架与浮动特征…'
+                        : '从相册选图 AI 提取（1~${AppDefaults.maxReferenceImagesPerCharacter} 张）',
                   ),
                 ),
                 if (_extractError != null) ...[
@@ -500,6 +676,89 @@ class _CharacterProfileEditorDialogState
                     style: TextStyle(fontSize: 12, color: scheme.error),
                   ),
                 ],
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '角色参考样图（${_referenceImages.length}/${AppDefaults.maxReferenceImagesPerCharacter}，选填）',
+                        style: Theme.of(context)
+                            .textTheme
+                            .labelMedium
+                            ?.copyWith(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: _referenceImages.length >=
+                              AppDefaults.maxReferenceImagesPerCharacter
+                          ? null
+                          : _pickReferenceImages,
+                      icon: const Icon(
+                        Icons.add_photo_alternate_outlined,
+                        size: 16,
+                      ),
+                      label: const Text('添加样图'),
+                    ),
+                  ],
+                ),
+                if (_referenceImages.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final imgPath in _referenceImages)
+                        Stack(
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(10),
+                              child: Image.file(
+                                File(imgPath),
+                                width: 64,
+                                height: 64,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, _, _) => Container(
+                                  width: 64,
+                                  height: 64,
+                                  color: scheme.surfaceContainer,
+                                  child: const Icon(
+                                    Icons.broken_image_outlined,
+                                    size: 20,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Positioned(
+                              top: 2,
+                              right: 2,
+                              child: InkWell(
+                                onTap: () => setState(
+                                  () => _referenceImages.remove(imgPath),
+                                ),
+                                child: CircleAvatar(
+                                  radius: 9,
+                                  backgroundColor:
+                                      Colors.black.withValues(alpha: 0.65),
+                                  child: const Icon(
+                                    Icons.close_rounded,
+                                    size: 11,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 4),
+                Text(
+                  '可单独添加 0~4 张（如正比/Q版/换装各 1 张）；调用 AI 核验时会自动拼贴为 1 张图，省流提准。',
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                ),
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _nameCtrl,
@@ -605,10 +864,21 @@ class _CharacterProfileEditorDialogState
                 TextFormField(
                   controller: _traitsCtrl,
                   minLines: 2,
-                  maxLines: 5,
+                  maxLines: 4,
                   decoration: const InputDecoration(
-                    labelText: '核心外貌特征（侧重不易更换特征）',
-                    hintText: '如：白发紫瞳、黑色小角、光环（尽量少写衣服）',
+                    labelText: '核心强骨架特征（跨形态不变）',
+                    hintText: '如：银白长发、向内弯白色龙角、尖耳（少写衣服与表情）',
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: _flexibleTraitsCtrl,
+                  minLines: 1,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                    labelText: '允许浮动与多形态（选填）',
+                    hintText: '如：含少女/Q版/换装变体，瞳色可偏蓝紫、小流苏发饰可省略',
                     isDense: true,
                   ),
                 ),

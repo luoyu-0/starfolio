@@ -971,25 +971,12 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
       rethrow;
     }
 
-    if (shouldAbort?.call() == true) return null;
-
-    var totalPromptTok = completion.promptTokens;
-    var totalCompletionTok = completion.completionTokens;
+    // 拿到 HTTP 200 响应第一时间记账，严禁在 shouldAbort / JSON 解析之后再记账导致丢账。
     final primaryCost = AppSettings.estimateCostCny(
       promptTokens: completion.promptTokens,
       completionTokens: completion.completionTokens,
       model: completion.modelName,
     );
-    var totalCostCny = primaryCost;
-    final aliasMap = PromptBuilder.buildRuleAliasMap(enabledRules);
-    var parsed = PromptBuilder.parseAiClassificationJson(
-      rawContent: completion.content,
-      validEnabledCategoryIds: validEnabledIds,
-      confidenceThreshold: settings.confidenceThreshold,
-      enabledRules: enabledRules,
-    );
-    var usedModel = completion.modelName;
-
     await _ref.read(settingsProvider.notifier).addTokenUsage(
           promptTokens: completion.promptTokens,
           completionTokens: completion.completionTokens,
@@ -999,6 +986,20 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
               ? UsageChannel.dryRun
               : UsageChannel.primary,
         );
+
+    if (shouldAbort?.call() == true) return null;
+
+    var totalPromptTok = completion.promptTokens;
+    var totalCompletionTok = completion.completionTokens;
+    var totalCostCny = primaryCost;
+    final aliasMap = PromptBuilder.buildRuleAliasMap(enabledRules);
+    var parsed = PromptBuilder.parseAiClassificationJson(
+      rawContent: completion.content,
+      validEnabledCategoryIds: validEnabledIds,
+      confidenceThreshold: settings.confidenceThreshold,
+      enabledRules: enabledRules,
+    );
+    var usedModel = completion.modelName;
 
     await _traceLogger.logAiCall(
       enabled: settings.aiDiagnosticLogEnabled,
@@ -1026,22 +1027,56 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
       ocrCompactLength: ocrCompactLen,
       maxVerifyConfidence: settings.referenceVerifyMaxConfidence,
     );
+    final charVerifyPlan = PromptBuilder.planCharacterReferenceVerification(
+      parsed: parsed,
+      enabledRules: enabledRules,
+      characterGlossary: settings.characterGlossary,
+      ocrCompactLength: ocrCompactLen,
+      maxVerifyConfidence: settings.referenceVerifyMaxConfidence,
+    );
 
     var wasVerified = false;
     String? verifyTriggerReason;
 
-    if (verifyPlan.shouldVerify && verifyPlan.candidateIds.isNotEmpty) {
-      final candidates = await _loadReferenceCandidatesByIds(
-        candidateIds: verifyPlan.candidateIds,
-        ruleMap: ruleMap,
-        idToAlias: aliasMap.idToAlias,
-      );
-      if (candidates.isNotEmpty && shouldAbort?.call() != true) {
+    if (verifyPlan.shouldVerify || charVerifyPlan.shouldVerify) {
+      final candidates = verifyPlan.shouldVerify &&
+              verifyPlan.candidateIds.isNotEmpty
+          ? await _loadReferenceCandidatesByIds(
+              candidateIds: verifyPlan.candidateIds,
+              ruleMap: ruleMap,
+              idToAlias: aliasMap.idToAlias,
+            )
+          : const <({String categoryId, String categoryName, List<Uint8List> images})>[];
+      final charCandidates = charVerifyPlan.shouldVerify &&
+              charVerifyPlan.characterIds.isNotEmpty
+          ? await _loadCharacterCandidatesByIds(
+              characterIds: charVerifyPlan.characterIds,
+              glossary: settings.characterGlossary,
+              idToAlias: aliasMap.idToAlias,
+            )
+          : const <({
+              String characterName,
+              String work,
+              String preferredCategoryAlias,
+              Uint8List sheetImage,
+              int sourceImageCount,
+            })>[];
+
+      if ((candidates.isNotEmpty || charCandidates.isNotEmpty) &&
+          shouldAbort?.call() != true) {
         final verifyModel = settings.secondaryModel.trim().isNotEmpty
             ? settings.secondaryModel
             : settings.primaryModel;
-        final candidateNames =
-            candidates.map((c) => c.categoryName).toList(growable: false);
+        final combinedReason = [
+          if (candidates.isNotEmpty && verifyPlan.reason.isNotEmpty)
+            verifyPlan.reason,
+          if (charCandidates.isNotEmpty && charVerifyPlan.reason.isNotEmpty)
+            charVerifyPlan.reason,
+        ].join('+');
+        final candidateNames = <String>[
+          ...candidates.map((c) => c.categoryName),
+          ...charCandidates.map((c) => '角色:${c.characterName}'),
+        ];
         final primaryCatName = ruleMap[parsed.categoryId]?.name ??
             SystemCategories.uncategorizedName;
         final primaryShortId = aliasMap.idToAlias[parsed.categoryId] ??
@@ -1080,6 +1115,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
             userPromptText: userPrompt,
             targetImageBytes: targetBytes,
             candidates: candidates,
+            characterCandidates: charCandidates,
             primarySummary: primarySummary,
             cancelToken: cancelToken,
           );
@@ -1107,7 +1143,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
           );
           usedModel = verified.modelName;
           wasVerified = true;
-          verifyTriggerReason = verifyPlan.reason;
+          verifyTriggerReason = combinedReason;
 
           await _traceLogger.logAiCall(
             enabled: settings.aiDiagnosticLogEnabled,
@@ -1120,7 +1156,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
             ruleSetHash: ruleSetHash,
             systemPrompt: systemPrompt,
             userPrompt: userPrompt,
-            verifyTriggerReason: verifyPlan.reason,
+            verifyTriggerReason: combinedReason,
             verifyCandidates: candidateNames,
             rawResponse: verified.content,
             parsed: parsed,
@@ -1142,7 +1178,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
             ruleSetHash: ruleSetHash,
             systemPrompt: systemPrompt,
             userPrompt: userPrompt,
-            verifyTriggerReason: verifyPlan.reason,
+            verifyTriggerReason: combinedReason,
             verifyCandidates: candidateNames,
             latencyMs: verifySw.elapsedMilliseconds,
             error: '$e',
@@ -1202,6 +1238,63 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
           images: prepared,
         ));
       }
+    }
+    return result;
+  }
+
+  Future<
+      List<({
+        String characterName,
+        String work,
+        String preferredCategoryAlias,
+        Uint8List sheetImage,
+        int sourceImageCount,
+      })>> _loadCharacterCandidatesByIds({
+    required List<String> characterIds,
+    required List<CharacterProfile> glossary,
+    required Map<String, String> idToAlias,
+  }) async {
+    final byId = {for (final c in glossary) c.id: c};
+    final result = <({
+      String characterName,
+      String work,
+      String preferredCategoryAlias,
+      Uint8List sheetImage,
+      int sourceImageCount,
+    })>[];
+    for (final id in characterIds.take(2)) {
+      final profile = byId[id];
+      if (profile == null || profile.referenceImages.isEmpty) continue;
+      final imgs = <Uint8List>[];
+      for (final path in profile.referenceImages
+          .take(AppDefaults.maxReferenceImagesPerCharacter)) {
+        final f = File(path);
+        if (!f.existsSync()) continue;
+        try {
+          imgs.add(
+            await _compressor.compressFile(
+              f,
+              maxSide: profile.referenceImages.length > 1
+                  ? AppDefaults.normalMaxSidePx
+                  : AppDefaults.verifyMaxSidePx,
+            ),
+          );
+        } catch (_) {
+          // 单张角色样图损坏忽略。
+        }
+      }
+      if (imgs.isEmpty) continue;
+      final sheet = await _compressor.composeSingleContactSheet(imgs);
+      if (sheet == null || sheet.isEmpty) continue;
+      final preferredAlias =
+          idToAlias[profile.preferredCategoryId.trim()] ?? '';
+      result.add((
+        characterName: profile.name.trim(),
+        work: profile.work.trim(),
+        preferredCategoryAlias: preferredAlias,
+        sheetImage: sheet,
+        sourceImageCount: imgs.length,
+      ));
     }
     return result;
   }
@@ -1454,8 +1547,8 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
     }
   }
 
-  /// 从 1~3 张相册资源交叉提取角色信息（作品不确定返回「未知」，核心外貌特征弱化服饰）。
-  Future<({String name, String work, String traits})>
+  /// 从 1~4 张相册资源交叉提取角色信息（核心强骨架 + 允许浮动项 + 作品不确定返回「未知」）。
+  Future<({String name, String work, String traits, String flexibleTraits})>
       extractCharacterFromAssets(
     List<AssetEntity> assets, {
     String? hintName,
@@ -1469,7 +1562,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
     }
     final bytesList = <Uint8List>[];
     var totalBytes = 0;
-    for (final asset in assets.take(3)) {
+    for (final asset in assets.take(AppDefaults.maxReferenceImagesPerCharacter)) {
       final thumb = await asset.thumbnailDataWithSize(
         const ThumbnailSize(
           AppDefaults.verifyMaxSidePx,
@@ -1500,7 +1593,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
         ? settings.secondaryModel
         : settings.primaryModel;
     final photoLabel = assets
-        .take(3)
+        .take(AppDefaults.maxReferenceImagesPerCharacter)
         .map((a) => a.title?.trim().isNotEmpty == true ? a.title!.trim() : a.id)
         .join(', ');
     final sw = Stopwatch()..start();
@@ -1543,6 +1636,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
         name: extracted.name,
         work: extracted.work,
         traits: extracted.traits,
+        flexibleTraits: extracted.flexibleTraits,
       );
     } catch (e) {
       sw.stop();
@@ -1561,7 +1655,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
   }
 
   /// 从单张相册资源提取角色信息（看图详情页快捷入口）。
-  Future<({String name, String work, String traits})>
+  Future<({String name, String work, String traits, String flexibleTraits})>
       extractCharacterFromAsset(
     AssetEntity asset, {
     String? hintName,

@@ -566,6 +566,8 @@ class CharacterProfile {
     required this.name,
     this.work = '',
     this.traits = '',
+    this.flexibleTraits = '',
+    this.referenceImages = const [],
     this.preferredCategoryId = '',
     required this.updatedAt,
   });
@@ -574,6 +576,12 @@ class CharacterProfile {
   final String name;
   final String work;
   final String traits;
+
+  /// 可选：常见形态与允许浮动项（如 Q 版简化、二创画风、瞳色冷暖偏移、配饰省略）。
+  final String flexibleTraits;
+
+  /// 可选：0~4 张本地角色参考样图绝对路径（调用核验时自动拼贴为单张多态拼图）。
+  final List<String> referenceImages;
 
   /// 可选：命中该角色核心外貌特征时优先归属的自定义分类 ID（为空表示仅辅助命名）。
   final String preferredCategoryId;
@@ -584,6 +592,8 @@ class CharacterProfile {
     String? name,
     String? work,
     String? traits,
+    String? flexibleTraits,
+    List<String>? referenceImages,
     String? preferredCategoryId,
     DateTime? updatedAt,
   }) {
@@ -592,16 +602,22 @@ class CharacterProfile {
       name: name ?? this.name,
       work: work ?? this.work,
       traits: traits ?? this.traits,
+      flexibleTraits: flexibleTraits ?? this.flexibleTraits,
+      referenceImages: referenceImages ?? this.referenceImages,
       preferredCategoryId: preferredCategoryId ?? this.preferredCategoryId,
       updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 
-  Map<String, dynamic> toJson() => {
+  Map<String, dynamic> toJson({bool includeLocalPaths = true}) => {
         'id': id,
         'name': name.trim(),
         'work': work.trim(),
         'traits': traits.trim(),
+        if (flexibleTraits.trim().isNotEmpty)
+          'flexible_traits': flexibleTraits.trim(),
+        if (includeLocalPaths && referenceImages.isNotEmpty)
+          'reference_images': referenceImages,
         if (preferredCategoryId.trim().isNotEmpty)
           'preferred_category_id': preferredCategoryId.trim(),
         'updated_at': updatedAt.millisecondsSinceEpoch,
@@ -614,6 +630,17 @@ class CharacterProfile {
     if (id.isEmpty || name.isEmpty) return null;
     final work = raw['work']?.toString().trim() ?? '';
     final traits = raw['traits']?.toString().trim() ?? '';
+    final flexibleTraits = raw['flexible_traits']?.toString().trim() ?? '';
+    final rawRefs = raw['reference_images'];
+    final refs = <String>[];
+    if (rawRefs is List) {
+      for (final item in rawRefs) {
+        final path = item?.toString().trim() ?? '';
+        if (path.isNotEmpty && !refs.contains(path)) {
+          refs.add(path);
+        }
+      }
+    }
     final preferredCategoryId =
         raw['preferred_category_id']?.toString().trim() ?? '';
     final updatedMs = (raw['updated_at'] as num?)?.toInt() ?? 0;
@@ -622,6 +649,8 @@ class CharacterProfile {
       name: name,
       work: work,
       traits: traits,
+      flexibleTraits: flexibleTraits,
+      referenceImages: refs.take(4).toList(growable: false),
       preferredCategoryId: preferredCategoryId,
       updatedAt: updatedMs > 0
           ? DateTime.fromMillisecondsSinceEpoch(updatedMs)
