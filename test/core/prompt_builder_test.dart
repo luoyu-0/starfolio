@@ -145,6 +145,21 @@ void main() {
       );
       final allRules = [refRule, animeRule];
 
+      // 防误闯：默认上限 0.90 下，命中带样图分类且 0.95 跳过复判
+      final strictSkipped = PromptBuilder.planReferenceVerification(
+        parsed: const ParsedAiClassification(
+          categoryId: 'ai-avatar',
+          confidence: 0.95,
+          suggestedName: '久留美',
+          reason: '二次元少女',
+          tags: [],
+        ),
+        enabledRules: allRules,
+        ocrCompactLength: 10,
+      );
+      expect(strictSkipped.shouldVerify, isFalse);
+      expect(strictSkipped.reason, 'confidence_above_verify_cap');
+
       // 防误闯：设为强制全核验（maxVerifyConfidence: 1.0）时，哪怕 0.95 也强制复核
       final strict = PromptBuilder.planReferenceVerification(
         parsed: const ParsedAiClassification(
@@ -162,11 +177,11 @@ void main() {
       expect(strict.reason, 'strict_ref_hit');
       expect(strict.candidateIds, ['ai-avatar']);
 
-      // 防漏网：低优先级通用大类且低于默认上限 0.90（0.85），自动召回前序参考样图类
+      // 防漏网：低优先级通用大类且 OCR 较少，即使自报 0.98 仍强制召回前序参考样图类
       final recall = PromptBuilder.planReferenceVerification(
         parsed: const ParsedAiClassification(
           categoryId: 'anime',
-          confidence: 0.85,
+          confidence: 0.98,
           suggestedName: '古风紫发猫耳娘',
           reason: '古风插画',
           tags: [],
@@ -356,6 +371,67 @@ void main() {
       expect(prompt, contains('角色="空崎日奈" | 作品="蔚蓝档案" | 核心外貌="白发紫瞳、黑色小角、光环"'));
       expect(prompt, contains('角色="神秘OC" | 核心外貌="蓝紫渐变长发、异色瞳"'));
       expect(prompt, isNot(contains('作品="未知"')));
+
+      // 优先归属分类绑定会影响 ruleSetHash 并在 System Prompt 输出
+      final boundGlossary = [
+        CharacterProfile(
+          id: 'ch-3',
+          name: 'Gemini猫娘',
+          work: '未知',
+          traits: '蓝紫渐变长发、异色瞳、猫耳',
+          preferredCategoryId: 'cat-a',
+          updatedAt: DateTime(2027, 1, 1),
+        ),
+      ];
+      final hBound = PromptBuilder.computeRuleSetHash(
+        rules,
+        characterGlossary: boundGlossary,
+      );
+      expect(hBound, isNot(hWith));
+      final boundPrompt = PromptBuilder.buildSystemPrompt(
+        rules,
+        characterGlossary: boundGlossary,
+      );
+      expect(boundPrompt, contains('优先归属分类="r1（宠物日常）"'));
+    });
+
+    test('parseAiClassificationJson applies exclusive confidence calibration',
+        () {
+      const overlapRaw = '''
+{
+  "category_id": "cat-a",
+  "reason": "与前置规则画风相近",
+  "confidence": 0.96,
+  "has_rule_overlap": true,
+  "runner_up_confidence": 0.55,
+  "secondary_category_id": "cat-b",
+  "suggested_name": "重叠测试图",
+  "tags": ["测试"]
+}
+''';
+      final parsedOverlap = PromptBuilder.parseAiClassificationJson(
+        rawContent: overlapRaw,
+        validEnabledCategoryIds: {'cat-a', 'cat-b'},
+        confidenceThreshold: 0.65,
+      );
+      expect(parsedOverlap.confidence, closeTo(0.70, 0.01));
+
+      const secondaryOnlyRaw = '''
+{
+  "category_id": "cat-a",
+  "reason": "存在次选",
+  "confidence": 0.98,
+  "secondary_category_id": "cat-b",
+  "suggested_name": "次选测试图",
+  "tags": ["测试"]
+}
+''';
+      final parsedSecondary = PromptBuilder.parseAiClassificationJson(
+        rawContent: secondaryOnlyRaw,
+        validEnabledCategoryIds: {'cat-a', 'cat-b'},
+        confidenceThreshold: 0.65,
+      );
+      expect(parsedSecondary.confidence, lessThanOrEqualTo(0.78));
     });
   });
 }

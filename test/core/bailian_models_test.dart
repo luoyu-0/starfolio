@@ -276,6 +276,63 @@ void main() {
     expect(reloaded.modelUsageStats['qwen3.8-flash']?.calls, 4);
     expect(reloaded.modelUsageStats['qwen3.8-flash']?.totalTokens, 5840);
   });
+
+  test('SettingsRepository migrates scanUserDirsOnly to false once and respects later opt-in',
+      () async {
+    SharedPreferences.setMockInitialValues({
+      'scan_user_dirs_only': true,
+    });
+    final repo = SettingsRepository(secureStorage: _MemorySecureStorage());
+    final migrated = await repo.load();
+    expect(migrated.scanUserDirsOnly, isFalse);
+
+    await repo.save(migrated.copyWith(scanUserDirsOnly: true));
+    final reloaded = await repo.load();
+    expect(reloaded.scanUserDirsOnly, isTrue);
+  });
+
+  test('BailianApiClient extractCharacterProfileFromImages sends up to 3 images',
+      () async {
+    Map<String, dynamic>? capturedBody;
+    final dio = Dio();
+    dio.httpClientAdapter = _StubAdapter((options, bodyText) async {
+      capturedBody = jsonDecode(bodyText ?? '{}') as Map<String, dynamic>;
+      return _jsonResponse({
+        'model': 'qwen3.8-flash',
+        'choices': [
+          {
+            'message': {
+              'content': '{"name":"Gemini猫娘","work":"未知","traits":"蓝紫渐变长发、异色瞳"}',
+            },
+          },
+        ],
+        'usage': {'prompt_tokens': 120, 'completion_tokens': 30},
+      });
+    });
+
+    final client = BailianApiClient(dio: dio);
+    final res = await client.extractCharacterProfileFromImages(
+      baseUrl: AppDefaults.defaultBaseUrl,
+      apiKey: 'sk-test',
+      model: 'qwen3.8-flash',
+      imageBytesList: [
+        Uint8List.fromList([1, 2]),
+        Uint8List.fromList([3, 4]),
+        Uint8List.fromList([5, 6]),
+        Uint8List.fromList([7, 8]),
+      ],
+    );
+
+    final messages = capturedBody?['messages'] as List<dynamic>;
+    final userMsg = messages.last as Map<String, dynamic>;
+    final content = userMsg['content'] as List<dynamic>;
+    final imageParts =
+        content.where((e) => e is Map && e['type'] == 'image_url').toList();
+    expect(imageParts.length, 3);
+    expect(content.last['text'].toString(), contains('3 张'));
+    expect(res.name, 'Gemini猫娘');
+    expect(res.work, '未知');
+  });
 }
 
 class _MemorySecureStorage extends FlutterSecureStorage {

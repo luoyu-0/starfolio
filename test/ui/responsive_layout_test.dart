@@ -810,6 +810,9 @@ void main() {
     await tester.tap(find.text('打开词典'));
     await tester.pumpAndSettle();
     expect(find.textContaining('选图 AI 提取使用复判模型'), findsOneWidget);
+    // 列表弹窗仅保留一个「添加」按钮，不在外层重复展示「选图 AI 提取」按钮。
+    expect(find.widgetWithText(FilledButton, '添加'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, '选图 AI 提取'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -908,7 +911,12 @@ void main() {
       expect(find.text(SystemCategories.trashName), findsOneWidget);
       expect(find.text(SystemCategories.allPhotosName), findsOneWidget);
       expect(find.text(SystemCategories.videosName), findsOneWidget);
+      expect(find.text('未上传云端'), findsNothing);
+      expect(find.text('可恢复或清空'), findsNothing);
+      expect(find.text('按时间线浏览'), findsNothing);
+      expect(find.text('本地视频合集'), findsNothing);
       expect(find.textContaining('扫描新图默认入「待归类」'), findsNothing);
+      expect(find.textContaining('排除无需整理的文件夹（可选）'), findsOneWidget);
 
       // 模拟软键盘弹起确认零溢界/零异常
       tester.view.viewInsets = const FakeViewPadding(bottom: 560);

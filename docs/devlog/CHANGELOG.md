@@ -2,6 +2,20 @@
 
 > 按日期倒序记录每轮迭代的核心变更、验证结果与 Commit 索引。
 
+## 2027-01-01（第十四轮）— UI 精简、非标准目录免误排、角色词典升级、置信度排他校准与极简新图标
+
+- **界面精简与目录策略修正（ADR-017）**：
+  - `GalleryPickerPage` 移除顶栏右上角重复的「虚拟相册/文件夹」切换按钮，仅保留下拉面板内分段切换。
+  - `AlbumsPage` 移除「其他相簿」下方 4 张卡片的第二行描述，并在 `_OnboardingCard` 增加「排除无需整理的文件夹（可选）」步骤。
+  - `SettingsRepository` 与 `MediaScanService` 将 `scanUserDirsOnly` 默认改为 `false`（一次性迁移键 `scan_user_dirs_only_migrated_v2`），保留 `excludeAppResourceDirs` 拦截高危缓存/系统资源目录；非标准用户目录不再被自动归入「隐私与排除」。
+- **角色词典升级与 AI 置信度/复判重构**：
+  - `CharacterGlossarySheet` 移除外层重复的「选图 AI 提取」按钮，仅保留「添加」入口；编辑弹窗内选图 AI 提取上限由 `1` 提升至 `3` 张（`extractCharacterProfileFromImages` 交叉提炼多图共同不变特征）。
+  - `CharacterProfile` 新增可选 `preferredCategoryId`（「优先归属分类」），并在 System Prompt 与 `ruleSetHash` 中绑定路由。
+  - `PromptBuilder` 引入反向排除思维链、`has_rule_overlap` 与 `runner_up_confidence` 确定性排他校准（存在竞争或重叠封顶 `0.78`），并解除 `maxVerifyConfidence` 对跨类防漏网（`higher_priority_ref_recall` / `uncategorized_ref_recall`）与次选召回的截断。
+  - `ImageCompressor` 新增 `composeReferenceContactSheets`：参考样图 `5~9` 张时在本地合成 1~2 张清晰多宫格拼图送检。
+- **极简「星匣」应用图标重绘**：
+  - 使用 2048px 矢量超采样重新绘制全套 5 密度 `ic_launcher.png`、透明前景 `ic_launcher_foreground.png` 与 Adaptive Icon 渐变背景 `drawable/ic_launcher_background.xml`。
+
 ## 2027-01-01（第十三轮）— 扫描与 AI 整理拆分、单图重分类、大图缩放修复与动漫目录防误拦
 
 - **扫描与 AI 分类入口解耦 + 单图即时重分类**：
