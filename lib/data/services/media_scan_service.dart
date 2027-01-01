@@ -171,7 +171,7 @@ class MediaScanService {
           continue;
         }
 
-        final isExcluded = MediaPathGuard.shouldExcludeFromScan(
+        final exclusionReason = MediaPathGuard.explainExclusionReason(
           relativePath: relativePath,
           contentUri: existing?.contentUri ?? '',
           excludeAppResources: excludeAppResources,
@@ -179,6 +179,7 @@ class MediaScanService {
           manualExcludedAlbums: normalizedExcluded,
           albumName: albumName,
         );
+        final isExcluded = exclusionReason != null;
         final dateModifiedMs = asset.modifiedDateTime.millisecondsSinceEpoch;
         final dateTakenMs = asset.createDateTime.millisecondsSinceEpoch;
 
@@ -253,7 +254,20 @@ class MediaScanService {
 
         if (isExcluded) {
           excluded++;
-          if (existing == null || existing.status != PhotoStatus.excluded) {
+          // 本地 OCR 隐私拦截优先级高于路径排除，避免覆盖已记录的敏感原因。
+          if (existing?.status == PhotoStatus.sensitive) {
+            continue;
+          }
+          var shouldUpsertExcluded =
+              existing == null || existing.status != PhotoStatus.excluded;
+          if (!shouldUpsertExcluded) {
+            final currentDetail = await _db.getPhotoDetail(existing.id);
+            if (currentDetail == null ||
+                currentDetail.privacyHitReason != exclusionReason) {
+              shouldUpsertExcluded = true;
+            }
+          }
+          if (shouldUpsertExcluded) {
             await _db.upsertPhoto(
               PhotosCompanion.insert(
                 id: existing?.id ?? _uuid.v4(),
@@ -271,12 +285,26 @@ class MediaScanService {
                 mimeType: Value(asset.mimeType ?? 'image/jpeg'),
                 mediaType: const Value(MediaTypes.image),
                 durationMs: const Value(0),
+                privacyFlag: const Value(false),
+                privacyHitReason: Value(exclusionReason),
                 status: const Value(PhotoStatus.excluded),
                 updatedAt: now,
               ),
             );
           }
           continue;
+        }
+
+        // 此前被路径规则误排除（非本地隐私敏感且非人工手动排除）的图片，
+        // 在规则放宽或移出排除相册后自动恢复回「待归类（pending）」。
+        if (existing != null && existing.status == PhotoStatus.excluded) {
+          final currentDetail = await _db.getPhotoDetail(existing.id);
+          if (currentDetail != null &&
+              currentDetail.isManualOverride &&
+              currentDetail.categoryId == SystemCategories.excluded) {
+            excluded++;
+            continue;
+          }
         }
 
         // 未变动的旧图：仅当缺少去重哈希时按需补算，其余直接跳过。
@@ -344,6 +372,8 @@ class MediaScanService {
             mimeType: Value(asset.mimeType ?? 'image/jpeg'),
             mediaType: const Value(MediaTypes.image),
             durationMs: const Value(0),
+            privacyFlag: const Value(false),
+            privacyHitReason: const Value(''),
             status: const Value(PhotoStatus.pending),
             updatedAt: now,
           ),

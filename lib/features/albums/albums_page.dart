@@ -657,6 +657,8 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                             children: [
                               Text(
                                 AppDefaults.appName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: Theme.of(context)
                                     .textTheme
                                     .headlineSmall
@@ -670,6 +672,8 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                                 stats != null && stats.totalPhotos > 0
                                     ? '已索引 ${stats.totalPhotos} 张 · 待归类 ${stats.pendingCount} 张'
                                     : '本地索引相册，原文件默认零改动',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: Theme.of(context)
                                     .textTheme
                                     .bodySmall
@@ -682,57 +686,8 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                             ],
                           ),
                         ),
-                        LiquidGlassSurface(
-                          borderRadius: BorderRadius.circular(99),
-                          blurSigma: 14,
-                          child: Material(
-                            type: MaterialType.transparency,
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(99),
-                              onTap: pipeline.isBusy
-                                  ? null
-                                  : () => ref
-                                      .read(classificationPipelineProvider
-                                          .notifier)
-                                      .scanAndPrepare(),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 9,
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    if (pipeline.isBusy)
-                                      SizedBox(
-                                        width: 15,
-                                        height: 15,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                          color: g.accent,
-                                        ),
-                                      )
-                                    else
-                                      Icon(
-                                        Icons.document_scanner_outlined,
-                                        size: 16,
-                                        color: g.accent,
-                                      ),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      pipeline.isBusy ? '处理中' : '整理新图',
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w600,
-                                        color: g.accent,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
+                        const SizedBox(width: 8),
+                        _buildHeaderActionCapsule(context, pipeline, g),
                       ],
                     ),
                     const SizedBox(height: 14),
@@ -818,6 +773,139 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                 ),
               ),
             SliverToBoxAdapter(child: SizedBox(height: bottomPadding)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHeaderActionCapsule(
+    BuildContext context,
+    PipelineState pipeline,
+    StarfolioGlassTheme g,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+    final isScanning = pipeline.phase == PipelinePhase.scanning;
+    final isRunningAi = pipeline.phase == PipelinePhase.running;
+    final scanFg = isScanning
+        ? g.accent
+        : scheme.onSurface.withValues(alpha: pipeline.isBusy ? 0.38 : 0.88);
+    final aiFg = g.accent.withValues(alpha: pipeline.isBusy && !isRunningAi ? 0.42 : 1.0);
+
+    return LiquidGlassSurface(
+      borderRadius: BorderRadius.circular(99),
+      blurSigma: 14,
+      child: IntrinsicHeight(
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Tooltip(
+              message: '重新扫描（仅索引未扫描的新图与视频，不触发 AI 分类）',
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  borderRadius: const BorderRadius.horizontal(
+                    left: Radius.circular(99),
+                  ),
+                  onTap: pipeline.isBusy
+                      ? null
+                      : () => ref
+                          .read(classificationPipelineProvider.notifier)
+                          .scanOnly(),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(11, 9, 9, 9),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (isScanning)
+                          SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: g.accent,
+                            ),
+                          )
+                        else
+                          Icon(
+                            Icons.refresh_rounded,
+                            size: 15,
+                            color: scanFg,
+                          ),
+                        const SizedBox(width: 4),
+                        Text(
+                          isScanning ? '处理中' : '扫描',
+                          maxLines: 1,
+                          softWrap: false,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: scanFg,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            VerticalDivider(
+              width: 1,
+              thickness: 1,
+              indent: 8,
+              endIndent: 8,
+              color: g.cardBorder,
+            ),
+            Tooltip(
+              message: '直接对「待归类」中的照片执行 AI 智能分类',
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  borderRadius: const BorderRadius.horizontal(
+                    right: Radius.circular(99),
+                  ),
+                  onTap: pipeline.isBusy
+                      ? null
+                      : () => ref
+                          .read(classificationPipelineProvider.notifier)
+                          .startOrResumeClassification(),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 9, 12, 9),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (isRunningAi)
+                          SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: g.accent,
+                            ),
+                          )
+                        else
+                          Icon(
+                            Icons.auto_awesome_rounded,
+                            size: 15,
+                            color: aiFg,
+                          ),
+                        const SizedBox(width: 4),
+                        Text(
+                          isRunningAi ? '处理中' : 'AI整理',
+                          maxLines: 1,
+                          softWrap: false,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: aiFg,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
           ],
         ),
       ),
@@ -1152,7 +1240,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
               onCreateRule: () => widget.onNavigateTab(1),
               onScan: () => ref
                   .read(classificationPipelineProvider.notifier)
-                  .scanAndPrepare(),
+                  .scanOnly(),
             ),
             const SizedBox(height: 14),
           ],
@@ -1420,7 +1508,7 @@ class _OnboardingCard extends StatelessWidget {
           _StepRow(
             index: 3,
             done: hasPending,
-            label: '扫描相册并自动归入分类',
+            label: '扫描相册（仅本地索引，不消耗 AI）',
             ctaLabel: '开始扫描',
             accent: g.accent,
             fill: g.subtleFill,

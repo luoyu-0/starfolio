@@ -14,7 +14,6 @@ abstract final class MediaPathGuard {
     'avatar_cache',
     'ad_cache',
     'splash',
-    'stickers',
     'emoji_cache',
     'tinker',
     'hotfix',
@@ -30,6 +29,15 @@ abstract final class MediaPathGuard {
     'movies',
     'screenshots',
     'camera',
+    'tencent',
+    'bilibili',
+    'pixiv',
+    'miui',
+    'weibo',
+    'xiaohongshu',
+    'xhs',
+    'wallpaper',
+    'wallpapers',
   };
 
   static final RegExp _packageNameSegment = RegExp(
@@ -95,8 +103,8 @@ abstract final class MediaPathGuard {
     return _standardUserRootDirs.contains(firstSeg);
   }
 
-  /// 统一判断扫描阶段是否应自动排除该图片。
-  static bool shouldExcludeFromScan({
+  /// 解释扫描阶段排除该图片的具体原因；若不应排除则返回 `null`。
+  static String? explainExclusionReason({
     required String relativePath,
     String contentUri = '',
     required bool excludeAppResources,
@@ -108,16 +116,45 @@ abstract final class MediaPathGuard {
     final lowerAlbum = albumName.trim().toLowerCase();
     if (manualExcludedAlbums.contains(lowerAlbum) ||
         manualExcludedAlbums.contains(normRel)) {
-      return true;
+      final displayAlbum = albumName.trim().isNotEmpty
+          ? albumName.trim()
+          : (normRel.isNotEmpty ? normRel : '未知相册');
+      return '命中排除相册（$displayAlbum）';
     }
+    final displayPath = relativePath.trim().isNotEmpty
+        ? relativePath
+            .trim()
+            .replaceAll('\\', '/')
+            .replaceAll(RegExp(r'/+$'), '')
+        : (contentUri.trim().isNotEmpty ? contentUri.trim() : '未知路径');
     if (excludeAppResources &&
         isAppOrCacheResourcePath(relativePath, contentUri)) {
-      return true;
+      return '疑似应用缓存/资源路径（$displayPath）';
     }
     if (onlyUserPhotoDirs &&
         !isStandardUserPhotoPath(relativePath, contentUri)) {
-      return true;
+      return '非标准照片目录（$displayPath）';
     }
-    return false;
+    return null;
+  }
+
+  /// 统一判断扫描阶段是否应自动排除该图片。
+  static bool shouldExcludeFromScan({
+    required String relativePath,
+    String contentUri = '',
+    required bool excludeAppResources,
+    required bool onlyUserPhotoDirs,
+    required Set<String> manualExcludedAlbums,
+    required String albumName,
+  }) {
+    return explainExclusionReason(
+          relativePath: relativePath,
+          contentUri: contentUri,
+          excludeAppResources: excludeAppResources,
+          onlyUserPhotoDirs: onlyUserPhotoDirs,
+          manualExcludedAlbums: manualExcludedAlbums,
+          albumName: albumName,
+        ) !=
+        null;
   }
 }

@@ -153,6 +153,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
   AppSettings get _settings => _ref.read(settingsProvider);
 
   void _bumpDataRevision({bool immediate = false}) {
+    if (!mounted) return;
     if (immediate) {
       _revisionThrottleTimer?.cancel();
       _revisionThrottleTimer = null;
@@ -176,6 +177,68 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
         _ref.read(dataRevisionProvider.notifier).state++;
       },
     );
+  }
+
+  /// 仅执行增量扫描（图片 + 视频 + 重复聚类），绝不自动触发 AI 分类。
+  Future<void> scanOnly() async {
+    if (state.isBusy) return;
+    final gen = ++_generation;
+    state = const PipelineState(
+      phase: PipelinePhase.scanning,
+      statusMessage: '',
+    );
+
+    try {
+      final permission = await _scanner.requestPermission();
+      if (gen != _generation) return;
+      if (!permission.hasAccess) {
+        state = state.copyWith(
+          phase: PipelinePhase.error,
+          statusMessage: '未获得相册读取权限，请在系统设置中授权后重试。',
+        );
+        return;
+      }
+
+      final summary = await _scanner.incrementalScan(
+        excludedAlbumNames: _settings.excludedAlbums.toSet(),
+        excludeAppResources: _settings.excludeAppResourceDirs,
+        onlyUserPhotoDirs: _settings.scanUserDirsOnly,
+        computeDuplicateHashes: true,
+        onPageSynced: () {
+          if (gen == _generation) _bumpDataRevision();
+        },
+      );
+      if (gen != _generation) return;
+      _bumpDataRevision(immediate: true);
+
+      final parts = <String>[
+        '共 ${summary.scannedCount} 项',
+        if (summary.newOrModifiedCount > 0)
+          '新增/更新 ${summary.newOrModifiedCount} 项',
+        if (summary.videoCount > 0) '视频 ${summary.videoCount} 个',
+        if (summary.duplicatePhotoCount > 0)
+          '重复/相似 ${summary.duplicatePhotoCount} 张',
+        if (summary.excludedCount > 0) '排除 ${summary.excludedCount} 张',
+      ];
+      final pendingHint = summary.totalPendingCount > 0
+          ? '；「待归类」共 ${summary.totalPendingCount} 张，点击「AI整理」开始分类。'
+          : '，暂无待归类新图。';
+
+      state = PipelineState(
+        phase: PipelinePhase.completed,
+        scannedCount: summary.scannedCount,
+        excludedCount: summary.excludedCount,
+        duplicatePhotoCount: summary.duplicatePhotoCount,
+        totalPending: summary.totalPendingCount,
+        statusMessage: '扫描完成：${parts.join(' · ')}$pendingHint',
+      );
+    } catch (e) {
+      if (gen != _generation) return;
+      state = state.copyWith(
+        phase: PipelinePhase.error,
+        statusMessage: '扫描失败：$e',
+      );
+    }
   }
 
   /// 第 1 步：增量扫描新图直入「待归类」，聚类「重复与相似」；
@@ -256,6 +319,178 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
       state = state.copyWith(
         phase: PipelinePhase.error,
         statusMessage: '扫描失败：$e',
+      );
+    }
+  }
+
+  /// 仅对单张指定照片执行完整 AI 重新识别（含本地隐私校验、角色词典与双向样图复判）。
+  /// 绝不触发全局批处理 `startOrResumeClassification()`，也不触碰「待归类」中的其他照片。
+  Future<({bool ok, String message, PhotoWithClassification? photo})>
+      reclassifySinglePhoto(String photoId) async {
+    final settings = _settings;
+    if (!settings.hasApiKey) {
+      return (
+        ok: false,
+        message: '尚未连接 AI 服务，请先前往「设置」填入 API Key。',
+        photo: null,
+      );
+    }
+
+    final enabledRules = await _db.getEnabledCustomCategories();
+    if (enabledRules.isEmpty) {
+      return (
+        ok: false,
+        message: '请先在「规则」页创建并启用至少 1 条自定义分类。',
+        photo: null,
+      );
+    }
+
+    final photo = await _db.getPhotoDetail(photoId);
+    if (photo == null) {
+      return (ok: false, message: '未找到该照片记录。', photo: null);
+    }
+    if (photo.isVideo) {
+      return (ok: false, message: '视频暂不支持 AI 图像分类。', photo: photo);
+    }
+
+    try {
+      final asset = await AssetEntity.fromId(photo.mediaStoreId);
+      if (asset == null) {
+        return (ok: false, message: '相册资源已移除或不可访问。', photo: photo);
+      }
+
+      final file = await asset.file;
+      if (file == null || !await file.exists()) {
+        return (ok: false, message: '本地图片文件不可读取。', photo: photo);
+      }
+
+      final rawPhoto = await _db.getPhotoByMediaStoreId(photo.mediaStoreId);
+      final fileHash = (rawPhoto != null && rawPhoto.fileHash.isNotEmpty)
+          ? rawPhoto.fileHash
+          : await _scanner.computeFastFileHash(file);
+
+      final sourceAlbum = _extractAlbumName(photo.relativePath);
+      final String ocrText;
+      if (settings.privacyFilterEnabled) {
+        ocrText = await _ocr.recognizeFileStrict(file);
+      } else {
+        ocrText = await _ocr.recognizeFile(file);
+      }
+
+      if (settings.privacyFilterEnabled) {
+        final check = PrivacyGuard.inspect(
+          ocrText,
+          customKeywords: settings.customSensitiveKeywords,
+        );
+        if (check.isSensitive) {
+          await _db.savePhotoOcrAndSensitive(
+            photoId: photo.photoId,
+            fileHash: fileHash,
+            ocrText: ocrText,
+            isSensitive: true,
+            hitReason: check.joinedReason,
+          );
+          await _traceLogger.logPrivacyBlocked(
+            enabled: settings.aiDiagnosticLogEnabled,
+            photoName: photo.displayName,
+            sourceAlbum: sourceAlbum,
+            hitReason: check.joinedReason,
+          );
+          _bumpDataRevision(immediate: true);
+          final updated = await _db.getPhotoDetail(photo.photoId);
+          return (
+            ok: false,
+            message: '命中本地隐私保护：${check.joinedReason}，已阻断云端上传。',
+            photo: updated,
+          );
+        }
+      }
+
+      final ruleMap = {for (final r in enabledRules) r.id: r};
+      final validEnabledIds = ruleMap.keys.toSet();
+      final ruleSetHash = PromptBuilder.computeRuleSetHash(
+        enabledRules,
+        characterGlossary: settings.characterGlossary,
+      );
+      final systemPrompt = PromptBuilder.buildSystemPrompt(
+        enabledRules,
+        characterGlossary: settings.characterGlossary,
+      );
+
+      final initialMaxSide = ImageCompressor.targetMaxSideForOcr(ocrText);
+      final compressedBytes = await _compressor.compressAsset(
+        asset: asset,
+        ocrText: ocrText,
+      );
+
+      final outcome = await _classifyAndMaybeVerify(
+        settings: settings,
+        asset: asset,
+        sourceAlbum: sourceAlbum,
+        fileName: photo.displayName,
+        hasCameraExif: photo.dateTaken != null,
+        aspectRatio: (photo.width > 0 && photo.height > 0)
+            ? photo.width / photo.height
+            : 0.0,
+        isGif: photo.mimeType.toLowerCase().contains('gif') ||
+            photo.displayName.toLowerCase().endsWith('.gif'),
+        ocrText: ocrText,
+        compressedBytes: compressedBytes,
+        initialMaxSide: initialMaxSide,
+        enabledRules: enabledRules,
+        ruleMap: ruleMap,
+        validEnabledIds: validEnabledIds,
+        ruleSetHash: ruleSetHash,
+        systemPrompt: systemPrompt,
+        primaryStage: 'single_reclassify',
+        verifyStage: 'single_reclassify_verify',
+      );
+      if (outcome == null) {
+        return (ok: false, message: '重新识别已取消。', photo: photo);
+      }
+
+      final parsed = outcome.parsed;
+      await _db.savePhotoOcrAndSensitive(
+        photoId: photo.photoId,
+        fileHash: fileHash,
+        ocrText: ocrText,
+        isSensitive: false,
+        hitReason: '',
+      );
+      await _db.saveClassificationResult(
+        photoId: photo.photoId,
+        categoryId: parsed.categoryId,
+        confidence: parsed.confidence,
+        secondaryCategoryId: parsed.secondaryCategoryId,
+        suggestedName: parsed.suggestedName,
+        reason: parsed.reason,
+        tags: parsed.tags,
+        ruleSetHash: ruleSetHash,
+        modelName: outcome.usedModel,
+        promptTokens: outcome.totalPromptTokens,
+        completionTokens: outcome.totalCompletionTokens,
+        isManualOverride: false,
+      );
+      _bumpDataRevision(immediate: true);
+      final updatedPhoto = await _db.getPhotoDetail(photo.photoId);
+      final catName = ruleMap[parsed.categoryId]?.name ??
+          SystemCategories.uncategorizedName;
+      return (
+        ok: true,
+        message: '已重新识别：$catName（${(parsed.confidence * 100).round()}%）',
+        photo: updatedPhoto,
+      );
+    } on DioException catch (e) {
+      return (
+        ok: false,
+        message: '网络中断：${e.message ?? '请求异常'}',
+        photo: photo,
+      );
+    } catch (e) {
+      return (
+        ok: false,
+        message: '重新识别失败：$e',
+        photo: photo,
       );
     }
   }
