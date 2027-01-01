@@ -169,29 +169,61 @@ class _DuplicatesPageState extends ConsumerState<DuplicatesPage> {
     }
     if (idsToDelete.isEmpty) return;
 
-    final confirmed = await showDialog<bool>(
+    final mode = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('删除所选 ${idsToDelete.length} 张照片？'),
+        title: Text('移入回收站（${idsToDelete.length} 张）？'),
         content: const Text(
-          '将调用系统相册确认删除选中的副本，并保留每组未勾选的照片。此操作不可撤销。',
+          '默认将选中的重复副本移入「回收站」，并保留每组未勾选的照片。你可随时撤销或恢复，也可在「回收站」彻底清空以释放空间。',
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
+            onPressed: () => Navigator.of(ctx).pop(),
             child: const Text('取消'),
           ),
+          TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(ctx).colorScheme.error,
+            ),
+            onPressed: () => Navigator.of(ctx).pop('permanent'),
+            child: const Text('彻底删除'),
+          ),
           FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('确认删除'),
+            onPressed: () => Navigator.of(ctx).pop('trash'),
+            child: const Text('移入回收站'),
           ),
         ],
       ),
     );
-    if (confirmed != true || !mounted) return;
+    if (mode == null || !mounted) return;
 
     setState(() => _deleting = true);
     try {
+      final db = ref.read(appDatabaseProvider);
+      final revNotifier = ref.read(dataRevisionProvider.notifier);
+
+      if (mode == 'trash') {
+        await db.movePhotosToTrash(idsToDelete);
+        _selectedToDelete.clear();
+        revNotifier.state++;
+        if (!mounted) return;
+        final messenger = ScaffoldMessenger.of(context);
+        messenger.hideCurrentSnackBar();
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text('已移入回收站（${idsToDelete.length} 张），可在回收站彻底清空'),
+            action: SnackBarAction(
+              label: '撤销',
+              onPressed: () async {
+                await db.restorePhotosFromTrash(idsToDelete);
+                revNotifier.state++;
+              },
+            ),
+          ),
+        );
+        return;
+      }
+
       final deletedMediaIds =
           await PhotoManager.editor.deleteWithIds(mediaIdsToDelete);
       if (deletedMediaIds.isEmpty) {
@@ -210,17 +242,17 @@ class _DuplicatesPageState extends ConsumerState<DuplicatesPage> {
           }
         }
       }
-      await ref.read(appDatabaseProvider).deletePhotoRecords(deletedPhotoIds);
+      await db.permanentlyDeletePhotos(deletedPhotoIds);
       await ref.read(classificationPipelineProvider.notifier).rescanDuplicates();
       _selectedToDelete.clear();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已删除 ${deletedPhotoIds.length} 张重复照片')),
+        SnackBar(content: Text('已彻底删除 ${deletedPhotoIds.length} 张重复照片')),
       );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('删除失败：$e')),
+        SnackBar(content: Text('操作失败：$e')),
       );
     } finally {
       if (mounted) setState(() => _deleting = false);
@@ -344,7 +376,7 @@ class _DuplicatesPageState extends ConsumerState<DuplicatesPage> {
                                 : () => _deleteSelected(groups),
                             icon: const Icon(Icons.delete_outline_rounded,
                                 size: 18),
-                            label: Text(_deleting ? '删除中…' : '删除所选'),
+                            label: Text(_deleting ? '处理中…' : '移入回收站'),
                           ),
                         ],
                       ),
@@ -499,6 +531,12 @@ class _DuplicateGroupCard extends StatelessWidget {
                                   AssetThumbnail(
                                     mediaStoreId: photo.mediaStoreId,
                                     size: 240,
+                                    isGif: photo.mimeType
+                                            .toLowerCase()
+                                            .contains('gif') ||
+                                        photo.displayName
+                                            .toLowerCase()
+                                            .endsWith('.gif'),
                                   ),
                                   Positioned(
                                     top: 6,
@@ -627,15 +665,20 @@ class _DuplicateComparePageState extends State<_DuplicateComparePage> {
             itemCount: widget.group.photos.length,
             onPageChanged: (idx) => setState(() => _currentIndex = idx),
             itemBuilder: (context, idx) {
+              final item = widget.group.photos[idx];
+              final isGif = item.mimeType.toLowerCase().contains('gif') ||
+                  item.displayName.toLowerCase().endsWith('.gif');
               return InteractiveViewer(
                 minScale: 1.0,
                 maxScale: 5.0,
                 child: Center(
                   child: AssetThumbnail(
-                    mediaStoreId: widget.group.photos[idx].mediaStoreId,
+                    mediaStoreId: item.mediaStoreId,
                     size: 1440,
                     fit: BoxFit.contain,
                     fullResolution: true,
+                    isGif: isGif,
+                    animateGif: isGif,
                   ),
                 ),
               );

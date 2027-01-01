@@ -82,10 +82,45 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
   bool get _isUncategorized =>
       widget.categoryId == SystemCategories.uncategorized;
   bool get _isAllPhotos => widget.categoryId == SystemCategories.allPhotos;
-  bool get _isCustomCategory => !widget.isSystem && !_isAllPhotos;
+  bool get _isTrash => widget.categoryId == SystemCategories.trash;
+  bool get _isVideos => widget.categoryId == SystemCategories.videos;
+  bool get _isCustomCategory =>
+      !widget.isSystem && !_isAllPhotos && !_isTrash && !_isVideos;
   bool get _useMonthGrouping =>
-      _sortOrder == PhotoSortOrder.newestFirst ||
-      _sortOrder == PhotoSortOrder.oldestFirst;
+      !_isTrash &&
+      (_sortOrder == PhotoSortOrder.newestFirst ||
+          _sortOrder == PhotoSortOrder.oldestFirst);
+
+  static bool _isGifPhoto(PhotoWithClassification photo) {
+    if (photo.isVideo) return false;
+    return photo.mimeType.toLowerCase().contains('gif') ||
+        photo.displayName.toLowerCase().endsWith('.gif');
+  }
+
+  static String _formatVideoDuration(int durationMs) {
+    final totalSeconds = (durationMs / 1000).round().clamp(0, 359999);
+    final hours = totalSeconds ~/ 3600;
+    final minutes = (totalSeconds % 3600) ~/ 60;
+    final seconds = totalSeconds % 60;
+    final mm = minutes.toString().padLeft(2, '0');
+    final ss = seconds.toString().padLeft(2, '0');
+    if (hours > 0) {
+      return '$hours:$mm:$ss';
+    }
+    return '$mm:$ss';
+  }
+
+  static ({String stem, String ext}) _splitFileName(String displayName) {
+    final trimmed = displayName.trim();
+    final dotIdx = trimmed.lastIndexOf('.');
+    if (dotIdx <= 0 || dotIdx == trimmed.length - 1) {
+      return (stem: trimmed, ext: '');
+    }
+    return (
+      stem: trimmed.substring(0, dotIdx),
+      ext: trimmed.substring(dotIdx),
+    );
+  }
 
   @override
   void initState() {
@@ -148,12 +183,14 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
   List<PhotoWithClassification> get _displayPhotos {
     final raw = _photos ?? const <PhotoWithClassification>[];
     final filtered = raw.where((p) {
+      if (_isTrash) return true;
       switch (_quickFilter) {
         case _PhotoQuickFilter.all:
           return true;
         case _PhotoQuickFilter.hasOcr:
-          return p.ocrText.trim().isNotEmpty;
+          return _isVideos ? true : p.ocrText.trim().isNotEmpty;
         case _PhotoQuickFilter.screenshot:
+          if (_isVideos) return true;
           final lowerPath = p.relativePath.toLowerCase();
           final lowerName = p.displayName.toLowerCase();
           return lowerPath.contains('screenshot') ||
@@ -161,8 +198,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
               lowerPath.contains('截图') ||
               lowerPath.contains('截屏');
         case _PhotoQuickFilter.gif:
-          return p.mimeType.toLowerCase().contains('gif') ||
-              p.displayName.toLowerCase().endsWith('.gif');
+          return _isVideos ? true : _isGifPhoto(p);
         case _PhotoQuickFilter.portrait:
           return p.width > 0 && p.height > p.width;
         case _PhotoQuickFilter.landscape:
@@ -171,8 +207,14 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
     }).toList();
 
     filtered.sort((a, b) {
-      final tA = (a.dateTaken ?? a.dateModified).millisecondsSinceEpoch;
-      final tB = (b.dateTaken ?? b.dateModified).millisecondsSinceEpoch;
+      final tA = (_isTrash
+              ? (a.deletedAt ?? a.dateTaken ?? a.dateModified)
+              : (a.dateTaken ?? a.dateModified))
+          .millisecondsSinceEpoch;
+      final tB = (_isTrash
+              ? (b.deletedAt ?? b.dateTaken ?? b.dateModified)
+              : (b.dateTaken ?? b.dateModified))
+          .millisecondsSinceEpoch;
       switch (_sortOrder) {
         case PhotoSortOrder.newestFirst:
           final cmp = tB.compareTo(tA);
@@ -188,6 +230,9 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
           final cmp = b.fileSize.compareTo(a.fileSize);
           return cmp != 0 ? cmp : tB.compareTo(tA);
         case PhotoSortOrder.confidenceDesc:
+          if (_isTrash || _isVideos) {
+            return tB.compareTo(tA);
+          }
           final cA = a.confidence ?? -1.0;
           final cB = b.confidence ?? -1.0;
           final cmp = cB.compareTo(cA);
@@ -216,9 +261,13 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
     });
     try {
       final db = ref.read(appDatabaseProvider);
-      final list = _isAllPhotos
-          ? await db.getAllIndexedPhotos()
-          : await db.getPhotosByCategory(widget.categoryId);
+      final list = _isTrash
+          ? await db.getTrashPhotos(sortOrder: _sortOrder)
+          : _isVideos
+              ? await db.getVideoPhotos(sortOrder: _sortOrder)
+              : _isAllPhotos
+                  ? await db.getAllIndexedPhotos()
+                  : await db.getPhotosByCategory(widget.categoryId);
       bool pinned = _isPinned;
       if (_isCustomCategory) {
         final cats = await db.getAllCategories(includeSystem: false);
@@ -550,6 +599,28 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
     await _loadPhotos();
   }
 
+  Future<void> _promptAllFilesPermission({required String reason}) async {
+    final nativeOps = ref.read(nativeFileOpsServiceProvider);
+    final goGrant = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('需要文件管理权限'),
+        content: Text(reason),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('暂不'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('去开启'),
+          ),
+        ],
+      ),
+    );
+    if (goGrant == true) await nativeOps.requestAllFilesAccess();
+  }
+
   Future<void> _batchPhysicalOrganize() async {
     final allPhotos = _photos ?? const [];
     final targets = allPhotos
@@ -561,26 +632,9 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
     final hasAccess = await nativeOps.hasAllFilesAccess();
     if (!mounted) return;
     if (!hasAccess) {
-      final goGrant = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('需要文件管理权限'),
-          content: const Text(
-            '物理移动或重命名原文件需要开启“所有文件访问权限”。操作全程记录账本，可随时一键撤销。',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('暂不'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('去开启'),
-            ),
-          ],
-        ),
+      await _promptAllFilesPermission(
+        reason: '物理移动或重命名原文件需要开启“所有文件访问权限”。操作全程记录账本，可随时一键撤销。',
       );
-      if (goGrant == true) await nativeOps.requestAllFilesAccess();
       return;
     }
 
@@ -689,56 +743,285 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
     }
   }
 
-  Future<void> _batchDeleteSelected() async {
+  Future<void> _softDeleteSelected() async {
     final allPhotos = _photos ?? const [];
     final targets = allPhotos
         .where((p) => _selectedIds.contains(p.photoId))
         .toList(growable: false);
     if (targets.isEmpty) return;
 
+    final ids = targets.map((e) => e.photoId).toList(growable: false);
+    final db = ref.read(appDatabaseProvider);
+    final revNotifier = ref.read(dataRevisionProvider.notifier);
+
+    try {
+      await db.movePhotosToTrash(ids);
+      revNotifier.state++;
+      if (!mounted) return;
+      setState(() {
+        _selectedIds.clear();
+        _inSelectionMode = false;
+      });
+      await _loadPhotos();
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('已移入回收站（${ids.length} 项）'),
+          action: SnackBarAction(
+            label: '撤销',
+            onPressed: () async {
+              await db.restorePhotosFromTrash(ids);
+              revNotifier.state++;
+              if (mounted) {
+                await _loadPhotos();
+              }
+            },
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('移入回收站失败：$e')),
+      );
+    }
+  }
+
+  Future<void> _restoreSelectedFromTrash() async {
+    final ids = _selectedIds.toList(growable: false);
+    if (ids.isEmpty) return;
+    try {
+      await ref.read(appDatabaseProvider).restorePhotosFromTrash(ids);
+      ref.read(dataRevisionProvider.notifier).state++;
+      if (!mounted) return;
+      setState(() {
+        _selectedIds.clear();
+        _inSelectionMode = false;
+      });
+      await _loadPhotos();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已恢复 ${ids.length} 项')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('恢复失败：$e')),
+      );
+    }
+  }
+
+  Future<void> _permanentlyDeleteTargets(
+    List<PhotoWithClassification> targets, {
+    required bool isEmptyAll,
+  }) async {
+    if (targets.isEmpty) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('删除所选 ${targets.length} 张照片？'),
-        content: const Text('将调用系统相册确认删除原图，此操作不可撤销。'),
+        title: Text(
+          isEmptyAll
+              ? '清空回收站？'
+              : '彻底删除所选 ${targets.length} 项？',
+        ),
+        content: Text(
+          isEmptyAll
+              ? '将调用系统相册永久删除回收站中的全部 ${targets.length} 项原文件，此操作不可撤销。'
+              : '将调用系统相册永久删除所选原文件，此操作不可撤销。',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
             child: const Text('取消'),
           ),
           FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('确认删除'),
+            child: Text(isEmptyAll ? '确认清空' : '彻底删除'),
           ),
         ],
       ),
     );
     if (confirmed != true || !mounted) return;
 
+    setState(() => _organizing = true);
     try {
       final deletedMediaIds = await PhotoManager.editor
           .deleteWithIds(targets.map((e) => e.mediaStoreId).toList());
-      if (deletedMediaIds.isEmpty || !mounted) return;
+      if (deletedMediaIds.isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('未删除任何文件（可能已取消系统授权）')),
+          );
+        }
+        return;
+      }
       final deletedPhotoIds = targets
           .where((p) => deletedMediaIds.contains(p.mediaStoreId))
           .map((p) => p.photoId)
-          .toList();
-      await ref.read(appDatabaseProvider).deletePhotoRecords(deletedPhotoIds);
+          .toList(growable: false);
+      await ref
+          .read(appDatabaseProvider)
+          .permanentlyDeletePhotos(deletedPhotoIds);
       ref.read(dataRevisionProvider.notifier).state++;
+      if (!mounted) return;
       setState(() {
-      _selectedIds.clear();
-      _inSelectionMode = false;
-    });
+        _selectedIds.clear();
+        _inSelectionMode = false;
+      });
       await _loadPhotos();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已删除 ${deletedPhotoIds.length} 张照片')),
+        SnackBar(
+          content: Text(
+            isEmptyAll
+                ? '已清空回收站（彻底删除 ${deletedPhotoIds.length} 项）'
+                : '已彻底删除 ${deletedPhotoIds.length} 项',
+          ),
+        ),
       );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('删除失败：$e')),
+        SnackBar(content: Text('彻底删除失败：$e')),
       );
+    } finally {
+      if (mounted) setState(() => _organizing = false);
+    }
+  }
+
+  Future<void> _emptyTrash() async {
+    final targets = _photos ?? const <PhotoWithClassification>[];
+    if (targets.isEmpty) return;
+    await _permanentlyDeleteTargets(targets, isEmptyAll: true);
+  }
+
+  Future<void> _batchPermanentlyDeleteSelected() async {
+    final allPhotos = _photos ?? const [];
+    final targets = allPhotos
+        .where((p) => _selectedIds.contains(p.photoId))
+        .toList(growable: false);
+    await _permanentlyDeleteTargets(targets, isEmptyAll: false);
+  }
+
+  Future<void> _batchMoveVideosToAppFolder() async {
+    final allPhotos = _photos ?? const [];
+    final targets = allPhotos
+        .where((p) => _selectedIds.contains(p.photoId))
+        .toList(growable: false);
+    if (targets.isEmpty) return;
+
+    setState(() => _organizing = true);
+    try {
+      final summary = await ref
+          .read(physicalOrganizerServiceProvider)
+          .moveVideosToAppFolder(videos: targets);
+      if (!mounted) return;
+      if (summary.needsAllFilesPermission) {
+        await _promptAllFilesPermission(
+          reason:
+              '移动视频至 ${AppDefaults.defaultVideoFolder} 需要开启“所有文件访问权限”。操作全程记录账本，可随时一键撤销。',
+        );
+        return;
+      }
+      ref.read(dataRevisionProvider.notifier).state++;
+      setState(() {
+        _selectedIds.clear();
+        _inSelectionMode = false;
+      });
+      await _loadPhotos();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '已移至 ${AppDefaults.defaultVideoFolder}：${summary.succeeded} 个'
+            '${summary.skippedAppResource > 0 ? ' · 跳过受保护文件 ${summary.skippedAppResource}' : ''}'
+            '${summary.failed > 0 ? ' · 失败 ${summary.failed}' : ''}',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('移动视频失败：$e')),
+      );
+    } finally {
+      if (mounted) setState(() => _organizing = false);
+    }
+  }
+
+  Future<void> _renameSingleSelected() async {
+    if (_selectedIds.length != 1) return;
+    final selectedId = _selectedIds.first;
+    final allPhotos = _photos ?? const [];
+    PhotoWithClassification? target;
+    for (final item in allPhotos) {
+      if (item.photoId == selectedId) {
+        target = item;
+        break;
+      }
+    }
+    if (target == null) return;
+
+    final parts = _splitFileName(target.displayName);
+    final newStem = await showDialog<String>(
+      context: context,
+      builder: (_) => _RenameMediaDialog(
+        title: target!.isVideo ? '重命名视频' : '重命名照片',
+        initialStem: parts.stem,
+        extension: parts.ext,
+      ),
+    );
+    if (newStem == null || newStem.isEmpty || !mounted) return;
+
+    setState(() => _organizing = true);
+    try {
+      final summary = await ref
+          .read(physicalOrganizerServiceProvider)
+          .renamePhotoOrVideo(item: target, newStemName: newStem);
+      if (!mounted) return;
+      if (summary.needsAllFilesPermission) {
+        await _promptAllFilesPermission(
+          reason: '重命名原文件需要开启“所有文件访问权限”。操作全程记录账本，可随时一键撤销。',
+        );
+        return;
+      }
+      if (summary.succeeded > 0) {
+        ref.read(dataRevisionProvider.notifier).state++;
+        setState(() {
+          _selectedIds.clear();
+          _inSelectionMode = false;
+        });
+        await _loadPhotos();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              '已重命名为 ${summary.updatedDisplayName ?? '$newStem${parts.ext}'}',
+            ),
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              summary.errors.isNotEmpty ? summary.errors.first : '重命名失败',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('重命名失败：$e')),
+      );
+    } finally {
+      if (mounted) setState(() => _organizing = false);
     }
   }
 
@@ -778,11 +1061,11 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
     final width = MediaQuery.sizeOf(context).width;
     final g = StarfolioGlassTheme.of(context);
     final bottomSafe = MediaQuery.viewPaddingOf(context).bottom;
-    final crossAxisCount = width >= 1100
-        ? 5
-        : width >= 720
-            ? 4
-            : 3;
+    final crossAxisCount = width >= 900
+        ? 8
+        : width >= 600
+            ? 6
+            : 4;
     final displayList = _displayPhotos;
     _currentDisplayList = displayList;
     final monthGroups =
@@ -816,7 +1099,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
                 : null,
             title: Text(
               _selectionMode
-                  ? '已选 ${_selectedIds.length} 张'
+                  ? '已选 ${_selectedIds.length} ${(_isTrash || _isVideos) ? '项' : '张'}'
                   : widget.categoryName,
             ),
             actions: [
@@ -834,6 +1117,15 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
                   child: Text(allSelected ? '取消全选' : '全选'),
                 )
               else ...[
+                if (_isTrash && (_photos?.isNotEmpty ?? false))
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      foregroundColor: Theme.of(context).colorScheme.error,
+                    ),
+                    onPressed: _organizing ? null : _emptyTrash,
+                    icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+                    label: const Text('清空回收站'),
+                  ),
                 if (_isUncategorized)
                   TextButton.icon(
                     onPressed: () {
@@ -853,23 +1145,24 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
                   tooltip: '排序',
                   icon: const Icon(Icons.sort_rounded),
                   onSelected: (order) => setState(() => _sortOrder = order),
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(
+                  itemBuilder: (_) => [
+                    const PopupMenuItem(
                       value: PhotoSortOrder.newestFirst,
                       child: Text('时间最新优先'),
                     ),
-                    PopupMenuItem(
+                    const PopupMenuItem(
                       value: PhotoSortOrder.oldestFirst,
                       child: Text('时间最早优先'),
                     ),
-                    PopupMenuItem(
+                    const PopupMenuItem(
                       value: PhotoSortOrder.largestFirst,
                       child: Text('文件最大优先'),
                     ),
-                    PopupMenuItem(
-                      value: PhotoSortOrder.confidenceDesc,
-                      child: Text('AI 把握度优先'),
-                    ),
+                    if (!_isTrash && !_isVideos)
+                      const PopupMenuItem(
+                        value: PhotoSortOrder.confidenceDesc,
+                        child: Text('AI 把握度优先'),
+                      ),
                   ],
                 ),
                 if (_isCustomCategory)
@@ -910,11 +1203,23 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
                       )
                     : (_photos == null || _photos!.isEmpty)
                         ? EmptyStateView(
-                            icon: Icons.photo_outlined,
-                            title: '此相簿暂无照片',
-                            message: _isCustomCategory
-                                ? '可以等待 AI 自动归类，或点右下角「+」手动移入照片。'
-                                : '扫描新图或完成整理后，对应照片会显示在这里。',
+                            icon: _isTrash
+                                ? Icons.delete_outline_rounded
+                                : _isVideos
+                                    ? Icons.videocam_off_outlined
+                                    : Icons.photo_outlined,
+                            title: _isTrash
+                                ? '回收站为空'
+                                : _isVideos
+                                    ? '暂无本地视频'
+                                    : '此相簿暂无照片',
+                            message: _isTrash
+                                ? '删除的照片或视频会先暂存在这里，可随时恢复或彻底清空。'
+                                : _isVideos
+                                    ? '扫描设备相册后，本地视频会自动收纳在这里。'
+                                    : _isCustomCategory
+                                        ? '可以等待 AI 自动归类，或点右下角「+」手动移入照片。'
+                                        : '扫描新图或完成整理后，对应照片会显示在这里。',
                             action: _isCustomCategory
                                 ? FilledButton.icon(
                                     onPressed: _manualAddPhotos,
@@ -958,34 +1263,64 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
                                 child: CustomScrollView(
                                   controller: _scrollController,
                                   slivers: [
-                                SliverToBoxAdapter(
-                                  child: SingleChildScrollView(
-                                    scrollDirection: Axis.horizontal,
-                                    padding:
-                                        const EdgeInsets.fromLTRB(12, 4, 12, 8),
-                                    child: Row(
-                                      children: [
-                                        for (final (f, label) in const [
-                                          (_PhotoQuickFilter.all, '全部'),
-                                          (_PhotoQuickFilter.hasOcr, '含文字'),
-                                          (_PhotoQuickFilter.screenshot, '截图'),
-                                          (_PhotoQuickFilter.gif, 'GIF'),
-                                          (_PhotoQuickFilter.portrait, '竖屏'),
-                                          (_PhotoQuickFilter.landscape, '横屏'),
-                                        ]) ...[
-                                          CompactGlassPill(
-                                            label: label,
-                                            selected: _quickFilter == f,
-                                            onTap: () => setState(
-                                              () => _quickFilter = f,
+                                if (!_isTrash)
+                                  SliverToBoxAdapter(
+                                    child: SingleChildScrollView(
+                                      scrollDirection: Axis.horizontal,
+                                      padding: const EdgeInsets.fromLTRB(
+                                        10,
+                                        4,
+                                        10,
+                                        8,
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          for (final (f, label) in _isVideos
+                                              ? const [
+                                                  (_PhotoQuickFilter.all, '全部'),
+                                                  (
+                                                    _PhotoQuickFilter.portrait,
+                                                    '竖屏'
+                                                  ),
+                                                  (
+                                                    _PhotoQuickFilter.landscape,
+                                                    '横屏'
+                                                  ),
+                                                ]
+                                              : const [
+                                                  (_PhotoQuickFilter.all, '全部'),
+                                                  (
+                                                    _PhotoQuickFilter.hasOcr,
+                                                    '含文字'
+                                                  ),
+                                                  (
+                                                    _PhotoQuickFilter
+                                                        .screenshot,
+                                                    '截图'
+                                                  ),
+                                                  (_PhotoQuickFilter.gif, 'GIF'),
+                                                  (
+                                                    _PhotoQuickFilter.portrait,
+                                                    '竖屏'
+                                                  ),
+                                                  (
+                                                    _PhotoQuickFilter.landscape,
+                                                    '横屏'
+                                                  ),
+                                                ]) ...[
+                                            CompactGlassPill(
+                                              label: label,
+                                              selected: _quickFilter == f,
+                                              onTap: () => setState(
+                                                () => _quickFilter = f,
+                                              ),
                                             ),
-                                          ),
-                                          const SizedBox(width: 6),
+                                            const SizedBox(width: 6),
+                                          ],
                                         ],
-                                      ],
+                                      ),
                                     ),
                                   ),
-                                ),
                                 if (displayList.isEmpty)
                                   const SliverFillRemaining(
                                     hasScrollBody: false,
@@ -1063,7 +1398,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
                                     ),
                                     SliverPadding(
                                       padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
+                                        horizontal: 8,
                                       ),
                                       sliver: _buildGridSliver(
                                         items: group.photos,
@@ -1074,8 +1409,11 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
                                   ],
                                 ] else
                                   SliverPadding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
+                                    padding: const EdgeInsets.fromLTRB(
+                                      8,
+                                      6,
+                                      8,
+                                      0,
                                     ),
                                     sliver: _buildGridSliver(
                                       items: displayList,
@@ -1182,93 +1520,17 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
                               ),
                             if (_selectionMode)
                               Positioned(
-                                left: 16,
-                                right: 16,
+                                left: 14,
+                                right: 14,
                                 bottom: 14 + bottomSafe,
                                 child: LiquidGlassSurface(
                                   borderRadius: BorderRadius.circular(24),
                                   blurSigma: 14,
                                   padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 8,
+                                    horizontal: 6,
+                                    vertical: 6,
                                   ),
-                                  child: Row(
-                                    children: [
-                                      Expanded(
-                                        child: TextButton.icon(
-                                          style: TextButton.styleFrom(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                              vertical: 8,
-                                            ),
-                                          ),
-                                          onPressed: _selectedIds.isEmpty
-                                              ? null
-                                              : _batchMoveCategory,
-                                          icon: const Icon(
-                                            Icons.drive_file_move_outline,
-                                            size: 17,
-                                          ),
-                                          label: const Text(
-                                            '改分类',
-                                            maxLines: 1,
-                                            softWrap: false,
-                                            overflow: TextOverflow.fade,
-                                          ),
-                                        ),
-                                      ),
-                                      Expanded(
-                                        child: TextButton.icon(
-                                          style: TextButton.styleFrom(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                              vertical: 8,
-                                            ),
-                                          ),
-                                          onPressed: (_organizing ||
-                                                  _selectedIds.isEmpty)
-                                              ? null
-                                              : _batchPhysicalOrganize,
-                                          icon: const Icon(
-                                            Icons.folder_copy_outlined,
-                                            size: 17,
-                                          ),
-                                          label: Text(
-                                            _organizing ? '整理中' : '物理整理',
-                                            maxLines: 1,
-                                            softWrap: false,
-                                            overflow: TextOverflow.fade,
-                                          ),
-                                        ),
-                                      ),
-                                      Expanded(
-                                        child: TextButton.icon(
-                                          style: TextButton.styleFrom(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                              vertical: 8,
-                                            ),
-                                            foregroundColor: Theme.of(context)
-                                                .colorScheme
-                                                .error,
-                                          ),
-                                          onPressed: _selectedIds.isEmpty
-                                              ? null
-                                              : _batchDeleteSelected,
-                                          icon: const Icon(
-                                            Icons.delete_outline_rounded,
-                                            size: 17,
-                                          ),
-                                          label: const Text(
-                                            '删除',
-                                            maxLines: 1,
-                                            softWrap: false,
-                                            overflow: TextOverflow.fade,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
+                                  child: _buildSelectionActionsRow(context),
                                 ),
                               ),
                           ],
@@ -1276,6 +1538,105 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildSelectionActionsRow(BuildContext context) {
+    final hasSelection = _selectedIds.isNotEmpty;
+    final isSingle = _selectedIds.length == 1;
+    final busy = _organizing;
+
+    if (_isTrash) {
+      return Row(
+        children: [
+          Expanded(
+            child: _SelectionBarAction(
+              icon: Icons.restore_rounded,
+              label: '恢复',
+              onTap: (!hasSelection || busy)
+                  ? null
+                  : _restoreSelectedFromTrash,
+            ),
+          ),
+          Expanded(
+            child: _SelectionBarAction(
+              icon: Icons.delete_forever_outlined,
+              label: busy ? '删除中' : '彻底删除',
+              destructive: true,
+              onTap: (!hasSelection || busy)
+                  ? null
+                  : _batchPermanentlyDeleteSelected,
+            ),
+          ),
+        ],
+      );
+    }
+
+    if (_isVideos) {
+      return Row(
+        children: [
+          Expanded(
+            child: _SelectionBarAction(
+              icon: Icons.drive_file_move_outline,
+              label: busy ? '移动中' : '移至视频目录',
+              onTap: (!hasSelection || busy)
+                  ? null
+                  : _batchMoveVideosToAppFolder,
+            ),
+          ),
+          if (isSingle)
+            Expanded(
+              child: _SelectionBarAction(
+                icon: Icons.drive_file_rename_outline,
+                label: '重命名',
+                onTap: busy ? null : _renameSingleSelected,
+              ),
+            ),
+          Expanded(
+            child: _SelectionBarAction(
+              icon: Icons.delete_outline_rounded,
+              label: '移入回收站',
+              destructive: true,
+              onTap: (!hasSelection || busy) ? null : _softDeleteSelected,
+            ),
+          ),
+        ],
+      );
+    }
+
+    return Row(
+      children: [
+        Expanded(
+          child: _SelectionBarAction(
+            icon: Icons.drive_file_move_outline,
+            label: '改分类',
+            onTap: (!hasSelection || busy) ? null : _batchMoveCategory,
+          ),
+        ),
+        if (isSingle)
+          Expanded(
+            child: _SelectionBarAction(
+              icon: Icons.drive_file_rename_outline,
+              label: '重命名',
+              onTap: busy ? null : _renameSingleSelected,
+            ),
+          ),
+        Expanded(
+          child: _SelectionBarAction(
+            icon: Icons.folder_copy_outlined,
+            label: busy ? '整理中' : '物理整理',
+            onTap: (!hasSelection || busy) ? null : _batchPhysicalOrganize,
+          ),
+        ),
+        Expanded(
+          child: _SelectionBarAction(
+            icon: Icons.delete_outline_rounded,
+            label: '删除',
+            destructive: true,
+            onTap: (!hasSelection || busy) ? null : _softDeleteSelected,
+          ),
+        ),
+      ],
     );
   }
 
@@ -1287,9 +1648,9 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
     return SliverGrid.builder(
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: crossAxisCount,
-        crossAxisSpacing: 6,
-        mainAxisSpacing: 6,
-        childAspectRatio: 0.84,
+        crossAxisSpacing: 4,
+        mainAxisSpacing: 4,
+        childAspectRatio: 0.78,
       ),
       itemCount: items.length,
       itemBuilder: (context, index) {
@@ -1456,6 +1817,171 @@ class _TimelineFastScrollerState extends State<_TimelineFastScroller> {
   }
 }
 
+class _RenameMediaDialog extends StatefulWidget {
+  const _RenameMediaDialog({
+    required this.title,
+    required this.initialStem,
+    required this.extension,
+  });
+
+  final String title;
+  final String initialStem;
+  final String extension;
+
+  @override
+  State<_RenameMediaDialog> createState() => _RenameMediaDialogState();
+}
+
+class _RenameMediaDialogState extends State<_RenameMediaDialog> {
+  late final TextEditingController _controller =
+      TextEditingController(text: widget.initialStem);
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final trimmed = _controller.text.trim();
+    if (trimmed.isEmpty) {
+      setState(() => _errorText = '文件名不能为空');
+      return;
+    }
+    Navigator.of(context).pop(trimmed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return AlertDialog(
+      title: Text(widget.title),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _controller,
+                    autofocus: true,
+                    textInputAction: TextInputAction.done,
+                    onSubmitted: (_) => _submit(),
+                    onChanged: (_) {
+                      if (_errorText != null) {
+                        setState(() => _errorText = null);
+                      }
+                    },
+                    decoration: InputDecoration(
+                      labelText: '新文件名',
+                      hintText: '输入新名称（自动保留后缀）',
+                      errorText: _errorText,
+                    ),
+                  ),
+                ),
+                if (widget.extension.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: scheme.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      widget.extension,
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '仅在原目录就地改名，保留原扩展名并记录到整理账本。',
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: const Text('确定'),
+        ),
+      ],
+    );
+  }
+}
+
+class _SelectionBarAction extends StatelessWidget {
+  const _SelectionBarAction({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.destructive = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+  final bool destructive;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final enabled = onTap != null;
+    final baseColor = destructive ? scheme.error : scheme.primary;
+    final fg = enabled
+        ? baseColor
+        : scheme.onSurface.withValues(alpha: 0.36);
+
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 19, color: fg),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: fg,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _PhotoGridTile extends StatelessWidget {
   const _PhotoGridTile({
     super.key,
@@ -1473,8 +1999,11 @@ class _PhotoGridTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final isGif = _CategoryPhotosPageState._isGifPhoto(photo);
+    final isVideo = photo.isVideo;
+
     return GlassSurfaceCard(
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(10),
       padding: EdgeInsets.zero,
       onTap: onTap,
       child: Column(
@@ -1483,7 +2012,7 @@ class _PhotoGridTile extends StatelessWidget {
           Expanded(
             child: ClipRRect(
               borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(13),
+                top: Radius.circular(9),
               ),
               child: Stack(
                 fit: StackFit.expand,
@@ -1492,39 +2021,105 @@ class _PhotoGridTile extends StatelessWidget {
                     tag: 'photo_${photo.photoId}',
                     child: AssetThumbnail(
                       mediaStoreId: photo.mediaStoreId,
-                      size: 280,
+                      size: 240,
+                      isGif: isGif,
                     ),
                   ),
                   if (photo.privacyFlag)
                     Positioned(
-                      top: 6,
-                      left: 6,
+                      top: 4,
+                      left: 4,
                       child: Container(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
+                          horizontal: 5,
+                          vertical: 1.5,
                         ),
                         decoration: BoxDecoration(
                           color: Colors.red.shade700.withValues(alpha: 0.9),
-                          borderRadius: BorderRadius.circular(6),
+                          borderRadius: BorderRadius.circular(5),
                         ),
                         child: const Text(
                           '隐私',
                           style: TextStyle(
                             color: Colors.white,
-                            fontSize: 10,
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                       ),
                     ),
                   if (selectionMode)
                     Positioned(
-                      top: 6,
-                      right: 6,
+                      top: 4,
+                      right: 4,
                       child: PhotoSelectionBadge(
                         selected: selected,
+                        size: 20,
+                        borderWidth: 1.6,
                         selectedColor: scheme.primary,
                         selectedIcon: Icons.check_rounded,
+                      ),
+                    ),
+                  if (isVideo)
+                    Positioned(
+                      right: 4,
+                      bottom: 4,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.66),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.play_arrow_rounded,
+                              size: 11,
+                              color: Colors.white,
+                            ),
+                            const SizedBox(width: 1),
+                            Text(
+                              _CategoryPhotosPageState._formatVideoDuration(
+                                photo.durationMs,
+                              ),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w600,
+                                height: 1.1,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  else if (isGif)
+                    Positioned(
+                      right: 4,
+                      bottom: 4,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 1.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.66),
+                          borderRadius: BorderRadius.circular(5),
+                        ),
+                        child: const Text(
+                          'GIF',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.2,
+                            height: 1.1,
+                          ),
+                        ),
                       ),
                     ),
                 ],
@@ -1532,12 +2127,13 @@ class _PhotoGridTile extends StatelessWidget {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
             child: Text(
               photo.displayTitle,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    fontSize: 10.5,
                     fontWeight: FontWeight.w600,
                   ),
             ),

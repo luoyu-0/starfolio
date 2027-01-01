@@ -212,6 +212,36 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
     ref.read(dataRevisionProvider.notifier).state++;
   }
 
+  Future<void> _openTrash() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => const CategoryPhotosPage(
+          categoryId: SystemCategories.trash,
+          categoryName: SystemCategories.trashName,
+          categoryColor: Color(SystemCategories.trashColor),
+          isSystem: true,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    ref.read(dataRevisionProvider.notifier).state++;
+  }
+
+  Future<void> _openVideos() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => const CategoryPhotosPage(
+          categoryId: SystemCategories.videos,
+          categoryName: SystemCategories.videosName,
+          categoryColor: Color(SystemCategories.videosColor),
+          isSystem: true,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    ref.read(dataRevisionProvider.notifier).state++;
+  }
+
   Future<void> _showAlbumContextMenu(CategorySummary summary) async {
     HapticFeedback.mediumImpact();
     final g = StarfolioGlassTheme.of(context);
@@ -766,6 +796,8 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                   context,
                   summaries,
                   totalPhotos: stats?.totalPhotos ?? 0,
+                  trashCount: stats?.trashCount ?? 0,
+                  videoCount: stats?.videoCount ?? 0,
                   hasApiKey: hasApiKey,
                   hasPending: (stats?.pendingCount ?? 0) > 0,
                 ),
@@ -1001,6 +1033,8 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                   child: AssetThumbnail(
                     mediaStoreId: item.mediaStoreId,
                     size: 200,
+                    isGif: item.mimeType.toLowerCase().contains('gif') ||
+                        item.displayName.toLowerCase().endsWith('.gif'),
                     borderRadius: BorderRadius.circular(12),
                   ),
                 ),
@@ -1082,18 +1116,28 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
     BuildContext context,
     List<CategorySummary> summaries, {
     required int totalPhotos,
+    required int trashCount,
+    required int videoCount,
     required bool hasApiKey,
     required bool hasPending,
   }) {
     final customList = summaries.where((s) => !s.category.isSystem).toList();
-    final systemList = summaries.where((s) => s.category.isSystem).toList();
+    final systemMap = <String, CategorySummary>{
+      for (final s in summaries.where((s) => s.category.isSystem))
+        s.category.id: s,
+    };
+    final uncategorizedSummary = systemMap[SystemCategories.uncategorized];
+    final duplicatesSummary = systemMap[SystemCategories.duplicates];
+    final excludedSummary = systemMap[SystemCategories.excluded];
+
     final width = MediaQuery.sizeOf(context).width;
-    final crossAxisCount = width >= 1100
-        ? 4
-        : width >= 720
-            ? 3
-            : 2;
+    final crossAxisCount = width >= 900
+        ? 5
+        : width >= 600
+            ? 4
+            : 3;
     final showOnboarding = !hasApiKey || customList.isEmpty;
+    final scheme = Theme.of(context).colorScheme;
 
     return SliverPadding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -1125,7 +1169,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
               Text(
                 '${customList.length} 个相簿',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      color: scheme.onSurfaceVariant,
                     ),
               ),
             ],
@@ -1136,7 +1180,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
               child: Text(
                 '创建你的第一个分类规则后，新扫描的照片会先进入下方「待归类」，系统再从「待归类」自动归入这里。',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      color: scheme.onSurfaceVariant,
                     ),
               ),
             )
@@ -1146,9 +1190,9 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
               physics: const NeverScrollableScrollPhysics(),
               gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: crossAxisCount,
-                crossAxisSpacing: 12,
-                mainAxisSpacing: 12,
-                childAspectRatio: 0.90,
+                crossAxisSpacing: 8,
+                mainAxisSpacing: 8,
+                childAspectRatio: 0.88,
               ),
               itemCount: customList.length,
               itemBuilder: (context, index) => _GalleryCategoryCard(
@@ -1171,119 +1215,142 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
               Text(
                 '系统保护',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      color: scheme.onSurfaceVariant,
                     ),
               ),
             ],
           ),
           const SizedBox(height: 10),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              if (constraints.maxWidth >= 500 || systemList.length == 2) {
-                return Row(
-                  children: [
-                    for (var i = 0; i < systemList.length; i++) ...[
-                      if (i > 0) const SizedBox(width: 10),
-                      Expanded(
-                        child: _SystemAlbumTile(
-                          summary: systemList[i],
-                          onTap: () => _openCategory(systemList[i]),
-                        ),
-                      ),
-                    ],
-                  ],
-                );
-              }
-              return Column(
-                children: [
-                  Row(
-                    children: [
-                      for (var i = 0; i < 2 && i < systemList.length; i++) ...[
-                        if (i > 0) const SizedBox(width: 10),
-                        Expanded(
-                          child: _SystemAlbumTile(
-                            summary: systemList[i],
-                            onTap: () => _openCategory(systemList[i]),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  if (systemList.length > 2) ...[
-                    const SizedBox(height: 10),
-                    _SystemAlbumTile(
-                      summary: systemList[2],
-                      onTap: () => _openCategory(systemList[2]),
-                      compactRow: true,
-                    ),
-                  ],
-                ],
-              );
-            },
-          ),
-          const SizedBox(height: 10),
-          GlassSurfaceCard(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            onTap: _openAllPhotos,
+          // 第 1 行：待归类 | 重复与相似
+          IntrinsicHeight(
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: Theme.of(context)
-                        .colorScheme
-                        .primary
-                        .withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(11),
-                  ),
-                  child: Icon(
-                    Icons.photo_library_outlined,
-                    size: 19,
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
-                ),
-                const SizedBox(width: 12),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '全部照片',
-                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w700,
+                  child: _SystemAlbumCard(
+                    title: uncategorizedSummary?.category.name ??
+                        SystemCategories.uncategorizedName,
+                    count: uncategorizedSummary?.photoCount ?? 0,
+                    color: Color(
+                      uncategorizedSummary?.category.colorValue ??
+                          SystemCategories.uncategorizedColor,
+                    ),
+                    icon: Icons.inbox_outlined,
+                    onTap: uncategorizedSummary != null
+                        ? () => _openCategory(uncategorizedSummary)
+                        : () => Navigator.of(context).push<void>(
+                              MaterialPageRoute(
+                                builder: (_) => const CategoryPhotosPage(
+                                  categoryId: SystemCategories.uncategorized,
+                                  categoryName:
+                                      SystemCategories.uncategorizedName,
+                                  categoryColor: Color(
+                                    SystemCategories.uncategorizedColor,
+                                  ),
+                                  isSystem: true,
+                                ),
+                              ),
                             ),
-                      ),
-                      Text(
-                        '按时间最新置顶 · 支持筛选、排序与快速拖动',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant,
-                            ),
-                      ),
-                    ],
                   ),
                 ),
-                Text(
-                  '$totalPhotos',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _SystemAlbumCard(
+                    title: duplicatesSummary?.category.name ??
+                        SystemCategories.duplicatesName,
+                    count: duplicatesSummary?.photoCount ?? 0,
+                    color: Color(
+                      duplicatesSummary?.category.colorValue ??
+                          SystemCategories.duplicatesColor,
+                    ),
+                    icon: Icons.filter_none_rounded,
+                    onTap: duplicatesSummary != null
+                        ? () => _openCategory(duplicatesSummary)
+                        : () => Navigator.of(context).push<void>(
+                              MaterialPageRoute(
+                                builder: (_) => const DuplicatesPage(),
+                              ),
+                            ),
+                  ),
                 ),
-                const Icon(Icons.chevron_right_rounded, size: 18),
               ],
             ),
           ),
-          const SizedBox(height: 14),
-          Text(
-            '扫描新图默认入「待归类」，重复图统一收纳于「重复与相似」',
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+          const SizedBox(height: 10),
+          // 第 2 行：隐私与排除 | 回收站
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: _SystemAlbumCard(
+                    title: excludedSummary?.category.name ??
+                        SystemCategories.excludedName,
+                    subtitle: '未上传云端',
+                    count: excludedSummary?.photoCount ?? 0,
+                    color: Color(
+                      excludedSummary?.category.colorValue ??
+                          SystemCategories.excludedColor,
+                    ),
+                    icon: Icons.shield_outlined,
+                    onTap: excludedSummary != null
+                        ? () => _openCategory(excludedSummary)
+                        : () => Navigator.of(context).push<void>(
+                              MaterialPageRoute(
+                                builder: (_) => const CategoryPhotosPage(
+                                  categoryId: SystemCategories.excluded,
+                                  categoryName: SystemCategories.excludedName,
+                                  categoryColor:
+                                      Color(SystemCategories.excludedColor),
+                                  isSystem: true,
+                                ),
+                              ),
+                            ),
+                  ),
                 ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _SystemAlbumCard(
+                    title: SystemCategories.trashName,
+                    subtitle: '可恢复或清空',
+                    count: trashCount,
+                    color: const Color(SystemCategories.trashColor),
+                    icon: Icons.delete_outline_rounded,
+                    onTap: _openTrash,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          // 第 3 行：全部照片 | 视频
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: _SystemAlbumCard(
+                    title: SystemCategories.allPhotosName,
+                    subtitle: '按时间线浏览',
+                    count: totalPhotos,
+                    color: scheme.primary,
+                    icon: Icons.photo_library_outlined,
+                    onTap: _openAllPhotos,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _SystemAlbumCard(
+                    title: SystemCategories.videosName,
+                    subtitle: '本地视频合集',
+                    count: videoCount,
+                    color: const Color(SystemCategories.videosColor),
+                    icon: Icons.videocam_outlined,
+                    onTap: _openVideos,
+                  ),
+                ),
+              ],
+            ),
           ),
         ]),
       ),
@@ -1510,18 +1577,18 @@ class _GalleryCategoryCard extends StatelessWidget {
 
     return DecoratedBox(
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: g.cardBorder, width: 1),
         boxShadow: [
           BoxShadow(
-            color: g.glassShadowColor.withValues(alpha: g.isDark ? 0.30 : 0.08),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
+            color: g.glassShadowColor.withValues(alpha: g.isDark ? 0.28 : 0.08),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
           ),
         ],
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(16),
         child: Material(
           type: MaterialType.transparency,
           child: InkWell(
@@ -1531,7 +1598,7 @@ class _GalleryCategoryCard extends StatelessWidget {
               fit: StackFit.expand,
               children: [
                 if (coverId != null && coverId.isNotEmpty)
-                  AssetThumbnail(mediaStoreId: coverId, size: 360)
+                  AssetThumbnail(mediaStoreId: coverId, size: 300)
                 else
                   DecoratedBox(
                     decoration: BoxDecoration(
@@ -1546,35 +1613,35 @@ class _GalleryCategoryCard extends StatelessWidget {
                     ),
                     child: Icon(
                       Icons.folder_special_outlined,
-                      size: 38,
+                      size: 30,
                       color: color.withValues(alpha: 0.85),
                     ),
                   ),
                 if (summary.category.pinned)
                   Positioned(
-                    top: 8,
-                    right: 8,
+                    top: 6,
+                    right: 6,
                     child: Container(
-                      padding: const EdgeInsets.all(5),
+                      padding: const EdgeInsets.all(4),
                       decoration: BoxDecoration(
                         color: Colors.black.withValues(alpha: 0.56),
                         shape: BoxShape.circle,
                       ),
                       child: const Icon(
                         Icons.push_pin_rounded,
-                        size: 12,
+                        size: 11,
                         color: Colors.white,
                       ),
                     ),
                   ),
                 if (!summary.category.enabled)
                   Positioned(
-                    top: 8,
-                    left: 8,
+                    top: 6,
+                    left: 6,
                     child: Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
+                        horizontal: 6,
+                        vertical: 2,
                       ),
                       decoration: BoxDecoration(
                         color: Colors.black.withValues(alpha: 0.56),
@@ -1582,22 +1649,22 @@ class _GalleryCategoryCard extends StatelessWidget {
                       ),
                       child: const Text(
                         '已暂停',
-                        style: TextStyle(color: Colors.white, fontSize: 10),
+                        style: TextStyle(color: Colors.white, fontSize: 9.5),
                       ),
                     ),
                   ),
                 Positioned(
-                  left: 8,
-                  right: 8,
-                  bottom: 8,
+                  left: 6,
+                  right: 6,
+                  bottom: 6,
                   child: Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 11,
-                      vertical: 8,
+                      horizontal: 7,
+                      vertical: 6,
                     ),
                     decoration: BoxDecoration(
                       color: g.frostedCaptionBg,
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(10),
                       border: Border.all(
                         color: Colors.white.withValues(
                           alpha: g.isDark ? 0.18 : 0.6,
@@ -1607,31 +1674,31 @@ class _GalleryCategoryCard extends StatelessWidget {
                     child: Row(
                       children: [
                         Container(
-                          width: 7,
-                          height: 7,
+                          width: 6,
+                          height: 6,
                           decoration: BoxDecoration(
                             color: color,
                             shape: BoxShape.circle,
                           ),
                         ),
-                        const SizedBox(width: 7),
+                        const SizedBox(width: 5),
                         Expanded(
                           child: Text(
                             summary.category.name,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 13,
+                              fontSize: 11.5,
                               fontWeight: FontWeight.w600,
                               color: g.frostedCaptionInk,
                             ),
                           ),
                         ),
-                        const SizedBox(width: 4),
+                        const SizedBox(width: 3),
                         Text(
                           '${summary.photoCount}',
                           style: TextStyle(
-                            fontSize: 11.5,
+                            fontSize: 11,
                             fontWeight: FontWeight.w600,
                             color: g.frostedCaptionMuted,
                           ),
@@ -1649,81 +1716,32 @@ class _GalleryCategoryCard extends StatelessWidget {
   }
 }
 
-class _SystemAlbumTile extends StatelessWidget {
-  const _SystemAlbumTile({
-    required this.summary,
+class _SystemAlbumCard extends StatelessWidget {
+  const _SystemAlbumCard({
+    required this.title,
+    required this.count,
+    required this.color,
+    required this.icon,
     required this.onTap,
-    this.compactRow = false,
+    this.subtitle = '',
   });
 
-  final CategorySummary summary;
+  final String title;
+  final String subtitle;
+  final int count;
+  final Color color;
+  final IconData icon;
   final VoidCallback onTap;
-  final bool compactRow;
 
   @override
   Widget build(BuildContext context) {
-    final id = summary.category.id;
-    final color = Color(summary.category.colorValue);
-    final icon = id == SystemCategories.duplicates
-        ? Icons.filter_none_rounded
-        : id == SystemCategories.excluded
-            ? Icons.shield_outlined
-            : Icons.inbox_outlined;
-    final subtitle = id == SystemCategories.excluded ? '未上传云端' : '';
-
-    if (compactRow) {
-      return GlassSurfaceCard(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        onTap: onTap,
-        child: Row(
-          children: [
-            Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                color: color.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(11),
-              ),
-              child: Icon(icon, size: 18, color: color),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    summary.category.name,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
-                  ),
-                  if (subtitle.isNotEmpty)
-                    Text(
-                      subtitle,
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                            color:
-                                Theme.of(context).colorScheme.onSurfaceVariant,
-                          ),
-                    ),
-                ],
-              ),
-            ),
-            Text(
-              '${summary.photoCount}',
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-            ),
-          ],
-        ),
-      );
-    }
-
+    final scheme = Theme.of(context).colorScheme;
     return GlassSurfaceCard(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(13),
       onTap: onTap,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Row(
             children: [
@@ -1738,33 +1756,39 @@ class _SystemAlbumTile extends StatelessWidget {
               ),
               const Spacer(),
               Text(
-                '${summary.photoCount}',
+                '$count',
                 style: Theme.of(context).textTheme.titleLarge?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),
               ),
             ],
           ),
-          const SizedBox(height: 12),
-          Text(
-            summary.category.name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w600,
+          const SizedBox(height: 10),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+              ),
+              if (subtitle.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
                 ),
+              ],
+            ],
           ),
-          if (subtitle.isNotEmpty) ...[
-            const SizedBox(height: 2),
-            Text(
-              subtitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-            ),
-          ],
         ],
       ),
     );
