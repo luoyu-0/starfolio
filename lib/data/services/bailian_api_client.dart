@@ -37,8 +37,11 @@ class BailianApiException implements Exception {
   final int? statusCode;
 
   @override
-  String toString() =>
-      statusCode != null ? 'HTTP $statusCode: $message' : message;
+  String toString() {
+    if (statusCode == null) return message;
+    if (message.contains('HTTP $statusCode')) return message;
+    return 'HTTP $statusCode: $message';
+  }
 }
 
 /// 阿里云百炼 / 标准 OpenAI 兼容 `/chat/completions` 客户端。
@@ -54,6 +57,61 @@ class BailianApiClient {
             );
 
   final Dio _dio;
+
+  /// 将常见 HTTP 状态码与网络超时转换为清晰的中文排查建议，同时保留原始状态码与细节。
+  static String formatFriendlyError({
+    int? statusCode,
+    String? rawMessage,
+    DioExceptionType? dioType,
+    String? modelName,
+  }) {
+    final detail = _trimDetail(rawMessage);
+    final suffix = detail.isEmpty ? '' : '（原始信息：$detail）';
+    final trimmedModel = (modelName ?? '').trim();
+
+    if (dioType == DioExceptionType.connectionTimeout ||
+        dioType == DioExceptionType.sendTimeout ||
+        dioType == DioExceptionType.receiveTimeout) {
+      return '请求超时（网络较慢或云端响应偏慢），请检查网络连接、代理配置，或在设置中适当调低并发后重试$suffix';
+    }
+    if (dioType == DioExceptionType.connectionError) {
+      return '无法连接到服务器，请检查手机网络、代理配置及 Base URL 是否正确$suffix';
+    }
+
+    switch (statusCode) {
+      case 401:
+        return 'HTTP 401：API Key 无效或已失效，请检查是否完整复制 sk- 开头密钥且不含多余空格$suffix';
+      case 402:
+        return 'HTTP 402：百炼账户余额不足或已欠费，请前往阿里云百炼控制台充值或确认免费额度$suffix';
+      case 403:
+        return 'HTTP 403：无权访问该模型或账号尚未开通百炼服务，请在百炼控制台确认实名认证与模型授权$suffix';
+      case 404:
+        final modelHint = trimmedModel.isNotEmpty
+            ? '模型「$trimmedModel」不存在或已下线'
+            : '请求的模型或接口地址不存在或已下线';
+        return 'HTTP 404：$modelHint，请切换可用模型（如 qwen3.5-flash）或核对 Base URL$suffix';
+      case 429:
+        return 'HTTP 429：请求过于频繁触发限流（RPM/TPM 达上限），请稍后重试或在设置中调低并发速度$suffix';
+      default:
+        if (statusCode != null && statusCode >= 500) {
+          return 'HTTP $statusCode：百炼云端服务暂时繁忙或维护中，请稍后重试$suffix';
+        }
+        if (statusCode != null) {
+          return detail.isNotEmpty
+              ? 'HTTP $statusCode：$detail'
+              : 'HTTP $statusCode：服务端返回异常';
+        }
+        return detail.isNotEmpty ? detail : '网络请求失败，请检查网络连接后重试';
+    }
+  }
+
+  static String _trimDetail(String? raw) {
+    final cleaned = (raw ?? '').replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (cleaned.isEmpty || cleaned == '服务端异常') return '';
+    final runes = cleaned.runes;
+    if (runes.length <= 160) return cleaned;
+    return '${String.fromCharCodes(runes.take(160))}…';
+  }
 
   void close() => _dio.close();
 
@@ -112,7 +170,10 @@ class BailianApiClient {
       final data = response.data;
       if (status < 200 || status >= 300 || data == null) {
         final errorMsg = _extractErrorMessage(data) ?? '服务端异常';
-        throw BailianApiException(errorMsg, statusCode: status);
+        throw BailianApiException(
+          formatFriendlyError(statusCode: status, rawMessage: errorMsg),
+          statusCode: status,
+        );
       }
 
       final ids = <String>{};
@@ -139,9 +200,17 @@ class BailianApiClient {
       return sorted;
     } on DioException catch (e) {
       if (CancelToken.isCancel(e)) rethrow;
+      final status = e.response?.statusCode;
+      final serverMsg = e.response?.data is Map<String, dynamic>
+          ? _extractErrorMessage(e.response?.data as Map<String, dynamic>)
+          : null;
       throw BailianApiException(
-        e.message ?? '拉取模型列表失败',
-        statusCode: e.response?.statusCode,
+        formatFriendlyError(
+          statusCode: status,
+          rawMessage: serverMsg ?? e.message ?? '拉取模型列表失败',
+          dioType: e.type,
+        ),
+        statusCode: status,
       );
     }
   }
@@ -495,13 +564,31 @@ class BailianApiClient {
       );
     } on BailianApiException catch (e) {
       sw.stop();
-      final message = e.statusCode == 404
-          ? '模型「$trimmedModel」不存在或已下线，请切换可用模型（$e）'
+      final message = e.statusCode == 404 &&
+              trimmedModel.isNotEmpty &&
+              !e.message.contains(trimmedModel)
+          ? formatFriendlyError(
+              statusCode: 404,
+              rawMessage: e.message,
+              modelName: trimmedModel,
+            )
           : e.toString();
       return ConnectionTestResult(
         ok: false,
         latencyMs: sw.elapsedMilliseconds,
         message: message,
+      );
+    } on DioException catch (e) {
+      sw.stop();
+      return ConnectionTestResult(
+        ok: false,
+        latencyMs: sw.elapsedMilliseconds,
+        message: formatFriendlyError(
+          statusCode: e.response?.statusCode,
+          rawMessage: e.message,
+          dioType: e.type,
+          modelName: trimmedModel,
+        ),
       );
     } catch (e) {
       sw.stop();
@@ -615,7 +702,14 @@ class BailianApiClient {
         final shouldRetry =
             (status == 429 || status >= 500) && attempt < maxRetries;
         if (!shouldRetry) {
-          throw BailianApiException(errorMsg, statusCode: status);
+          throw BailianApiException(
+            formatFriendlyError(
+              statusCode: status,
+              rawMessage: errorMsg,
+              modelName: fallbackModel,
+            ),
+            statusCode: status,
+          );
         }
         await _sleepWithCancel(
           Duration(milliseconds: 800 * (1 << attempt)),
@@ -627,8 +721,16 @@ class BailianApiClient {
         final shouldRetry = attempt < maxRetries &&
             (status == null || status == 429 || status >= 500);
         if (!shouldRetry) {
+          final serverMsg = e.response?.data is Map<String, dynamic>
+              ? _extractErrorMessage(e.response?.data as Map<String, dynamic>)
+              : null;
           throw BailianApiException(
-            e.message ?? '网络请求失败',
+            formatFriendlyError(
+              statusCode: status,
+              rawMessage: serverMsg ?? e.message ?? '网络请求失败',
+              dioType: e.type,
+              modelName: fallbackModel,
+            ),
             statusCode: status,
           );
         }

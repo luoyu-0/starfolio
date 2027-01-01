@@ -1,15 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../app/providers.dart';
+import '../../core/constants/rule_template_packs.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/utils/prompt_builder.dart';
 import '../../data/models/domain_models.dart';
+import '../../shared/widgets/app_toast.dart';
 import '../../shared/widgets/liquid_glass.dart';
 import '../../shared/widgets/section_card.dart';
+import '../settings/character_glossary_sheet.dart';
 import 'dry_run_page.dart';
 import 'rule_editor_page.dart';
-
-import '../../shared/widgets/app_toast.dart';
 class RulesPage extends ConsumerStatefulWidget {
   const RulesPage({super.key});
 
@@ -97,6 +100,80 @@ class _RulesPageState extends ConsumerState<RulesPage>
     }
   }
 
+  Future<void> _openTemplatePacksSheet() async {
+    final existingRules = await ref
+        .read(appDatabaseProvider)
+        .getAllCategories(includeSystem: false);
+    if (!mounted) return;
+    final existingNames = existingRules
+        .map((e) => e.name.trim().toLowerCase())
+        .toSet();
+
+    final selectedPack = await showModalBottomSheet<RuleTemplatePack>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      builder: (_) => _RuleTemplatePacksSheet(existingNames: existingNames),
+    );
+    if (selectedPack == null || !mounted) return;
+    await _importTemplatePack(selectedPack);
+  }
+
+  Future<void> _importTemplatePack(RuleTemplatePack pack) async {
+    final db = ref.read(appDatabaseProvider);
+    final existingRules = await db.getAllCategories(includeSystem: false);
+    final existingNames = existingRules
+        .map((e) => e.name.trim().toLowerCase())
+        .toSet();
+
+    var nextOrder = existingRules.length + 1;
+    var added = 0;
+    var skipped = 0;
+    const uuid = Uuid();
+    final now = DateTime.now();
+
+    for (final item in pack.rules) {
+      final norm = item.name.trim().toLowerCase();
+      if (existingNames.contains(norm)) {
+        skipped++;
+        continue;
+      }
+      await db.upsertCategory(
+        CategoryRuleModel(
+          id: uuid.v4(),
+          name: item.name,
+          description: item.description,
+          negativeHint: item.negativeHint,
+          priority: nextOrder,
+          targetFolder: item.defaultTargetFolder,
+          colorValue: item.colorValue,
+          enabled: true,
+          isSystem: false,
+          sortOrder: nextOrder,
+          updatedAt: now,
+        ),
+      );
+      existingNames.add(norm);
+      nextOrder++;
+      added++;
+    }
+
+    if (!mounted) return;
+    if (added == 0) {
+      showAppSnackBar(context, '「${pack.title}」中的分类规则均已存在，未重复添加');
+      return;
+    }
+
+    _optimisticEnabled.clear();
+    ref.read(dataRevisionProvider.notifier).state++;
+    final summary = skipped > 0
+        ? '已导入「${pack.title}」$added 条规则（跳过 $skipped 条同名规则）'
+        : '已一键导入「${pack.title}」共 $added 条分类规则';
+    showAppSnackBar(context, summary);
+    await _handleRuleChangeCheck();
+  }
+
   Future<void> _toggleEnabled(CategoryRuleModel rule, bool enabled) async {
     setState(() => _optimisticEnabled[rule.id] = enabled);
     try {
@@ -150,6 +227,9 @@ class _RulesPageState extends ConsumerState<RulesPage>
   Widget build(BuildContext context) {
     super.build(context);
     final rulesAsync = ref.watch(customCategoriesProvider);
+    final glossaryCount = ref.watch(
+      settingsProvider.select((s) => s.characterGlossary.length),
+    );
     final useBottomInset = MediaQuery.sizeOf(context).width < 720;
     final bottomSafe = MediaQuery.viewPaddingOf(context).bottom;
     final bottomPad =
@@ -230,6 +310,32 @@ class _RulesPageState extends ConsumerState<RulesPage>
               ],
             ),
           ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: _QuickToolTile(
+                    icon: Icons.auto_stories_outlined,
+                    title: '常驻角色词典',
+                    subtitle: glossaryCount > 0
+                        ? '已收录 $glossaryCount 个角色'
+                        : '记录角色与 OC 特征',
+                    onTap: () => showCharacterGlossarySheet(context),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _QuickToolTile(
+                    icon: Icons.auto_awesome_outlined,
+                    title: '灵感规则包',
+                    subtitle: '3 套模板按需导入',
+                    onTap: _openTemplatePacksSheet,
+                  ),
+                ),
+              ],
+            ),
+          ),
           Expanded(
             child: rulesAsync.when(
               skipLoadingOnReload: true,
@@ -242,14 +348,30 @@ class _RulesPageState extends ConsumerState<RulesPage>
               ),
               data: (rules) {
                 if (rules.isEmpty) {
-                  return EmptyStateView(
-                    icon: Icons.tune_rounded,
-                    title: '还没有分类规则',
-                    message: '按照你的相册习惯创建分类，例如票据账单、宠物日常、旅行风景或特定角色。',
-                    action: FilledButton.icon(
-                      onPressed: () => _openEditor(),
-                      icon: const Icon(Icons.add_rounded),
-                      label: const Text('新建第一条分类'),
+                  return SingleChildScrollView(
+                    padding: EdgeInsets.fromLTRB(16, 4, 16, bottomPad),
+                    child: EmptyStateView(
+                      icon: Icons.tune_rounded,
+                      title: '还没有分类规则',
+                      message:
+                          '按照你的相册习惯创建分类，也可以从 3 套可选灵感规则包中一键导入，再按需增删修改。',
+                      action: Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        alignment: WrapAlignment.center,
+                        children: [
+                          FilledButton.icon(
+                            onPressed: () => _openEditor(),
+                            icon: const Icon(Icons.add_rounded),
+                            label: const Text('新建第一条分类'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: _openTemplatePacksSheet,
+                            icon: const Icon(Icons.auto_awesome_outlined),
+                            label: const Text('导入灵感规则包'),
+                          ),
+                        ],
+                      ),
                     ),
                   );
                 }
@@ -294,10 +416,25 @@ class _RulesPageState extends ConsumerState<RulesPage>
                       return Padding(
                         key: const ValueKey('__add_rule_btn__'),
                         padding: const EdgeInsets.only(top: 4),
-                        child: FilledButton.icon(
-                          onPressed: () => _openEditor(),
-                          icon: const Icon(Icons.add_rounded),
-                          label: const Text('新建分类规则'),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: FilledButton.icon(
+                                onPressed: () => _openEditor(),
+                                icon: const Icon(Icons.add_rounded),
+                                label: const Text('新建分类规则'),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            OutlinedButton.icon(
+                              onPressed: _openTemplatePacksSheet,
+                              icon: const Icon(
+                                Icons.auto_awesome_outlined,
+                                size: 18,
+                              ),
+                              label: const Text('导入模板'),
+                            ),
+                          ],
                         ),
                       );
                     }
@@ -412,6 +549,314 @@ class _RulesPageState extends ConsumerState<RulesPage>
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _QuickToolTile extends StatelessWidget {
+  const _QuickToolTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = StarfolioGlassTheme.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    return GlassSurfaceCard(
+      borderRadius: BorderRadius.circular(16),
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
+      onTap: onTap,
+      child: Row(
+        children: [
+          Container(
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(
+              color: g.accentSoft,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(icon, size: 17, color: g.accent),
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                ),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                ),
+              ],
+            ),
+          ),
+          Icon(
+            Icons.chevron_right_rounded,
+            size: 18,
+            color: scheme.onSurfaceVariant,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RuleTemplatePacksSheet extends StatelessWidget {
+  const _RuleTemplatePacksSheet({required this.existingNames});
+
+  final Set<String> existingNames;
+
+  IconData _packIcon(String id) {
+    switch (id) {
+      case RuleTemplatePacks.dailyId:
+        return Icons.wb_sunny_outlined;
+      case RuleTemplatePacks.acgMemeId:
+        return Icons.emoji_emotions_outlined;
+      case RuleTemplatePacks.studyOfficeId:
+        return Icons.school_outlined;
+      default:
+        return Icons.auto_awesome_outlined;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final g = StarfolioGlassTheme.of(context);
+    final maxHeight = MediaQuery.sizeOf(context).height * 0.84;
+
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight, maxWidth: 680),
+          child: LiquidGlassSurface(
+            borderRadius: BorderRadius.circular(28),
+            blurSigma: 20,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 38,
+                    height: 4,
+                    margin: const EdgeInsets.only(top: 10, bottom: 6),
+                    decoration: BoxDecoration(
+                      color: scheme.onSurfaceVariant.withValues(alpha: 0.35),
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 4, 12, 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '可选灵感规则包',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleMedium
+                                  ?.copyWith(fontWeight: FontWeight.w700),
+                            ),
+                            Text(
+                              '仅在你主动点击后批量创建，同名规则自动跳过，导入后可任意编辑删除',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(color: scheme.onSurfaceVariant),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: '关闭',
+                        onPressed: () => Navigator.of(context).pop(),
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+                    itemCount: RuleTemplatePacks.all.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 12),
+                    itemBuilder: (ctx, index) {
+                      final pack = RuleTemplatePacks.all[index];
+                      final newCount = pack.rules
+                          .where(
+                            (r) => !existingNames
+                                .contains(r.name.trim().toLowerCase()),
+                          )
+                          .length;
+                      final existingCount = pack.rules.length - newCount;
+
+                      return GlassSurfaceCard(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                Container(
+                                  width: 34,
+                                  height: 34,
+                                  decoration: BoxDecoration(
+                                    color: g.accentSoft,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Icon(
+                                    _packIcon(pack.id),
+                                    size: 18,
+                                    color: g.accent,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        pack.title,
+                                        style: Theme.of(ctx)
+                                            .textTheme
+                                            .titleSmall
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                      ),
+                                      Text(
+                                        pack.audienceHint,
+                                        style: Theme.of(ctx)
+                                            .textTheme
+                                            .labelSmall
+                                            ?.copyWith(
+                                              color: scheme.onSurfaceVariant,
+                                            ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              pack.subtitle,
+                              style: Theme.of(ctx)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(color: scheme.onSurfaceVariant),
+                            ),
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                for (final item in pack.rules)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 9,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: Color(item.colorValue)
+                                          .withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(99),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Container(
+                                          width: 7,
+                                          height: 7,
+                                          decoration: BoxDecoration(
+                                            color: Color(item.colorValue),
+                                            shape: BoxShape.circle,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 5),
+                                        Text(
+                                          item.name,
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: scheme.onSurface,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    newCount == 0
+                                        ? '该规则包所有分类均已存在'
+                                        : (existingCount > 0
+                                            ? '已存在 $existingCount 条，将新增 $newCount 条'
+                                            : '点击后批量创建 ${pack.rules.length} 条自定义规则'),
+                                    style: Theme.of(ctx)
+                                        .textTheme
+                                        .labelSmall
+                                        ?.copyWith(
+                                          color: scheme.onSurfaceVariant,
+                                        ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                FilledButton(
+                                  onPressed: newCount == 0
+                                      ? null
+                                      : () => Navigator.of(ctx).pop(pack),
+                                  child: Text(
+                                    newCount == 0 ? '已全部导入' : '一键导入',
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

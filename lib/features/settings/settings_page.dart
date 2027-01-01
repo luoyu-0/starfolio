@@ -1,23 +1,29 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import '../../app/providers.dart';
 import '../../core/constants/system_categories.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/config_backup_codec.dart';
 import '../../core/utils/naming_formatter.dart';
+import '../../core/utils/prompt_builder.dart';
+import '../../data/models/domain_models.dart';
 import '../../data/repositories/settings_repository.dart';
 import '../../data/services/ai_trace_logger.dart';
 import '../../data/services/native_file_ops_service.dart';
+import '../../shared/widgets/app_toast.dart';
 import '../../shared/widgets/liquid_glass.dart';
 import '../../shared/widgets/motion_widgets.dart';
+import 'api_key_guide_sheet.dart';
 import 'character_glossary_sheet.dart';
 import 'move_ledger_page.dart';
 import 'usage_stats_page.dart';
-
-import '../../shared/widgets/app_toast.dart';
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key});
 
@@ -340,6 +346,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
     );
   }
 
+  Future<void> _openConfigBackupSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => const _ConfigBackupSheet(),
+    );
+  }
+
   Future<void> _toggleAutoPhysical(bool enabled) async {
     final current = ref.read(settingsProvider);
     if (enabled) {
@@ -466,9 +481,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
     ref.listen<AppSettings>(settingsProvider, (prev, next) {
       if (!_syncedFromSettings) {
         _syncControllers(next);
-      } else if (prev?.apiKey != next.apiKey &&
-          _apiKeyController.text.isEmpty) {
-        _apiKeyController.text = next.apiKey;
+      } else {
+        if (prev?.apiKey != next.apiKey && _apiKeyController.text.isEmpty) {
+          _apiKeyController.text = next.apiKey;
+        }
+        if (prev?.namingTemplate != next.namingTemplate &&
+            _templateController.text != next.namingTemplate) {
+          _templateController.text = next.namingTemplate;
+        }
       }
     });
     _syncControllers(settings);
@@ -527,6 +547,27 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                                     ?.copyWith(fontWeight: FontWeight.w700),
                               ),
                             ),
+                            TextButton.icon(
+                              onPressed: () => showApiKeyGuideSheet(context),
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 4,
+                                ),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              icon: const Icon(
+                                Icons.help_outline_rounded,
+                                size: 15,
+                              ),
+                              label: const Text(
+                                '获取指引',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
                             Container(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 9,
@@ -920,6 +961,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                             ],
                           ),
                           onTap: () => showCharacterGlossarySheet(context),
+                        ),
+                        const Divider(),
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('配置备份与恢复'),
+                          subtitle: const Text('导出或导入规则、角色词典与阈值（不含 API Key）'),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: _openConfigBackupSheet,
                         ),
                         const Divider(),
                         ListTile(
@@ -2301,6 +2350,497 @@ class _DefaultFolderOpenerSheetState
                 ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 配置备份与恢复弹窗：支持复制 JSON、保存本机文件、剪贴板粘贴校验预览与合并/覆盖导入（严禁包含 API Key）。
+class _ConfigBackupSheet extends ConsumerStatefulWidget {
+  const _ConfigBackupSheet();
+
+  @override
+  ConsumerState<_ConfigBackupSheet> createState() => _ConfigBackupSheetState();
+}
+
+class _ConfigBackupSheetState extends ConsumerState<_ConfigBackupSheet> {
+  final _importController = TextEditingController();
+  bool _exporting = false;
+  bool _importing = false;
+  String? _savedFilePath;
+  String? _parseError;
+  ConfigBackupPayload? _parsedBackup;
+  BackupImportMode _mode = BackupImportMode.mergeKeepExisting;
+
+  @override
+  void dispose() {
+    _importController.dispose();
+    super.dispose();
+  }
+
+  Future<String> _buildBackupJson() async {
+    final rules = await ref
+        .read(appDatabaseProvider)
+        .getAllCategories(includeSystem: false);
+    final settings = ref.read(settingsProvider);
+    return ConfigBackupCodec.encode(
+      customRules: rules,
+      settings: settings,
+    );
+  }
+
+  Future<void> _copyBackupJson() async {
+    setState(() => _exporting = true);
+    try {
+      final jsonText = await _buildBackupJson();
+      await Clipboard.setData(ClipboardData(text: jsonText));
+      if (!mounted) return;
+      showAppSnackBar(context, '已复制配置备份 JSON 到剪贴板（不含 API Key）');
+    } catch (e) {
+      if (!mounted) return;
+      showAppSnackBar(context, '导出失败：$e');
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
+  Future<void> _saveBackupFile() async {
+    setState(() => _exporting = true);
+    try {
+      final jsonText = await _buildBackupJson();
+      final docDir = await getApplicationDocumentsDirectory();
+      final backupDir = Directory(p.join(docDir.path, 'backups'));
+      if (!backupDir.existsSync()) {
+        await backupDir.create(recursive: true);
+      }
+      final now = DateTime.now();
+      final stamp = '${now.year.toString().padLeft(4, '0')}'
+          '${now.month.toString().padLeft(2, '0')}'
+          '${now.day.toString().padLeft(2, '0')}_'
+          '${now.hour.toString().padLeft(2, '0')}'
+          '${now.minute.toString().padLeft(2, '0')}'
+          '${now.second.toString().padLeft(2, '0')}';
+      final filePath =
+          p.join(backupDir.path, 'starfolio_backup_$stamp.json');
+      await File(filePath).writeAsString(jsonText, encoding: utf8);
+      if (!mounted) return;
+      setState(() => _savedFilePath = filePath);
+      showAppSnackBar(context, '已写入备份文件：starfolio_backup_$stamp.json');
+    } catch (e) {
+      if (!mounted) return;
+      showAppSnackBar(context, '写入文件失败：$e');
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
+  Future<void> _pasteFromClipboard() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text?.trim() ?? '';
+    if (!mounted) return;
+    if (text.isEmpty) {
+      showAppSnackBar(context, '剪贴板中没有文本内容');
+      return;
+    }
+    _importController.text = text;
+    _validateInput();
+  }
+
+  void _validateInput() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    try {
+      final parsed = ConfigBackupCodec.decode(_importController.text);
+      setState(() {
+        _parsedBackup = parsed;
+        _parseError = null;
+      });
+    } on ConfigBackupException catch (e) {
+      setState(() {
+        _parsedBackup = null;
+        _parseError = e.message;
+      });
+    } catch (e) {
+      setState(() {
+        _parsedBackup = null;
+        _parseError = '校验失败：$e';
+      });
+    }
+  }
+
+  Future<void> _applyImport() async {
+    final backup = _parsedBackup;
+    if (backup == null || _importing) return;
+    setState(() => _importing = true);
+    try {
+      final db = ref.read(appDatabaseProvider);
+      final existingRules = await db.getAllCategories(includeSystem: false);
+      final existingSettings = ref.read(settingsProvider);
+      final plan = ConfigBackupCodec.buildImportPlan(
+        backup: backup,
+        existingRules: existingRules,
+        existingSettings: existingSettings,
+        mode: _mode,
+      );
+
+      for (final deleteId in plan.ruleIdsToDelete) {
+        await db.deleteCustomCategory(deleteId);
+      }
+      for (final rule in plan.rulesToUpsert) {
+        await db.upsertCategory(rule);
+      }
+
+      final latestRules = await db.getAllCategories(includeSystem: false);
+      final newHash = PromptBuilder.computeRuleSetHash(
+        latestRules,
+        characterGlossary: plan.nextSettings.characterGlossary,
+      );
+      await ref.read(settingsProvider.notifier).update(
+            plan.nextSettings.copyWith(lastRuleSetHash: newHash),
+          );
+      ref.read(dataRevisionProvider.notifier).state++;
+
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      final msg = StringBuffer('已恢复配置：');
+      msg.write('规则新增 ${plan.addedRuleCount} 条');
+      if (plan.updatedRuleCount > 0) {
+        msg.write('、覆盖 ${plan.updatedRuleCount} 条');
+      }
+      if (plan.skippedRuleCount > 0) {
+        msg.write('、跳过 ${plan.skippedRuleCount} 条');
+      }
+      msg.write('；角色词典共 ${plan.nextSettings.characterGlossary.length} 个');
+      showAppSnackBar(context, msg.toString());
+    } catch (e) {
+      if (!mounted) return;
+      showAppSnackBar(context, '导入失败：$e');
+    } finally {
+      if (mounted) setState(() => _importing = false);
+    }
+  }
+
+  String _formatExportTime(DateTime dt) {
+    final local = dt.toLocal();
+    final y = local.year.toString().padLeft(4, '0');
+    final m = local.month.toString().padLeft(2, '0');
+    final d = local.day.toString().padLeft(2, '0');
+    final h = local.hour.toString().padLeft(2, '0');
+    final min = local.minute.toString().padLeft(2, '0');
+    return '$y-$m-$d $h:$min';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final g = StarfolioGlassTheme.of(context);
+    final settings = ref.watch(settingsProvider);
+    final customRules = ref.watch(customCategoriesProvider).valueOrNull ??
+        const <CategoryRuleModel>[];
+    final maxHeight = MediaQuery.sizeOf(context).height * 0.86;
+    final viewInsets = MediaQuery.viewInsetsOf(context).bottom;
+
+    final previewPlan = _parsedBackup == null
+        ? null
+        : ConfigBackupCodec.buildImportPlan(
+            backup: _parsedBackup!,
+            existingRules: customRules,
+            existingSettings: settings,
+            mode: _mode,
+          );
+
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.only(bottom: viewInsets),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight, maxWidth: 680),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  '配置备份与恢复',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '支持备份非系统分类规则、常驻角色词典、自定义敏感词、命名模板与识别阈值；严禁且绝不导出本机 API Key。',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                ),
+                const SizedBox(height: 12),
+                GlassSurfaceCard(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        '导出当前配置',
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '自定义规则 ${customRules.length} 条 · 角色词典 ${settings.characterGlossary.length} 个 · 敏感词 ${settings.customSensitiveKeywords.length} 个',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilledButton.icon(
+                            onPressed: _exporting ? null : _copyBackupJson,
+                            icon: const Icon(Icons.copy_rounded, size: 17),
+                            label: const Text('复制备份 JSON'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: _exporting ? null : _saveBackupFile,
+                            icon: const Icon(Icons.save_alt_rounded, size: 17),
+                            label: const Text('写入本机备份文件'),
+                          ),
+                        ],
+                      ),
+                      if (_savedFilePath != null) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.all(9),
+                          decoration: BoxDecoration(
+                            color: g.accentSoft,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            '已保存至：$_savedFilePath',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: g.accent,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                GlassSurfaceCard(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '从 JSON 恢复配置',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleSmall
+                                  ?.copyWith(fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                          TextButton.icon(
+                            onPressed: _pasteFromClipboard,
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                            ),
+                            icon: const Icon(
+                              Icons.content_paste_rounded,
+                              size: 16,
+                            ),
+                            label: const Text('粘贴剪贴板'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      TextField(
+                        controller: _importController,
+                        minLines: 3,
+                        maxLines: 6,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontFamily: 'monospace',
+                        ),
+                        decoration: const InputDecoration(
+                          hintText: '在此粘贴完整的星匣相册备份 JSON 文本…',
+                          isDense: true,
+                        ),
+                        onChanged: (_) {
+                          if (_parsedBackup != null || _parseError != null) {
+                            setState(() {
+                              _parsedBackup = null;
+                              _parseError = null;
+                            });
+                          }
+                        },
+                      ),
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: FilledButton.tonalIcon(
+                          onPressed: _validateInput,
+                          icon: const Icon(Icons.verified_outlined, size: 17),
+                          label: const Text('校验并预览'),
+                        ),
+                      ),
+                      if (_parseError != null) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: scheme.errorContainer.withValues(alpha: 0.7),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            _parseError!,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: scheme.onErrorContainer,
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (_parsedBackup != null && previewPlan != null) ...[
+                        const Divider(height: 20),
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.check_circle_rounded,
+                              size: 18,
+                              color: Color(0xFF169963),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                '校验通过（v${_parsedBackup!.schemaVersion} · ${_formatExportTime(_parsedBackup!.exportedAt)}）',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                      color: const Color(0xFF169963),
+                                    ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          '内含：规则 ${_parsedBackup!.rules.length} 条 · 角色词典 ${_parsedBackup!.characterGlossary.length} 个 · 敏感词 ${_parsedBackup!.customSensitiveKeywords.length} 个',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '命名模板：${_parsedBackup!.namingTemplate} · 把握度 ${_parsedBackup!.confidenceThreshold.toStringAsFixed(2)} / 复判上限 ${_parsedBackup!.referenceVerifyMaxConfidence.toStringAsFixed(2)}',
+                          style: Theme.of(context)
+                              .textTheme
+                              .labelSmall
+                              ?.copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                        if (_parsedBackup!
+                            .rulesWithReferenceNotice.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Container(
+                            padding: const EdgeInsets.all(9),
+                            decoration: BoxDecoration(
+                              color: scheme.secondaryContainer
+                                  .withValues(alpha: 0.65),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              '提示：有 ${_parsedBackup!.rulesWithReferenceNotice.length} 条规则原配置了参考样图（仅保留文件名提醒与视觉锚点，换机后可按需重新选图）。',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: scheme.onSecondaryContainer,
+                              ),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 12),
+                        Text(
+                          '恢复模式',
+                          style: Theme.of(context)
+                              .textTheme
+                              .labelMedium
+                              ?.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            ChoiceChip(
+                              showCheckmark: false,
+                              label: const Text('合并（跳过同名）'),
+                              selected:
+                                  _mode == BackupImportMode.mergeKeepExisting,
+                              onSelected: (_) => setState(
+                                () => _mode = BackupImportMode.mergeKeepExisting,
+                              ),
+                            ),
+                            ChoiceChip(
+                              showCheckmark: false,
+                              label: const Text('合并（覆盖同名）'),
+                              selected: _mode ==
+                                  BackupImportMode.mergeOverwriteSameName,
+                              onSelected: (_) => setState(
+                                () => _mode =
+                                    BackupImportMode.mergeOverwriteSameName,
+                              ),
+                            ),
+                            ChoiceChip(
+                              showCheckmark: false,
+                              label: const Text('覆盖恢复'),
+                              selected: _mode == BackupImportMode.replaceAll,
+                              onSelected: (_) => setState(
+                                () => _mode = BackupImportMode.replaceAll,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          _mode == BackupImportMode.replaceAll
+                              ? '将替换现有 ${customRules.length} 条自定义规则与角色词典为备份内容（已归类照片不会被删除，本机 API Key 保持不变）。'
+                              : '预计新增 ${previewPlan.addedRuleCount} 条规则、覆盖 ${previewPlan.updatedRuleCount} 条、跳过 ${previewPlan.skippedRuleCount} 条；角色新增 ${previewPlan.addedCharacterCount} 个（本机 API Key 保持不变）。',
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                color: _mode == BackupImportMode.replaceAll
+                                    ? scheme.error
+                                    : scheme.onSurfaceVariant,
+                              ),
+                        ),
+                        const SizedBox(height: 12),
+                        FilledButton.icon(
+                          onPressed: _importing ? null : _applyImport,
+                          icon: _importing
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Icon(Icons.restore_rounded, size: 18),
+                          label: Text(_importing ? '正在恢复…' : '确认导入'),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
