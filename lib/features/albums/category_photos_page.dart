@@ -1709,19 +1709,18 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
           selected: selected,
           selectionMode: _selectionMode,
           onTap: () {
-            if (_selectionMode) {
-              setState(() {
-                if (selected) {
-                  _selectedIds.remove(item.photoId);
-                } else {
-                  _selectedIds.add(item.photoId);
-                }
-              });
-            } else {
-              final globalIdx = fullDisplayList
-                  .indexWhere((e) => e.photoId == item.photoId);
-              _openDetail(fullDisplayList, globalIdx >= 0 ? globalIdx : 0);
-            }
+            final globalIdx =
+                fullDisplayList.indexWhere((e) => e.photoId == item.photoId);
+            _openDetail(fullDisplayList, globalIdx >= 0 ? globalIdx : 0);
+          },
+          onToggleSelection: () {
+            setState(() {
+              if (selected) {
+                _selectedIds.remove(item.photoId);
+              } else {
+                _selectedIds.add(item.photoId);
+              }
+            });
           },
         );
       },
@@ -2035,12 +2034,14 @@ class _PhotoGridTile extends StatelessWidget {
     required this.selected,
     required this.selectionMode,
     required this.onTap,
+    this.onToggleSelection,
   });
 
   final PhotoWithClassification photo;
   final bool selected;
   final bool selectionMode;
   final VoidCallback onTap;
+  final VoidCallback? onToggleSelection;
 
   @override
   Widget build(BuildContext context) {
@@ -2096,14 +2097,21 @@ class _PhotoGridTile extends StatelessWidget {
                     ),
                   if (selectionMode)
                     Positioned(
-                      top: 4,
-                      right: 4,
-                      child: PhotoSelectionBadge(
-                        selected: selected,
-                        size: 20,
-                        borderWidth: 1.6,
-                        selectedColor: scheme.primary,
-                        selectedIcon: Icons.check_rounded,
+                      top: 0,
+                      right: 0,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: onToggleSelection ?? onTap,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 4, 4, 12),
+                          child: PhotoSelectionBadge(
+                            selected: selected,
+                            size: 20,
+                            borderWidth: 1.6,
+                            selectedColor: scheme.primary,
+                            selectedIcon: Icons.check_rounded,
+                          ),
+                        ),
                       ),
                     ),
                   if (photo.isFavorite)
