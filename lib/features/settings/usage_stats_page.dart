@@ -57,6 +57,15 @@ class _UsageStatsPageState extends ConsumerState<UsageStatsPage> {
 
   bool get _allExpanded => _expanded.values.every((v) => v);
 
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(settingsProvider.notifier).refreshUsageFromDisk();
+    });
+  }
+
   void _toggleAllSections() {
     final target = !_allExpanded;
     setState(() {

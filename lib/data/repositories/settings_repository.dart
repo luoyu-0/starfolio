@@ -408,9 +408,7 @@ class SettingsRepository {
     );
     await prefs.setString(_kExcludedAlbums, jsonEncode(settings.excludedAlbums));
     await prefs.setString(_kThemeMode, settings.themeMode.name);
-    await prefs.setInt(_kPromptTokens, settings.totalPromptTokens);
-    await prefs.setInt(_kCompletionTokens, settings.totalCompletionTokens);
-    await prefs.setDouble(_kEstimatedCost, settings.estimatedCostCny);
+    // 用量统计字段仅通过 saveUsageOnly / recordTokenUsageDelta 写入，避免前台改设置覆写后台 Isolate 记账。
     await prefs.setString(_kLastRuleHash, settings.lastRuleSetHash);
     await prefs.setBool(_kAutoPhysical, settings.autoPhysicalOrganize);
     await prefs.setString(_kPhysicalAction, settings.physicalActionMode);
@@ -456,30 +454,6 @@ class SettingsRepository {
       ),
     );
     await prefs.setString(
-      _kModelUsageStats,
-      jsonEncode(
-        settings.modelUsageStats.values
-            .map((e) => e.toJson())
-            .toList(growable: false),
-      ),
-    );
-    await prefs.setString(
-      _kChannelUsageStats,
-      jsonEncode(
-        settings.channelUsageStats.values
-            .map((e) => e.toJson())
-            .toList(growable: false),
-      ),
-    );
-    await prefs.setString(
-      _kDailyUsageStats,
-      jsonEncode(
-        settings.dailyUsageStats.values
-            .map((e) => e.toJson())
-            .toList(growable: false),
-      ),
-    );
-    await prefs.setString(
       _kDefaultFolderOpenerId,
       settings.defaultFolderOpenerId.trim(),
     );
@@ -487,6 +461,114 @@ class SettingsRepository {
       _kDefaultFolderOpenerLabel,
       settings.defaultFolderOpenerLabel.trim(),
     );
+  }
+
+  /// 仅从磁盘刷新 6 个用量统计字段，避免前台旧缓存遮蔽后台 Isolate 记账。
+  Future<AppSettings> reloadUsageOnly(AppSettings current) async {
+    final prefs = await _ensurePrefs();
+    try {
+      await prefs.reload();
+    } catch (_) {
+      // 忽略测试环境 mock 实现差异。
+    }
+    return current.copyWith(
+      totalPromptTokens: prefs.getInt(_kPromptTokens) ?? 0,
+      totalCompletionTokens: prefs.getInt(_kCompletionTokens) ?? 0,
+      estimatedCostCny: prefs.getDouble(_kEstimatedCost) ?? 0.0,
+      modelUsageStats:
+          _decodeModelUsageStats(prefs.getString(_kModelUsageStats)),
+      channelUsageStats:
+          _decodeChannelUsageStats(prefs.getString(_kChannelUsageStats)),
+      dailyUsageStats:
+          _decodeDailyUsageStats(prefs.getString(_kDailyUsageStats)),
+    );
+  }
+
+  /// 原子刷新磁盘缓存后按增量累加 Token 与费用统计，彻底隔离前后台并发写冲突。
+  Future<AppSettings> recordTokenUsageDelta({
+    required int promptTokens,
+    required int completionTokens,
+    required String model,
+    double? overrideCostCny,
+    String channel = UsageChannel.primary,
+    DateTime? timestamp,
+    AppSettings? fallbackBase,
+  }) async {
+    final prefs = await _ensurePrefs();
+    try {
+      await prefs.reload();
+    } catch (_) {
+      // 忽略测试环境 mock 实现差异。
+    }
+    final effectiveModel = model.trim().isEmpty
+        ? AppDefaults.defaultPrimaryModel
+        : model.trim();
+    final effectiveChannel =
+        channel.trim().isEmpty ? UsageChannel.primary : channel.trim();
+    final dateKey = AppSettings.formatDateKey(timestamp ?? DateTime.now());
+    final deltaCost = overrideCostCny ??
+        AppSettings.estimateCostCny(
+          promptTokens: promptTokens,
+          completionTokens: completionTokens,
+          model: effectiveModel,
+        );
+
+    final basePrompt = prefs.getInt(_kPromptTokens) ?? 0;
+    final baseCompletion = prefs.getInt(_kCompletionTokens) ?? 0;
+    final baseCost = prefs.getDouble(_kEstimatedCost) ?? 0.0;
+    final updatedStats = Map<String, ModelUsageStat>.from(
+      _decodeModelUsageStats(prefs.getString(_kModelUsageStats)),
+    );
+    final prev = updatedStats[effectiveModel];
+    updatedStats[effectiveModel] = ModelUsageStat(
+      model: effectiveModel,
+      calls: (prev?.calls ?? 0) + 1,
+      promptTokens: (prev?.promptTokens ?? 0) + promptTokens,
+      completionTokens: (prev?.completionTokens ?? 0) + completionTokens,
+      estimatedCostCny: (prev?.estimatedCostCny ?? 0.0) + deltaCost,
+    );
+
+    final updatedChannels = Map<String, ChannelUsageStat>.from(
+      _decodeChannelUsageStats(prefs.getString(_kChannelUsageStats)),
+    );
+    final prevCh = updatedChannels[effectiveChannel];
+    updatedChannels[effectiveChannel] = ChannelUsageStat(
+      channel: effectiveChannel,
+      calls: (prevCh?.calls ?? 0) + 1,
+      promptTokens: (prevCh?.promptTokens ?? 0) + promptTokens,
+      completionTokens: (prevCh?.completionTokens ?? 0) + completionTokens,
+      estimatedCostCny: (prevCh?.estimatedCostCny ?? 0.0) + deltaCost,
+    );
+
+    final updatedDaily = Map<String, DailyUsageStat>.from(
+      _decodeDailyUsageStats(prefs.getString(_kDailyUsageStats)),
+    );
+    final prevDay = updatedDaily[dateKey];
+    updatedDaily[dateKey] = DailyUsageStat(
+      dateKey: dateKey,
+      calls: (prevDay?.calls ?? 0) + 1,
+      promptTokens: (prevDay?.promptTokens ?? 0) + promptTokens,
+      completionTokens: (prevDay?.completionTokens ?? 0) + completionTokens,
+      estimatedCostCny: (prevDay?.estimatedCostCny ?? 0.0) + deltaCost,
+    );
+    if (updatedDaily.length > maxRetainedDailyStatsDays) {
+      final sortedKeys = updatedDaily.keys.toList()..sort();
+      final dropCount = sortedKeys.length - maxRetainedDailyStatsDays;
+      for (var i = 0; i < dropCount; i++) {
+        updatedDaily.remove(sortedKeys[i]);
+      }
+    }
+
+    final merged = (fallbackBase ?? const AppSettings()).copyWith(
+      totalPromptTokens: basePrompt + promptTokens,
+      totalCompletionTokens: baseCompletion + completionTokens,
+      estimatedCostCny: baseCost + deltaCost,
+      modelUsageStats: updatedStats,
+      channelUsageStats: updatedChannels,
+      dailyUsageStats: updatedDaily,
+    );
+    await saveUsageOnly(merged);
+    return merged;
   }
 
   /// 仅持久化 Token 与费用统计字段，避免高频分类时重复写入 Android Keystore。
@@ -630,7 +712,22 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
 
   bool get isHydrated => _hydrated;
 
-  Future<void> _enqueueWrite(Future<void> Function() op) {
+  Future<void> refreshUsageFromDisk() async {
+    final refreshed = await _enqueueWrite<AppSettings>(
+      () => _repository.reloadUsageOnly(state),
+    );
+    if (!mounted) return;
+    state = state.copyWith(
+      totalPromptTokens: refreshed.totalPromptTokens,
+      totalCompletionTokens: refreshed.totalCompletionTokens,
+      estimatedCostCny: refreshed.estimatedCostCny,
+      modelUsageStats: refreshed.modelUsageStats,
+      channelUsageStats: refreshed.channelUsageStats,
+      dailyUsageStats: refreshed.dailyUsageStats,
+    );
+  }
+
+  Future<T> _enqueueWrite<T>(Future<T> Function() op) {
     final next = _writeChain.catchError((_) {}).then((_) => op());
     _writeChain = next.then((_) {}, onError: (_) {});
     return next;
@@ -659,77 +756,39 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
     final effectiveModel = (model ?? state.primaryModel).trim().isEmpty
         ? AppDefaults.defaultPrimaryModel
         : (model ?? state.primaryModel).trim();
-    final effectiveChannel =
-        channel.trim().isEmpty ? UsageChannel.primary : channel.trim();
-    final dateKey = AppSettings.formatDateKey(timestamp ?? DateTime.now());
-    final deltaCost = overrideCostCny ??
-        AppSettings.estimateCostCny(
-          promptTokens: promptTokens,
-          completionTokens: completionTokens,
-          model: effectiveModel,
-        );
-    final updatedStats = Map<String, ModelUsageStat>.from(state.modelUsageStats);
-    final prev = updatedStats[effectiveModel];
-    updatedStats[effectiveModel] = ModelUsageStat(
-      model: effectiveModel,
-      calls: (prev?.calls ?? 0) + 1,
-      promptTokens: (prev?.promptTokens ?? 0) + promptTokens,
-      completionTokens: (prev?.completionTokens ?? 0) + completionTokens,
-      estimatedCostCny: (prev?.estimatedCostCny ?? 0.0) + deltaCost,
+    final updated = await _enqueueWrite<AppSettings>(
+      () => _repository.recordTokenUsageDelta(
+        promptTokens: promptTokens,
+        completionTokens: completionTokens,
+        model: effectiveModel,
+        overrideCostCny: overrideCostCny,
+        channel: channel,
+        timestamp: timestamp,
+        fallbackBase: state,
+      ),
     );
-
-    final updatedChannels =
-        Map<String, ChannelUsageStat>.from(state.channelUsageStats);
-    final prevCh = updatedChannels[effectiveChannel];
-    updatedChannels[effectiveChannel] = ChannelUsageStat(
-      channel: effectiveChannel,
-      calls: (prevCh?.calls ?? 0) + 1,
-      promptTokens: (prevCh?.promptTokens ?? 0) + promptTokens,
-      completionTokens: (prevCh?.completionTokens ?? 0) + completionTokens,
-      estimatedCostCny: (prevCh?.estimatedCostCny ?? 0.0) + deltaCost,
+    if (!mounted) return;
+    state = state.copyWith(
+      totalPromptTokens: updated.totalPromptTokens,
+      totalCompletionTokens: updated.totalCompletionTokens,
+      estimatedCostCny: updated.estimatedCostCny,
+      modelUsageStats: updated.modelUsageStats,
+      channelUsageStats: updated.channelUsageStats,
+      dailyUsageStats: updated.dailyUsageStats,
     );
-
-    final updatedDaily = Map<String, DailyUsageStat>.from(state.dailyUsageStats);
-    final prevDay = updatedDaily[dateKey];
-    updatedDaily[dateKey] = DailyUsageStat(
-      dateKey: dateKey,
-      calls: (prevDay?.calls ?? 0) + 1,
-      promptTokens: (prevDay?.promptTokens ?? 0) + promptTokens,
-      completionTokens: (prevDay?.completionTokens ?? 0) + completionTokens,
-      estimatedCostCny: (prevDay?.estimatedCostCny ?? 0.0) + deltaCost,
-    );
-    if (updatedDaily.length > SettingsRepository.maxRetainedDailyStatsDays) {
-      final sortedKeys = updatedDaily.keys.toList()..sort();
-      final dropCount =
-          sortedKeys.length - SettingsRepository.maxRetainedDailyStatsDays;
-      for (var i = 0; i < dropCount; i++) {
-        updatedDaily.remove(sortedKeys[i]);
-      }
-    }
-
-    final next = state.copyWith(
-      totalPromptTokens: state.totalPromptTokens + promptTokens,
-      totalCompletionTokens: state.totalCompletionTokens + completionTokens,
-      estimatedCostCny: state.estimatedCostCny + deltaCost,
-      modelUsageStats: updatedStats,
-      channelUsageStats: updatedChannels,
-      dailyUsageStats: updatedDaily,
-    );
-    state = next;
-    await _enqueueWrite(() => _repository.saveUsageOnly(next));
   }
 
   Future<void> resetUsageStats() async {
-    await update(
-      state.copyWith(
-        totalPromptTokens: 0,
-        totalCompletionTokens: 0,
-        estimatedCostCny: 0.0,
-        modelUsageStats: const {},
-        channelUsageStats: const {},
-        dailyUsageStats: const {},
-      ),
+    final cleared = state.copyWith(
+      totalPromptTokens: 0,
+      totalCompletionTokens: 0,
+      estimatedCostCny: 0.0,
+      modelUsageStats: const {},
+      channelUsageStats: const {},
+      dailyUsageStats: const {},
     );
+    state = cleared;
+    await _enqueueWrite(() => _repository.saveUsageOnly(cleared));
   }
 
   Future<void> upsertCharacterProfile(CharacterProfile profile) async {

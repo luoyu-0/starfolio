@@ -139,6 +139,18 @@ void starfolioWorkmanagerDispatcher() {
             ),
             imageBytes: compressed,
           );
+          final deltaCost = AppSettings.estimateCostCny(
+            promptTokens: completion.promptTokens,
+            completionTokens: completion.completionTokens,
+            model: completion.modelName,
+          );
+          await repo.recordTokenUsageDelta(
+            promptTokens: completion.promptTokens,
+            completionTokens: completion.completionTokens,
+            model: completion.modelName,
+            overrideCostCny: deltaCost,
+            channel: UsageChannel.background,
+          );
           final parsed = PromptBuilder.parseAiClassificationJson(
             rawContent: completion.content,
             validEnabledCategoryIds: validIds,
@@ -157,59 +169,6 @@ void starfolioWorkmanagerDispatcher() {
             modelName: completion.modelName,
             promptTokens: completion.promptTokens,
             completionTokens: completion.completionTokens,
-          );
-          final deltaCost = AppSettings.estimateCostCny(
-            promptTokens: completion.promptTokens,
-            completionTokens: completion.completionTokens,
-            model: completion.modelName,
-          );
-          final latest = await repo.load();
-          final updatedStats =
-              Map<String, ModelUsageStat>.from(latest.modelUsageStats);
-          final prev = updatedStats[completion.modelName];
-          updatedStats[completion.modelName] = ModelUsageStat(
-            model: completion.modelName,
-            calls: (prev?.calls ?? 0) + 1,
-            promptTokens: (prev?.promptTokens ?? 0) + completion.promptTokens,
-            completionTokens:
-                (prev?.completionTokens ?? 0) + completion.completionTokens,
-            estimatedCostCny: (prev?.estimatedCostCny ?? 0.0) + deltaCost,
-          );
-          final updatedChannels =
-              Map<String, ChannelUsageStat>.from(latest.channelUsageStats);
-          final prevCh = updatedChannels[UsageChannel.background];
-          updatedChannels[UsageChannel.background] = ChannelUsageStat(
-            channel: UsageChannel.background,
-            calls: (prevCh?.calls ?? 0) + 1,
-            promptTokens: (prevCh?.promptTokens ?? 0) + completion.promptTokens,
-            completionTokens:
-                (prevCh?.completionTokens ?? 0) + completion.completionTokens,
-            estimatedCostCny: (prevCh?.estimatedCostCny ?? 0.0) + deltaCost,
-          );
-          final dateKey = AppSettings.formatDateKey(DateTime.now());
-          final updatedDaily =
-              Map<String, DailyUsageStat>.from(latest.dailyUsageStats);
-          final prevDay = updatedDaily[dateKey];
-          updatedDaily[dateKey] = DailyUsageStat(
-            dateKey: dateKey,
-            calls: (prevDay?.calls ?? 0) + 1,
-            promptTokens:
-                (prevDay?.promptTokens ?? 0) + completion.promptTokens,
-            completionTokens:
-                (prevDay?.completionTokens ?? 0) + completion.completionTokens,
-            estimatedCostCny: (prevDay?.estimatedCostCny ?? 0.0) + deltaCost,
-          );
-          await repo.saveUsageOnly(
-            latest.copyWith(
-              totalPromptTokens:
-                  latest.totalPromptTokens + completion.promptTokens,
-              totalCompletionTokens:
-                  latest.totalCompletionTokens + completion.completionTokens,
-              estimatedCostCny: latest.estimatedCostCny + deltaCost,
-              modelUsageStats: updatedStats,
-              channelUsageStats: updatedChannels,
-              dailyUsageStats: updatedDaily,
-            ),
           );
         } catch (_) {
           // 后台单张异常跳过，避免阻塞整批任务。

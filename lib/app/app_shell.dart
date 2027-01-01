@@ -61,6 +61,7 @@ class _AppShellState extends ConsumerState<AppShell>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      ref.read(settingsProvider.notifier).refreshUsageFromDisk();
       _scheduleSilentSync(
         delay: const Duration(milliseconds: 400),
         force: true,
