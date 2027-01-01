@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/constants/system_categories.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/search_hit_highlighter.dart';
 import '../../core/utils/search_query_parser.dart';
 import '../../data/models/domain_models.dart';
 import '../../data/repositories/settings_repository.dart';
@@ -20,6 +21,7 @@ import '../rules/rule_editor_page.dart';
 import 'category_photos_page.dart';
 import 'duplicates_page.dart';
 import 'photo_detail_page.dart';
+import 'privacy_lock_gate.dart';
 import 'source_albums_page.dart';
 import '../../shared/widgets/app_toast.dart';
 
@@ -825,6 +827,22 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
       await Navigator.of(context).push<void>(
         MaterialPageRoute(builder: (_) => const DuplicatesPage()),
       );
+    } else if (summary.category.id == SystemCategories.excluded) {
+      final unlocked = await PrivacyLockHelper.guardOpenExcludedAlbum(
+        context,
+        ref,
+        () => Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => CategoryPhotosPage(
+              categoryId: summary.category.id,
+              categoryName: summary.category.name,
+              categoryColor: Color(summary.category.colorValue),
+              isSystem: summary.category.isSystem,
+            ),
+          ),
+        ),
+      );
+      if (!unlocked) return;
     } else {
       await Navigator.of(context).push<void>(
         MaterialPageRoute(
@@ -1450,6 +1468,17 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                             ),
                         ],
                       ),
+                      if (SearchHitHighlighter.analyze(
+                        query: _searchController.text,
+                        photo: item,
+                      ).hasHit) ...[
+                        const SizedBox(height: 5),
+                        SearchHitReasonBadge(
+                          query: _searchController.text,
+                          photo: item,
+                          compact: true,
+                        ),
+                      ],
                       if (item.ocrText.contains(_query) ||
                           (item.reason ?? '').isNotEmpty) ...[
                         const SizedBox(height: 5),
@@ -1758,16 +1787,25 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                     icon: Icons.shield_outlined,
                     onTap: excludedSummary != null
                         ? () => _openCategory(excludedSummary)
-                        : () => Navigator.of(context).push<void>(
-                              MaterialPageRoute(
-                                builder: (_) => const CategoryPhotosPage(
-                                  categoryId: SystemCategories.excluded,
-                                  categoryName: SystemCategories.excludedName,
-                                  categoryColor:
-                                      Color(SystemCategories.excludedColor),
-                                  isSystem: true,
-                                ),
-                              ),
+                        : () => PrivacyLockHelper.guardOpenExcludedAlbum(
+                              context,
+                              ref,
+                              () async {
+                                await Navigator.of(context).push<void>(
+                                  MaterialPageRoute(
+                                    builder: (_) => const CategoryPhotosPage(
+                                      categoryId: SystemCategories.excluded,
+                                      categoryName:
+                                          SystemCategories.excludedName,
+                                      categoryColor:
+                                          Color(SystemCategories.excludedColor),
+                                      isSystem: true,
+                                    ),
+                                  ),
+                                );
+                                if (!mounted) return;
+                                ref.read(dataRevisionProvider.notifier).state++;
+                              },
                             ),
                   ),
                 ),

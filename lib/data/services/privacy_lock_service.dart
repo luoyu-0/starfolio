@@ -22,14 +22,31 @@ class SecurePrivacyLockStorage implements PrivacyLockStorage {
   final FlutterSecureStorage _storage;
 
   @override
-  Future<String?> read(String key) => _storage.read(key: key);
+  Future<String?> read(String key) async {
+    try {
+      return await _storage.read(key: key);
+    } on MissingPluginException {
+      return null;
+    }
+  }
 
   @override
-  Future<void> write(String key, String value) =>
-      _storage.write(key: key, value: value);
+  Future<void> write(String key, String value) async {
+    try {
+      await _storage.write(key: key, value: value);
+    } on MissingPluginException {
+      // 测试环境未注册原生通道时静默忽略
+    }
+  }
 
   @override
-  Future<void> delete(String key) => _storage.delete(key: key);
+  Future<void> delete(String key) async {
+    try {
+      await _storage.delete(key: key);
+    } on MissingPluginException {
+      // 测试环境未注册原生通道时静默忽略
+    }
+  }
 }
 
 /// 纯内存存储实现，供单元测试隔离验证。
@@ -617,7 +634,9 @@ class PrivacyLockNotifier extends StateNotifier<PrivacyLockState> {
 
   Future<PrivacyLockState> refresh({bool forceReload = false}) async {
     await _service.ensureInitialized(forceReload: forceReload);
-    state = _snapshot();
+    final next = _snapshot();
+    if (!mounted) return next;
+    state = next;
     return state;
   }
 
@@ -626,12 +645,14 @@ class PrivacyLockNotifier extends StateNotifier<PrivacyLockState> {
     bool? enableBiometric,
   }) async {
     final res = await _service.setPin(pin, enableBiometric: enableBiometric);
+    if (!mounted) return res;
     state = _snapshot();
     return res;
   }
 
   Future<PinVerifyResult> verifyPin(String pin) async {
     final res = await _service.verifyPin(pin);
+    if (!mounted) return res;
     state = _snapshot();
     return res;
   }
@@ -641,29 +662,34 @@ class PrivacyLockNotifier extends StateNotifier<PrivacyLockState> {
     required String newPin,
   }) async {
     final res = await _service.changePin(oldPin: oldPin, newPin: newPin);
+    if (!mounted) return res;
     state = _snapshot();
     return res;
   }
 
   Future<PinVerifyResult> disablePin(String currentPin) async {
     final res = await _service.disablePin(currentPin);
+    if (!mounted) return res;
     state = _snapshot();
     return res;
   }
 
   Future<void> setBiometricEnabled(bool enabled) async {
     await _service.setBiometricEnabled(enabled);
+    if (!mounted) return;
     state = _snapshot();
   }
 
   Future<BiometricAuthOutcome> tryBiometricUnlock() async {
     final outcome = await _service.tryBiometricUnlock();
+    if (!mounted) return outcome;
     state = _snapshot();
     return outcome;
   }
 
   void lockSession() {
     _service.lockSession();
+    if (!mounted) return;
     state = _snapshot();
   }
 }

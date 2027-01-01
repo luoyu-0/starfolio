@@ -23,6 +23,7 @@ import '../../shared/widgets/section_card.dart';
 import '../pipeline/classification_pipeline.dart';
 import '../rules/gallery_picker_dialog.dart';
 import 'photo_detail_page.dart';
+import 'privacy_lock_gate.dart';
 
 enum _PhotoQuickFilter {
   all,
@@ -117,6 +118,8 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
       !_isSourceAlbum && widget.categoryId == SystemCategories.trash;
   bool get _isVideos =>
       !_isSourceAlbum && widget.categoryId == SystemCategories.videos;
+  bool get _isExcluded =>
+      !_isSourceAlbum && widget.categoryId == SystemCategories.excluded;
   bool get _isCustomCategory =>
       !_isSourceAlbum &&
       !widget.isSystem &&
@@ -1361,7 +1364,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
             _computeFallbackTrashSummary(_photos ?? const []))
         : null;
 
-    return PopScope(
+    final page = PopScope(
       canPop: !_selectionMode,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && _selectionMode) {
@@ -1439,6 +1442,12 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
                     },
                     icon: const Icon(Icons.auto_awesome_outlined, size: 18),
                     label: const Text('AI 分类'),
+                  ),
+                if (_isExcluded)
+                  IconButton(
+                    tooltip: '隐私锁设置',
+                    onPressed: () => showPrivacyLockSetupDialog(context),
+                    icon: const Icon(Icons.lock_outline_rounded),
                   ),
                 PopupMenuButton<PhotoSortOrder>(
                   tooltip: '排序',
@@ -1881,6 +1890,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
         ),
       ),
     );
+    return _isExcluded ? PrivacyLockGate(child: page) : page;
   }
 
   Widget _buildTrashStorageBanner(

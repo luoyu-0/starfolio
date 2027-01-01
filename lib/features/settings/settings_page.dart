@@ -17,9 +17,11 @@ import '../../data/models/domain_models.dart';
 import '../../data/repositories/settings_repository.dart';
 import '../../data/services/ai_trace_logger.dart';
 import '../../data/services/native_file_ops_service.dart';
+import '../../data/services/privacy_lock_service.dart';
 import '../../shared/widgets/app_toast.dart';
 import '../../shared/widgets/liquid_glass.dart';
 import '../../shared/widgets/motion_widgets.dart';
+import '../albums/privacy_lock_gate.dart';
 import 'api_key_guide_sheet.dart';
 import 'character_glossary_sheet.dart';
 import 'move_ledger_page.dart';
@@ -503,6 +505,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
 
     final isPresetSelected =
         _namingPresets.any((e) => e.$2 == settings.namingTemplate);
+    final privacyLockEnabled = ref.watch(
+      privacyLockStateProvider.select((s) => s.isLockEnabled),
+    );
 
     return SafeArea(
       bottom: false,
@@ -791,6 +796,35 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                             ],
                           ),
                           onTap: _manageSensitiveKeywords,
+                        ),
+                        const Divider(),
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('隐私相册本地锁'),
+                          subtitle: const Text('为「隐私与排除」相册设置本地 PIN 与快捷解锁'),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                privacyLockEnabled ? '已开启' : '未开启',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(
+                                      color: privacyLockEnabled
+                                          ? Theme.of(context)
+                                              .colorScheme
+                                              .primary
+                                          : null,
+                                      fontWeight: privacyLockEnabled
+                                          ? FontWeight.w600
+                                          : null,
+                                    ),
+                              ),
+                              const Icon(Icons.chevron_right_rounded),
+                            ],
+                          ),
+                          onTap: () => showPrivacyLockSetupDialog(context),
                         ),
                       ],
                     ),
