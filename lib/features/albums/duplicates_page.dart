@@ -108,10 +108,48 @@ class _DuplicatesPageState extends ConsumerState<DuplicatesPage> {
   }
 
   Future<void> _rescan() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('全局重算重复与相似？'),
+        content: const Text(
+          '将重新比对相册内所有照片的文件指纹与画面相似度，同时恢复此前点击「忽略此组」的重复分组以便重新核对。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('全局重算'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
     setState(() => _rescanning = true);
     try {
-      await ref.read(classificationPipelineProvider.notifier).rescanDuplicates();
+      final count = await ref
+          .read(classificationPipelineProvider.notifier)
+          .rescanDuplicates();
       _selectedToDelete.clear();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            count > 0
+                ? '全局重算完成（已恢复已忽略分组），共发现 $count 张重复/相似照片'
+                : '全局重算完成（已恢复已忽略分组），未发现重复或相似照片',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('全局重算失败：$e')),
+      );
     } finally {
       if (mounted) setState(() => _rescanning = false);
     }
@@ -205,16 +243,19 @@ class _DuplicatesPageState extends ConsumerState<DuplicatesPage> {
         appBar: AppBar(
           title: const Text('重复与相似'),
           actions: [
-            TextButton.icon(
-              onPressed: _rescanning ? null : _rescan,
-              icon: _rescanning
-                  ? const SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.refresh_rounded, size: 18),
-              label: const Text('重算'),
+            Tooltip(
+              message: '重新扫描全库重复与相似照片，并恢复此前忽略的分组',
+              child: TextButton.icon(
+                onPressed: _rescanning ? null : _rescan,
+                icon: _rescanning
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('全局重算'),
+              ),
             ),
             const SizedBox(width: 6),
           ],
@@ -235,7 +276,7 @@ class _DuplicatesPageState extends ConsumerState<DuplicatesPage> {
                 return const EmptyStateView(
                   icon: Icons.verified_outlined,
                   title: '暂未发现重复或相似照片',
-                  message: '每次扫描新图时都会自动对比文件指纹与画面相似度，发现的重复组会统一汇总到这里。',
+                  message: '每次扫描新图时都会自动对比文件指纹与画面相似度；如需全量重新比对并恢复此前忽略的分组，可点击右上角「全局重算」。',
                 );
               }
               _ensureDefaultSelection(groups);
@@ -594,6 +635,7 @@ class _DuplicateComparePageState extends State<_DuplicateComparePage> {
                     mediaStoreId: widget.group.photos[idx].mediaStoreId,
                     size: 1440,
                     fit: BoxFit.contain,
+                    fullResolution: true,
                   ),
                 ),
               );

@@ -39,7 +39,7 @@ class _RuleEditorPageState extends ConsumerState<RuleEditorPage> {
   late final TextEditingController _targetFolderController;
 
   late int _colorValue;
-  late bool _enabled;
+  late final bool _enabled;
   late List<String> _referenceImages;
   bool _targetFolderManuallyEdited = false;
   bool _saving = false;
@@ -121,6 +121,20 @@ class _RuleEditorPageState extends ConsumerState<RuleEditorPage> {
     }
     if (!mounted) return;
     setState(() => _referenceImages.addAll(copied));
+  }
+
+  Future<void> _openReferencePreview(int initialIndex) async {
+    if (_referenceImages.isEmpty) return;
+    final clamped = initialIndex.clamp(0, _referenceImages.length - 1);
+    await showDialog<void>(
+      context: context,
+      useSafeArea: false,
+      barrierColor: Colors.black.withValues(alpha: 0.90),
+      builder: (ctx) => _ReferenceImagePreviewDialog(
+        imagePaths: List<String>.unmodifiable(_referenceImages),
+        initialIndex: clamped,
+      ),
+    );
   }
 
   Future<void> _extractAnchorSummary() async {
@@ -391,83 +405,9 @@ class _RuleEditorPageState extends ConsumerState<RuleEditorPage> {
                                   hintText: 'Pictures/Sorted/分类名',
                                 ),
                               ),
+                              const SizedBox(height: 16),
+                              _buildReferenceImagesSection(context, scheme),
                               const SizedBox(height: 14),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      '参考样图（0~${AppDefaults.maxReferenceImagesPerRule} 张，用于特定角色或物体）',
-                                      style:
-                                          Theme.of(context).textTheme.bodySmall,
-                                    ),
-                                  ),
-                                  OutlinedButton.icon(
-                                    onPressed: _referenceImages.length >=
-                                            AppDefaults.maxReferenceImagesPerRule
-                                        ? null
-                                        : _pickReferenceImages,
-                                    icon: const Icon(
-                                      Icons.add_photo_alternate_outlined,
-                                      size: 16,
-                                    ),
-                                    label: const Text('添加'),
-                                  ),
-                                ],
-                              ),
-                              if (_referenceImages.isNotEmpty) ...[
-                                const SizedBox(height: 10),
-                                Wrap(
-                                  spacing: 10,
-                                  runSpacing: 10,
-                                  children: [
-                                    for (final imgPath in _referenceImages)
-                                      Stack(
-                                        children: [
-                                          ClipRRect(
-                                            borderRadius:
-                                                BorderRadius.circular(12),
-                                            child: Image.file(
-                                              File(imgPath),
-                                              width: 78,
-                                              height: 78,
-                                              cacheWidth: 200,
-                                              fit: BoxFit.cover,
-                                              errorBuilder: (_, _, _) =>
-                                                  Container(
-                                                width: 78,
-                                                height: 78,
-                                                color: scheme.surfaceContainer,
-                                                child: const Icon(
-                                                  Icons.broken_image_outlined,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                          Positioned(
-                                            top: 4,
-                                            right: 4,
-                                            child: InkWell(
-                                              onTap: () => setState(() =>
-                                                  _referenceImages
-                                                      .remove(imgPath)),
-                                              child: CircleAvatar(
-                                                radius: 10,
-                                                backgroundColor: Colors.black
-                                                    .withValues(alpha: 0.65),
-                                                child: const Icon(
-                                                  Icons.close_rounded,
-                                                  size: 12,
-                                                  color: Colors.white,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                  ],
-                                ),
-                              ],
-                              const SizedBox(height: 12),
                               TextFormField(
                                 controller: _anchorController,
                                 minLines: 2,
@@ -494,13 +434,6 @@ class _RuleEditorPageState extends ConsumerState<RuleEditorPage> {
                                   ),
                                 ),
                               ),
-                              const SizedBox(height: 6),
-                              SwitchListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: const Text('启用此分类'),
-                                value: _enabled,
-                                onChanged: (v) => setState(() => _enabled = v),
-                              ),
                             ],
                           ],
                         ),
@@ -510,6 +443,397 @@ class _RuleEditorPageState extends ConsumerState<RuleEditorPage> {
                   ),
                 ),
               ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildReferenceImagesSection(
+    BuildContext context,
+    ColorScheme scheme,
+  ) {
+    final textTheme = Theme.of(context).textTheme;
+    final maxCount = AppDefaults.maxReferenceImagesPerRule;
+    final currentCount = _referenceImages.length;
+    final isFull = currentCount >= maxCount;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          '参考样图',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: scheme.primary.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Text(
+                          '$currentCount/$maxCount',
+                          style: textTheme.labelSmall?.copyWith(
+                            color: scheme.primary,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '0~$maxCount 张，用于特定角色或主体对比',
+                    style: textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            FilledButton.tonalIcon(
+              onPressed: isFull ? null : _pickReferenceImages,
+              style: FilledButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                shape: const StadiumBorder(),
+                textStyle: textTheme.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              icon: const Icon(Icons.add_rounded, size: 17),
+              label: Text(isFull ? '已达上限' : '添加样图'),
+            ),
+          ],
+        ),
+        if (_referenceImages.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              const columns = 3;
+              const spacing = 10.0;
+              final availableWidth = constraints.maxWidth;
+              final gridWidth =
+                  availableWidth > 420.0 ? 420.0 : availableWidth;
+              final rowCount = (_referenceImages.length + columns - 1) ~/ columns;
+
+              return Center(
+                child: SizedBox(
+                  width: gridWidth,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (var row = 0; row < rowCount; row++) ...[
+                        if (row > 0) const SizedBox(height: spacing),
+                        Row(
+                          children: [
+                            for (var col = 0; col < columns; col++) ...[
+                              if (col > 0) const SizedBox(width: spacing),
+                              Expanded(
+                                child: _buildReferenceGridSlot(
+                                  index: row * columns + col,
+                                  scheme: scheme,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildReferenceGridSlot({
+    required int index,
+    required ColorScheme scheme,
+  }) {
+    if (index >= _referenceImages.length) {
+      return const SizedBox.shrink();
+    }
+    final imgPath = _referenceImages[index];
+    return AspectRatio(
+      aspectRatio: 1,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: scheme.outlineVariant.withValues(alpha: 0.45),
+                width: 1,
+              ),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(13),
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  onTap: () => _openReferencePreview(index),
+                  child: Image.file(
+                    File(imgPath),
+                    fit: BoxFit.cover,
+                    cacheWidth: 360,
+                    errorBuilder: (_, _, _) => Container(
+                      color: scheme.surfaceContainer,
+                      child: Icon(
+                        Icons.broken_image_outlined,
+                        color: scheme.onSurfaceVariant.withValues(alpha: 0.55),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            top: 5,
+            right: 5,
+            child: Semantics(
+              button: true,
+              label: '移除第 ${index + 1} 张参考样图',
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => setState(() => _referenceImages.removeAt(index)),
+                child: Container(
+                  width: 24,
+                  height: 24,
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.62),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.28),
+                      width: 1,
+                    ),
+                  ),
+                  child: const Icon(
+                    Icons.close_rounded,
+                    size: 14,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 参考样图全屏沉浸式预览弹窗：支持双指缩放、双击放大还原与左右翻页。
+class _ReferenceImagePreviewDialog extends StatefulWidget {
+  const _ReferenceImagePreviewDialog({
+    required this.imagePaths,
+    required this.initialIndex,
+  });
+
+  final List<String> imagePaths;
+  final int initialIndex;
+
+  @override
+  State<_ReferenceImagePreviewDialog> createState() =>
+      _ReferenceImagePreviewDialogState();
+}
+
+class _ReferenceImagePreviewDialogState
+    extends State<_ReferenceImagePreviewDialog> {
+  late final PageController _pageController =
+      PageController(initialPage: widget.initialIndex);
+  late int _currentIndex = widget.initialIndex;
+  bool _isZoomed = false;
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      type: MaterialType.transparency,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          PageView.builder(
+            controller: _pageController,
+            physics: _isZoomed
+                ? const NeverScrollableScrollPhysics()
+                : const BouncingScrollPhysics(),
+            itemCount: widget.imagePaths.length,
+            onPageChanged: (idx) => setState(() {
+              _currentIndex = idx;
+              _isZoomed = false;
+            }),
+            itemBuilder: (context, idx) => _ZoomableReferenceImage(
+              imagePath: widget.imagePaths[idx],
+              onZoomChanged: (zoomed) {
+                if (_isZoomed != zoomed) {
+                  setState(() => _isZoomed = zoomed);
+                }
+              },
+            ),
+          ),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.48),
+                        borderRadius: BorderRadius.circular(99),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.16),
+                        ),
+                      ),
+                      child: Text(
+                        '${_currentIndex + 1} / ${widget.imagePaths.length}',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    Material(
+                      color: Colors.black.withValues(alpha: 0.48),
+                      shape: const CircleBorder(),
+                      clipBehavior: Clip.antiAlias,
+                      child: IconButton(
+                        tooltip: '关闭预览',
+                        onPressed: () => Navigator.of(context).pop(),
+                        icon: const Icon(
+                          Icons.close_rounded,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ZoomableReferenceImage extends StatefulWidget {
+  const _ZoomableReferenceImage({
+    required this.imagePath,
+    required this.onZoomChanged,
+  });
+
+  final String imagePath;
+  final ValueChanged<bool> onZoomChanged;
+
+  @override
+  State<_ZoomableReferenceImage> createState() =>
+      _ZoomableReferenceImageState();
+}
+
+class _ZoomableReferenceImageState extends State<_ZoomableReferenceImage> {
+  final TransformationController _transformCtrl = TransformationController();
+  TapDownDetails? _doubleTapDetails;
+
+  @override
+  void initState() {
+    super.initState();
+    _transformCtrl.addListener(_handleTransformChanged);
+  }
+
+  @override
+  void dispose() {
+    _transformCtrl.removeListener(_handleTransformChanged);
+    _transformCtrl.dispose();
+    super.dispose();
+  }
+
+  void _handleTransformChanged() {
+    final scale = _transformCtrl.value.getMaxScaleOnAxis();
+    widget.onZoomChanged(scale > 1.02);
+  }
+
+  void _handleDoubleTap() {
+    final scale = _transformCtrl.value.getMaxScaleOnAxis();
+    if (scale > 1.05) {
+      _transformCtrl.value = Matrix4.identity();
+      return;
+    }
+    final pos = _doubleTapDetails?.localPosition ?? Offset.zero;
+    const zoom = 2.5;
+    _transformCtrl.value = Matrix4.identity()
+      ..translateByDouble(-pos.dx * (zoom - 1), -pos.dy * (zoom - 1), 0, 1)
+      ..scaleByDouble(zoom, zoom, 1, 1);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onDoubleTapDown: (details) => _doubleTapDetails = details,
+      onDoubleTap: _handleDoubleTap,
+      child: InteractiveViewer(
+        transformationController: _transformCtrl,
+        minScale: 1.0,
+        maxScale: 5.0,
+        child: Center(
+          child: Image.file(
+            File(widget.imagePath),
+            fit: BoxFit.contain,
+            errorBuilder: (_, _, _) => const Icon(
+              Icons.broken_image_outlined,
+              size: 48,
+              color: Colors.white54,
             ),
           ),
         ),
