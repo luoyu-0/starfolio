@@ -58,26 +58,46 @@ class AppDatabase extends _$AppDatabase {
         },
         beforeOpen: (details) async {
           await customStatement('PRAGMA foreign_keys = ON');
-          await _ensurePhotosV4Columns();
-          await _ensurePhotosV5Columns();
-          await _seedSystemCategories();
+          // 启用 WAL 与 NORMAL 同步模式，提升读写并发与冷启打开速度（内存库会安全返回 memory）。
+          try {
+            await customSelect('PRAGMA journal_mode = WAL').get();
+            await customStatement('PRAGMA synchronous = NORMAL');
+          } catch (_) {}
+          if (details.wasCreated || details.hadUpgrade) {
+            await _ensurePhotosV4AndV5Columns();
+          }
+          await _ensurePerformanceIndexes();
+          await _seedSystemCategoriesIfNeeded();
           await healOrphanClassifications();
         },
       );
 
-  /// 幂等补齐 v5 新增列（收藏标记）。
-  Future<void> _ensurePhotosV5Columns() async {
-    final info = await customSelect('PRAGMA table_info(photos)').get();
-    final existing = info.map((r) => r.read<String>('name')).toSet();
-    if (!existing.contains('is_favorite')) {
-      await customStatement(
-        'ALTER TABLE photos ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0',
-      );
-    }
+  /// 幂等创建高频查询二级索引，避免 3000+ 大相册全表扫描。
+  Future<void> _ensurePerformanceIndexes() async {
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_photos_active_filter '
+      'ON photos(deleted_at, media_type, status, date_modified DESC)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_photos_duplicate '
+      'ON photos(duplicate_group_id, duplicate_ignored)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_photos_favorite '
+      'ON photos(is_favorite, deleted_at)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_classifications_category '
+      'ON classifications(category_id, photo_id)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_move_ledger_moved_at '
+      'ON move_ledger(moved_at DESC)',
+    );
   }
 
-  /// 幂等补齐 v4 新增列（支持 v1/v2/v3 升级与异常库自愈）。
-  Future<void> _ensurePhotosV4Columns() async {
+  /// 合并 v4/v5 列检查为单次 PRAGMA table_info，避免冷启重复元数据扫描。
+  Future<void> _ensurePhotosV4AndV5Columns() async {
     final info = await customSelect('PRAGMA table_info(photos)').get();
     final existing = info.map((r) => r.read<String>('name')).toSet();
     if (!existing.contains('media_type')) {
@@ -95,12 +115,42 @@ class AppDatabase extends _$AppDatabase {
         'ALTER TABLE photos ADD COLUMN deleted_at INTEGER NULL',
       );
     }
+    if (!existing.contains('is_favorite')) {
+      await customStatement(
+        'ALTER TABLE photos ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+  }
+
+  /// 幂等补齐 v5 新增列（收藏标记）。
+  Future<void> _ensurePhotosV5Columns() async {
+    await _ensurePhotosV4AndV5Columns();
+  }
+
+  /// 幂等补齐 v4 新增列（支持 v1/v2/v3 升级与异常库自愈）。
+  Future<void> _ensurePhotosV4Columns() async {
+    await _ensurePhotosV4AndV5Columns();
   }
 
   /// 幂等自愈 SQL：将历史遗留缺失 classifications 记录的非排除/非缺失/非敏感/未进回收站的图片补写至「待归类」。
   /// 视频（media_type != 'image'）严禁写入待归类队列。
   @visibleForTesting
   Future<void> healOrphanClassifications() async {
+    // 先做极速只读探测，日常无孤儿记录时零写盘开销。
+    final probe = await customSelect(
+      '''
+      SELECT 1
+      FROM photos p
+      LEFT JOIN classifications c ON c.photo_id = p.id
+      WHERE c.photo_id IS NULL
+        AND p.media_type = 'image'
+        AND p.deleted_at IS NULL
+        AND p.status NOT IN ('missing', 'excluded', 'sensitive', 'video')
+      LIMIT 1
+      ''',
+    ).get();
+    if (probe.isEmpty) return;
+
     await customStatement(
       '''
       INSERT OR IGNORE INTO classifications (
@@ -139,6 +189,40 @@ class AppDatabase extends _$AppDatabase {
       ''',
       [SystemCategories.uncategorized],
     );
+  }
+
+  /// 快速只读校验系统内置 3 类是否已齐备且文案一致，避免每次冷启执行 6 条无意义写事务。
+  Future<void> _seedSystemCategoriesIfNeeded() async {
+    final rows = await customSelect(
+      'SELECT id, name, color_value FROM categories WHERE is_system = 1',
+    ).get();
+    if (rows.length == 3) {
+      final map = {
+        for (final r in rows)
+          r.read<String>('id'): (
+            r.read<String>('name'),
+            r.read<int>('color_value'),
+          ),
+      };
+      if (map[SystemCategories.uncategorized] ==
+              (
+                SystemCategories.uncategorizedName,
+                SystemCategories.uncategorizedColor,
+              ) &&
+          map[SystemCategories.duplicates] ==
+              (
+                SystemCategories.duplicatesName,
+                SystemCategories.duplicatesColor,
+              ) &&
+          map[SystemCategories.excluded] ==
+              (
+                SystemCategories.excludedName,
+                SystemCategories.excludedColor,
+              )) {
+        return;
+      }
+    }
+    await _seedSystemCategories();
   }
 
   Future<void> _seedSystemCategories() async {
@@ -374,120 +458,110 @@ class AppDatabase extends _$AppDatabase {
     bool includeSystem = true,
   }) async {
     final allCats = await getAllCategories(includeSystem: includeSystem);
+    if (allCats.isEmpty) return const [];
+
+    // 1. 单次聚合查出所有已分类相册（含 uncategorized 显式记录与全部自定义相册）的数量与最新封面。
+    final groupedRows = await customSelect(
+      '''
+      SELECT
+        COALESCE(c.category_id, ?) AS cat_id,
+        COUNT(*) AS cnt,
+        (SELECT p2.media_store_id
+           FROM photos p2
+           LEFT JOIN classifications c2 ON c2.photo_id = p2.id
+          WHERE COALESCE(c2.category_id, ?) = COALESCE(c.category_id, ?)
+            AND p2.status NOT IN ('missing', 'excluded', 'sensitive', 'video')
+            AND p2.deleted_at IS NULL
+            AND p2.media_type = 'image'
+          ORDER BY p2.date_modified DESC
+          LIMIT 1) AS cover_id
+      FROM photos p
+      LEFT JOIN classifications c ON c.photo_id = p.id
+      WHERE p.status NOT IN ('missing', 'excluded', 'sensitive', 'video')
+        AND p.deleted_at IS NULL
+        AND p.media_type = 'image'
+      GROUP BY COALESCE(c.category_id, ?)
+      ''',
+      variables: [
+        Variable.withString(SystemCategories.uncategorized),
+        Variable.withString(SystemCategories.uncategorized),
+        Variable.withString(SystemCategories.uncategorized),
+        Variable.withString(SystemCategories.uncategorized),
+      ],
+    ).get();
+
+    final countMap = <String, int>{};
+    final coverMap = <String, String?>{};
+    for (final r in groupedRows) {
+      final catId = r.read<String>('cat_id');
+      countMap[catId] = r.read<int>('cnt');
+      coverMap[catId] = r.readNullable<String>('cover_id');
+    }
+
+    // 2. 仅当需要系统相册时，单次查询补齐「隐私与排除」与「重复与相似」的计数与最新封面。
+    int excludedCnt = 0;
+    String? excludedCover;
+    int duplicatesCnt = 0;
+    String? duplicatesCover;
+    if (includeSystem) {
+      final sysRow = await customSelect(
+        '''
+        SELECT
+          SUM(CASE WHEN p.status IN ('excluded', 'sensitive') THEN 1 ELSE 0 END) AS excl_cnt,
+          SUM(CASE WHEN p.duplicate_group_id IS NOT NULL AND p.duplicate_ignored = 0 AND p.status != 'missing' THEN 1 ELSE 0 END) AS dup_cnt,
+          (SELECT p2.media_store_id
+             FROM photos p2
+            WHERE p2.status IN ('excluded', 'sensitive')
+              AND p2.deleted_at IS NULL
+              AND p2.media_type = 'image'
+            ORDER BY p2.date_modified DESC
+            LIMIT 1) AS excl_cover,
+          (SELECT p3.media_store_id
+             FROM photos p3
+            WHERE p3.duplicate_group_id IS NOT NULL
+              AND p3.duplicate_ignored = 0
+              AND p3.status != 'missing'
+              AND p3.deleted_at IS NULL
+              AND p3.media_type = 'image'
+            ORDER BY p3.date_modified DESC
+            LIMIT 1) AS dup_cover
+        FROM photos p
+        WHERE p.deleted_at IS NULL
+          AND p.media_type = 'image'
+        ''',
+      ).getSingle();
+      excludedCnt = sysRow.readNullable<int>('excl_cnt') ?? 0;
+      excludedCover = sysRow.readNullable<String>('excl_cover');
+      duplicatesCnt = sysRow.readNullable<int>('dup_cnt') ?? 0;
+      duplicatesCover = sysRow.readNullable<String>('dup_cover');
+    }
+
     final result = <CategorySummary>[];
     for (final cat in allCats) {
       if (cat.id == SystemCategories.excluded) {
-        final row = await customSelect(
-          '''
-          SELECT COUNT(*) AS cnt,
-                 (SELECT p2.media_store_id
-                    FROM photos p2
-                   WHERE p2.status IN ('excluded', 'sensitive')
-                     AND p2.deleted_at IS NULL
-                     AND p2.media_type = 'image'
-                   ORDER BY p2.date_modified DESC
-                   LIMIT 1) AS cover_id
-            FROM photos p
-           WHERE p.status IN ('excluded', 'sensitive')
-             AND p.deleted_at IS NULL
-             AND p.media_type = 'image'
-          ''',
-        ).getSingle();
         result.add(
           CategorySummary(
             category: cat,
-            photoCount: row.read<int>('cnt'),
-            coverMediaStoreId: row.readNullable<String>('cover_id'),
+            photoCount: excludedCnt,
+            coverMediaStoreId: excludedCover,
           ),
         );
       } else if (cat.id == SystemCategories.duplicates) {
-        final row = await customSelect(
-          '''
-          SELECT COUNT(*) AS cnt,
-                 (SELECT p2.media_store_id
-                    FROM photos p2
-                   WHERE p2.duplicate_group_id IS NOT NULL
-                     AND p2.duplicate_ignored = 0
-                     AND p2.status != 'missing'
-                     AND p2.deleted_at IS NULL
-                     AND p2.media_type = 'image'
-                   ORDER BY p2.date_modified DESC
-                   LIMIT 1) AS cover_id
-            FROM photos p
-           WHERE p.duplicate_group_id IS NOT NULL
-             AND p.duplicate_ignored = 0
-             AND p.status != 'missing'
-             AND p.deleted_at IS NULL
-             AND p.media_type = 'image'
-          ''',
-        ).getSingle();
         result.add(
           CategorySummary(
             category: cat,
-            photoCount: row.read<int>('cnt'),
-            coverMediaStoreId: row.readNullable<String>('cover_id'),
-          ),
-        );
-      } else if (cat.id == SystemCategories.uncategorized) {
-        final row = await customSelect(
-          '''
-          SELECT COUNT(*) AS cnt,
-                 (SELECT p2.media_store_id
-                    FROM photos p2
-                    LEFT JOIN classifications c2 ON c2.photo_id = p2.id
-                   WHERE (c2.photo_id IS NULL OR c2.category_id = ?)
-                     AND p2.status NOT IN ('missing', 'excluded', 'sensitive', 'video')
-                     AND p2.deleted_at IS NULL
-                     AND p2.media_type = 'image'
-                   ORDER BY p2.date_modified DESC
-                   LIMIT 1) AS cover_id
-            FROM photos p
-            LEFT JOIN classifications c ON c.photo_id = p.id
-           WHERE (c.photo_id IS NULL OR c.category_id = ?)
-             AND p.status NOT IN ('missing', 'excluded', 'sensitive', 'video')
-             AND p.deleted_at IS NULL
-             AND p.media_type = 'image'
-          ''',
-          variables: [Variable.withString(cat.id), Variable.withString(cat.id)],
-        ).getSingle();
-        result.add(
-          CategorySummary(
-            category: cat,
-            photoCount: row.read<int>('cnt'),
-            coverMediaStoreId: cat.coverMediaStoreId.trim().isNotEmpty
-                ? cat.coverMediaStoreId.trim()
-                : row.readNullable<String>('cover_id'),
+            photoCount: duplicatesCnt,
+            coverMediaStoreId: duplicatesCover,
           ),
         );
       } else {
-        final row = await customSelect(
-          '''
-          SELECT COUNT(*) AS cnt,
-                 (SELECT p2.media_store_id
-                    FROM classifications c2
-                    JOIN photos p2 ON p2.id = c2.photo_id
-                   WHERE c2.category_id = ?
-                     AND p2.status NOT IN ('missing', 'excluded', 'sensitive', 'video')
-                     AND p2.deleted_at IS NULL
-                     AND p2.media_type = 'image'
-                   ORDER BY p2.date_modified DESC
-                   LIMIT 1) AS cover_id
-            FROM classifications c
-            JOIN photos p ON p.id = c.photo_id
-           WHERE c.category_id = ?
-             AND p.status NOT IN ('missing', 'excluded', 'sensitive', 'video')
-             AND p.deleted_at IS NULL
-             AND p.media_type = 'image'
-          ''',
-          variables: [Variable.withString(cat.id), Variable.withString(cat.id)],
-        ).getSingle();
+        final customCover = cat.coverMediaStoreId.trim();
         result.add(
           CategorySummary(
             category: cat,
-            photoCount: row.read<int>('cnt'),
-            coverMediaStoreId: cat.coverMediaStoreId.trim().isNotEmpty
-                ? cat.coverMediaStoreId.trim()
-                : row.readNullable<String>('cover_id'),
+            photoCount: countMap[cat.id] ?? 0,
+            coverMediaStoreId:
+                customCover.isNotEmpty ? customCover : coverMap[cat.id],
           ),
         );
       }
