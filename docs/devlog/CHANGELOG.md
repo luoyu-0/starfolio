@@ -2,6 +2,12 @@
 
 > 按日期倒序记录每轮迭代的核心变更、验证结果与 Commit 索引。
 
+## 2027-01-02（第二十七轮补丁）— 修复排他置信度误杀（53%）并统一术语「置信度」
+
+- **修复高优先级特化分类误杀**：真机发现 `GPT龙娘` 被正确认出归入「AI形象」但因同时匹配通用大类「二次元图片」（`runner_up_confidence = 0.85`），旧排他校准公式 `1.0 - 0.55 * 0.85 = 0.53` 将其压低至 `53%` 误踢回「待归类」。升级 `PromptBuilder.parseAiClassificationJson`：主选优先级高于次选时跳过暴力惩罚（`has_rule_overlap` 仅温和封顶 `0.92`）；非优先级主导时，对 `rawConfidence >= threshold && rawConfidence >= runnerUpConfidence` 的判定增加防误杀底线 `max(threshold, 0.68)`。
+- **全应用文案统一**：将 `photo_meta_sheet.dart`、`category_photos_page.dart`、`settings_page.dart`、`config_backup_sheet.dart`、`prompt_builder.dart` 及相关注释中的「把握度」统一改为「置信度」。
+- **验证**：`flutter analyze --no-pub` 0 issues；`flutter test --no-pub` 210/210 全部通过（含新增优先级主导与反向重叠回归断言）；分 ABI `app-arm64-v8a-release.apk`（35.99 MB）覆盖安装真机 `2710407a` 冷启 `334ms` 零崩溃。
+
 ## 2027-01-02（第二十七轮）— Token 记账防丢、角色分层容错与 0~4 张单图拼贴复判、OCR 装饰字降权
 
 - **根治前后台 Token 记账丢失（ADR-026）**：

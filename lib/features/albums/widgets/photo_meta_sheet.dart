@@ -197,7 +197,7 @@ class PhotoMetaSheet extends StatelessWidget {
                   ),
                   if (photo.confidence != null && photo.confidence! > 0)
                     Text(
-                      '把握度 ${(photo.confidence! * 100).toStringAsFixed(0)}%',
+                      '置信度 ${(photo.confidence! * 100).toStringAsFixed(0)}%',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                 ],

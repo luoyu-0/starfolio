@@ -1362,7 +1362,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                               const SizedBox(height: 10),
                               Row(
                                 children: [
-                                  const Expanded(child: Text('判定把握度')),
+                                  const Expanded(child: Text('判定置信度')),
                                   Text(
                                     settings.confidenceThreshold
                                         .toStringAsFixed(2),

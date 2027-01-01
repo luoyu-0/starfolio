@@ -32,7 +32,7 @@
 
 - **System Prompt（固定前缀）**：按 `priority` 升序拼入启用规则的短码 `id`（`r1`, `r2`…，本地自动映射回真实 UUID 并兼容纯数字 `priority`/中文名兜底）、`name`、`description`、`negative_hint`、`visual_anchor_summary` 与 `含参考样图=是` 标记；末尾按需拼入「常驻角色参考词典」，采用 **核心强骨架特征（跨形态不变）+ 允许浮动项（二创/Q版/换装/瞳色冷暖偏移）** 两层容错，并支持每个角色独立管理 0~4 张样图（调用核验时自动本地拼贴为 1 张 Contact Sheet，省流覆盖多形态）；显式声明反装饰字劫持原则（二次元插画中的孤立英文艺术字/画师水印严禁用于否定视觉匹配的词典角色）；明确多标签冲突取 `priority` 最小者，不匹配返回 `uncategorized`。
 - **Token 记账防丢机制**：前后台用量统计通过 `SettingsRepository.recordTokenUsageDelta` 与 `reloadUsageOnly` 与普通配置 `save()` 彻底隔离（`save()` 严禁覆写 6 个用量键），所有 API 响应在 `shouldAbort` 与 JSON 解析之前第一时间记账，回前台与打开用量页自动从磁盘同步后台 Isolate 增量。
-- **置信度校准与角色命名引导**：JSON Schema 将 `reason` 置于 `confidence` 之前，强制落入通用大类前先做反向排除并输出 `has_rule_overlap` 与 `runner_up_confidence`；解析器侧执行确定性排他校准（`min(raw, 1.0 - 0.55 * runner_up)`，存在跨类重叠或次选时封顶 `0.78`），避免大片虚高 `95%/98%/100%`；`suggested_name` 优先识别具体角色名与作品简称或规则/词典指定称呼，命中绑定 `preferredCategoryId` 的词典角色时优先归入指定分类。
+- **置信度校准与角色命名引导**：JSON Schema 将 `reason` 置于 `confidence` 之前，强制落入通用大类前先做反向排除并输出 `has_rule_overlap` 与 `runner_up_confidence`；解析器侧执行分层排他校准：若主选优先级高于次选（如特化类「AI形象」胜过通用大类「二次元图片」），跳过暴力惩罚仅对 `has_rule_overlap` 温和封顶 `0.92`；否则执行 `min(raw, max(1.0 - 0.55 * runner_up, max(threshold, 0.68)))`（当模型认为主选达标且胜过次选时设防误杀底线）并封顶 `0.78`，避免把按优先级正常胜出的角色误杀回「待归类」。应用内统一使用术语「置信度」（替换原「把握度」）。`suggested_name` 优先识别具体角色名与作品简称或规则/词典指定称呼，命中绑定 `preferredCategoryId` 的词典角色时优先归入指定分类。
 - **User Prompt（单图上下文）**：压缩缩略图 + `source_album`、`has_camera_exif`、`aspect_ratio`、`is_gif` + 过滤相机/截图/微信/QQ/B站/小红书/微博等流水号及 UUID 后的有效 `file_name_hint`（若有）+ OCR 摘要（经 `PromptBuilder.isLikelyDecorativeOcr` 判定为低信息量短外文艺术字/画师水印时，改用降权标签 `ocr_decorative_hint` 避免劫持视觉角色识别；其余保持 `ocr_summary`）。
 - **输出 Schema**：
   ```json

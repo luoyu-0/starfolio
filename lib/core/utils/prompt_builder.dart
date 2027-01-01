@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
 
@@ -361,7 +362,7 @@ abstract final class PromptBuilder {
       ..writeln('2. 多标签冲突时，严格按照规则 priority（数字越小越优先）选择优先级最高的匹配项，并将次匹配填入 secondary_category_id（否则填 null）。')
       ..writeln('3. 务必遵守每条规则的 negative_hint（排除边界）。')
       ..writeln('4. 反向排除思维链：若准备归入优先级较靠后的通用大类（如二次元图片），必须在 reason 中先逐项核对并说明为何不命中优先级更靠前的特化规则与词典角色，再给出校准后的 confidence。')
-      ..writeln('5. confidence 必须表示“排除其他所有启用规则后，唯一归属当前类的排他把握度”（严禁习惯性一律输出 0.95/0.98/1.00）：')
+      ..writeln('5. confidence 必须表示“排除其他所有启用规则后，唯一归属当前类的排他置信度”（严禁习惯性一律输出 0.95/0.98/1.00）：')
       ..writeln('   - 0.90~0.98：仅限核心特征完全匹配唯一规则、且与其余所有规则零重叠零歧义；')
       ..writeln('   - 0.72~0.88：较匹配，但存在换装/不同画风/多主体/主体裁切或轻微跨类相似；')
       ..writeln('   - 0.50~0.71：存在明显跨类重叠（例如与前置特化角色类画风一致但未百分百确认）、边界模糊，必须设置 has_rule_overlap=true 并填写 secondary_category_id 与 runner_up_confidence；')
@@ -507,20 +508,51 @@ abstract final class PromptBuilder {
         ? resolvedSecondaryId
         : null;
 
-    // 确定性排他置信度校准：打破大模型习惯性虚高（95%/98%/100%）。
+    // 确定性排他置信度校准：打破大模型习惯性虚高（95%/98%/100%），
+    // 同时保护按 priority 正常胜出的特化分类不被父子包含大类误杀回「待归类」。
     var confidence = rawConfidence;
-    if (runnerUpConfidence > 0.05) {
-      final competitionCap =
-          (1.0 - 0.55 * runnerUpConfidence).clamp(0.45, 0.96);
-      if (confidence > competitionCap) {
-        confidence = competitionCap;
-      }
-    }
     final hasDistinctSecondary =
         finalSecondaryId != null && finalSecondaryId != resolvedCategoryId;
-    if (hasRuleOverlap || hasDistinctSecondary) {
-      if (confidence > 0.78) {
-        confidence = 0.78;
+    CategoryRuleModel? primaryRule;
+    CategoryRuleModel? secondaryRule;
+    if (enabledRules != null && isValidPrimary) {
+      for (final r in enabledRules) {
+        if (r.id == resolvedCategoryId) primaryRule = r;
+        if (hasDistinctSecondary && r.id == finalSecondaryId) {
+          secondaryRule = r;
+        }
+      }
+    }
+    final isPriorityDominant = isValidPrimary &&
+        hasDistinctSecondary &&
+        primaryRule != null &&
+        secondaryRule != null &&
+        primaryRule.priority < secondaryRule.priority;
+
+    if (isPriorityDominant) {
+      // 主选优先级更高（如 AI形象 胜过 二次元图片），属规则包含裁决而非歧义误判。
+      if (hasRuleOverlap && confidence > 0.92) {
+        confidence = 0.92;
+      }
+    } else {
+      if (runnerUpConfidence > 0.05) {
+        final rawCap = (1.0 - 0.55 * runnerUpConfidence).clamp(0.45, 0.96);
+        // 防误杀底线：模型明确认为主选达标且胜过次选时，不因校准跌破阈值踢回「待归类」。
+        final competitionCap = (rawConfidence >= confidenceThreshold &&
+                rawConfidence >= runnerUpConfidence)
+            ? math.max(rawCap, math.max(confidenceThreshold, 0.68))
+            : rawCap;
+        if (confidence > competitionCap) {
+          confidence = competitionCap;
+        }
+      }
+      if (hasRuleOverlap || hasDistinctSecondary) {
+        final overlapCap = rawConfidence >= confidenceThreshold
+            ? math.max(confidenceThreshold, 0.78)
+            : 0.78;
+        if (confidence > overlapCap) {
+          confidence = overlapCap;
+        }
       }
     }
     confidence = double.parse(confidence.toStringAsFixed(2));

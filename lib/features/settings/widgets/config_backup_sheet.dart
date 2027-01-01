@@ -750,7 +750,7 @@ class _ConfigBackupSheetState extends ConsumerState<ConfigBackupSheet> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '命名模板：${_parsedBackup!.namingTemplate} · 把握度 ${_parsedBackup!.confidenceThreshold.toStringAsFixed(2)} / 复判上限 ${_parsedBackup!.referenceVerifyMaxConfidence.toStringAsFixed(2)}',
+                          '命名模板：${_parsedBackup!.namingTemplate} · 置信度 ${_parsedBackup!.confidenceThreshold.toStringAsFixed(2)} / 复判上限 ${_parsedBackup!.referenceVerifyMaxConfidence.toStringAsFixed(2)}',
                           style: Theme.of(context)
                               .textTheme
                               .labelSmall

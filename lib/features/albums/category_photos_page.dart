@@ -1461,7 +1461,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
                     if (!_isTrash && !_isVideos)
                       const PopupMenuItem(
                         value: PhotoSortOrder.confidenceDesc,
-                        child: Text('AI 把握度优先'),
+                        child: Text('AI 置信度优先'),
                       ),
                   ],
                 ),

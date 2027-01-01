@@ -433,6 +433,69 @@ void main() {
         confidenceThreshold: 0.65,
       );
       expect(parsedSecondary.confidence, lessThanOrEqualTo(0.78));
+
+      // 主选为高优先级特化类（priority=1）、次选为低优先级通用大类（priority=2）：
+      // 不应被排他校准公式（1 - 0.55 * 0.85 = 0.53）误杀回待归类。
+      final aiRule = CategoryRuleModel(
+        id: 'ai-avatar',
+        name: 'AI形象',
+        description: 'AI 拟人化角色',
+        priority: 1,
+        colorValue: 0xFF7C3AED,
+        sortOrder: 1,
+        updatedAt: DateTime(2027, 1, 2),
+      );
+      final animeRule = CategoryRuleModel(
+        id: 'anime',
+        name: '二次元图片',
+        description: '动漫插画',
+        priority: 2,
+        colorValue: 0xFF3B5BFF,
+        sortOrder: 2,
+        updatedAt: DateTime(2027, 1, 2),
+      );
+      const priorityWinRaw = '''
+{
+  "category_id": "ai-avatar",
+  "reason": "命中GPT龙娘核心强骨架，排除装饰字AURELIS",
+  "confidence": 0.90,
+  "has_rule_overlap": true,
+  "runner_up_confidence": 0.85,
+  "secondary_category_id": "anime",
+  "suggested_name": "GPT龙娘",
+  "tags": ["GPT龙娘", "AI形象"]
+}
+''';
+      final parsedPriorityWin = PromptBuilder.parseAiClassificationJson(
+        rawContent: priorityWinRaw,
+        validEnabledCategoryIds: {'ai-avatar', 'anime'},
+        confidenceThreshold: 0.65,
+        enabledRules: [aiRule, animeRule],
+      );
+      expect(parsedPriorityWin.categoryId, 'ai-avatar');
+      expect(parsedPriorityWin.confidence, greaterThanOrEqualTo(0.85));
+
+      // 反向场景：主选低优先级大类、次选高优先级特化类 -> 温和压低至 0.68~0.78 供复判，不误杀回待归类。
+      const reverseOverlapRaw = '''
+{
+  "category_id": "anime",
+  "reason": "二次元画风但疑似AI角色",
+  "confidence": 0.95,
+  "has_rule_overlap": true,
+  "runner_up_confidence": 0.85,
+  "secondary_category_id": "ai-avatar",
+  "suggested_name": "龙角少女",
+  "tags": ["二次元"]
+}
+''';
+      final parsedReverse = PromptBuilder.parseAiClassificationJson(
+        rawContent: reverseOverlapRaw,
+        validEnabledCategoryIds: {'ai-avatar', 'anime'},
+        confidenceThreshold: 0.65,
+        enabledRules: [aiRule, animeRule],
+      );
+      expect(parsedReverse.categoryId, 'anime');
+      expect(parsedReverse.confidence, closeTo(0.68, 0.01));
     });
 
     test('parseAiClassificationJson preserves detailed reason up to maxReasonRunes',

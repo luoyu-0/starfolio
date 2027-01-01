@@ -181,7 +181,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
     );
   }
 
-  /// 仅当开关已启用且归入非系统兜底的自定义分类时，执行自动物理整理（不再设置 85% 把握度硬门槛）。
+  /// 仅当开关已启用且归入非系统兜底的自定义分类时，执行自动物理整理（不再设置 85% 置信度硬门槛）。
   static bool shouldAutoPhysicalOrganize({
     required bool canAutoPhysical,
     required String categoryId,
