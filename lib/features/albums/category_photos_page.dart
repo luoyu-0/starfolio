@@ -14,6 +14,7 @@ import '../../core/theme/app_theme.dart';
 import '../../data/database/app_database.dart';
 import '../../data/models/domain_models.dart';
 import '../../data/services/native_file_ops_service.dart';
+import '../../shared/widgets/app_toast.dart';
 import '../../shared/widgets/asset_thumbnail.dart';
 import '../../shared/widgets/liquid_glass.dart';
 import '../../shared/widgets/photo_selection_badge.dart';
@@ -22,7 +23,15 @@ import '../pipeline/classification_pipeline.dart';
 import '../rules/gallery_picker_dialog.dart';
 import 'photo_detail_page.dart';
 
-enum _PhotoQuickFilter { all, hasOcr, screenshot, gif, portrait, landscape }
+enum _PhotoQuickFilter {
+  all,
+  favorites,
+  hasOcr,
+  screenshot,
+  gif,
+  portrait,
+  landscape,
+}
 
 class _MonthGroup {
   const _MonthGroup({required this.label, required this.photos});
@@ -82,10 +91,15 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
   bool get _isUncategorized =>
       widget.categoryId == SystemCategories.uncategorized;
   bool get _isAllPhotos => widget.categoryId == SystemCategories.allPhotos;
+  bool get _isFavorites => widget.categoryId == SystemCategories.favorites;
   bool get _isTrash => widget.categoryId == SystemCategories.trash;
   bool get _isVideos => widget.categoryId == SystemCategories.videos;
   bool get _isCustomCategory =>
-      !widget.isSystem && !_isAllPhotos && !_isTrash && !_isVideos;
+      !widget.isSystem &&
+      !_isAllPhotos &&
+      !_isFavorites &&
+      !_isTrash &&
+      !_isVideos;
   bool get _useMonthGrouping =>
       !_isTrash &&
       (_sortOrder == PhotoSortOrder.newestFirst ||
@@ -187,6 +201,8 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
       switch (_quickFilter) {
         case _PhotoQuickFilter.all:
           return true;
+        case _PhotoQuickFilter.favorites:
+          return p.isFavorite;
         case _PhotoQuickFilter.hasOcr:
           return _isVideos ? true : p.ocrText.trim().isNotEmpty;
         case _PhotoQuickFilter.screenshot:
@@ -263,11 +279,13 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
       final db = ref.read(appDatabaseProvider);
       final list = _isTrash
           ? await db.getTrashPhotos(sortOrder: _sortOrder)
-          : _isVideos
-              ? await db.getVideoPhotos(sortOrder: _sortOrder)
-              : _isAllPhotos
-                  ? await db.getAllIndexedPhotos()
-                  : await db.getPhotosByCategory(widget.categoryId);
+          : _isFavorites
+              ? await db.getFavoritePhotos(sortOrder: _sortOrder)
+              : _isVideos
+                  ? await db.getVideoPhotos(sortOrder: _sortOrder)
+                  : _isAllPhotos
+                      ? await db.getAllIndexedPhotos()
+                      : await db.getPhotosByCategory(widget.categoryId);
       bool pinned = _isPinned;
       if (_isCustomCategory) {
         final cats = await db.getAllCategories(includeSystem: false);
@@ -320,17 +338,13 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
     ref.read(dataRevisionProvider.notifier).state++;
     if (!mounted) return;
     setState(() => _isPinned = next);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(next ? '已置顶该相册' : '已取消置顶')),
-    );
+    showAppSnackBar(context, next ? '已置顶该相册' : '已取消置顶');
   }
 
   Future<void> _pickCategoryCover() async {
     final list = _photos ?? const [];
     if (list.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('当前相册暂无照片可设为封面')),
-      );
+      showAppSnackBar(context, '当前相册暂无照片可设为封面');
       return;
     }
     final picked = await showModalBottomSheet<PhotoWithClassification>(
@@ -387,9 +401,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
         .setCategoryCover(widget.categoryId, picked.mediaStoreId);
     ref.read(dataRevisionProvider.notifier).state++;
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('已更新相册封面')),
-    );
+    showAppSnackBar(context, '已更新相册封面');
   }
 
   /// 支持用户手动从设备相册选择照片移入当前相册（标记人工覆盖，不被重跑覆盖）。
@@ -445,11 +457,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
     );
     ref.read(dataRevisionProvider.notifier).state++;
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('已将 ${photoIds.length} 张照片移入「${widget.categoryName}」'),
-      ),
-    );
+    showAppSnackBar(context, '已将 ${photoIds.length} 张照片移入「${widget.categoryName}」');
     await _loadPhotos();
   }
 
@@ -589,9 +597,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
         );
     ref.read(dataRevisionProvider.notifier).state++;
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('已将 ${_selectedIds.length} 张照片归入「${picked.name}」')),
-    );
+    showAppSnackBar(context, '已将 ${_selectedIds.length} 张照片归入「${picked.name}」');
     setState(() {
       _selectedIds.clear();
       _inSelectionMode = false;
@@ -722,17 +728,11 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
           );
       ref.read(dataRevisionProvider.notifier).state++;
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '已整理 ${summary.succeeded} 张'
+      showAppSnackBar(context, '已整理 ${summary.succeeded} 张'
             '${summary.skippedCamera > 0 ? ' · 相机保护跳过 ${summary.skippedCamera}' : ''}'
             '${summary.skippedAppResource > 0 ? ' · 应用资源保护跳过 ${summary.skippedAppResource}' : ''}'
             '${summary.failed > 0 ? ' · 失败 ${summary.failed}' : ''}'
-            '（可在设置 → 整理记录中一键撤销）',
-          ),
-        ),
-      );
+            '（可在设置 → 整理记录中一键撤销）');
       setState(() {
       _selectedIds.clear();
       _inSelectionMode = false;
@@ -762,9 +762,34 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
           title: '分享 ${targets.length} 项内容',
         );
     if (!mounted || ok) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('暂时无法调起系统分享，请确认选中文件仍存在')),
+    showAppSnackBar(context, '暂时无法调起系统分享，请确认选中文件仍存在');
+  }
+
+  bool get _allSelectedAreFavorite {
+    final allPhotos = _photos ?? const [];
+    if (_selectedIds.isEmpty) return false;
+    final selected = allPhotos.where((p) => _selectedIds.contains(p.photoId));
+    return selected.isNotEmpty && selected.every((p) => p.isFavorite);
+  }
+
+  Future<void> _toggleFavoriteSelected() async {
+    final ids = _selectedIds.toList(growable: false);
+    if (ids.isEmpty) return;
+    final targetFav = !_allSelectedAreFavorite;
+    await ref.read(appDatabaseProvider).setPhotosFavoriteBatch(ids, targetFav);
+    ref.read(dataRevisionProvider.notifier).state++;
+    if (!mounted) return;
+    showAppSnackBar(
+      context,
+      targetFav ? '已收藏 ${ids.length} 项' : '已取消收藏 ${ids.length} 项',
     );
+    await _loadPhotos();
+    if (mounted) {
+      setState(() {
+        _selectedIds.clear();
+        _inSelectionMode = false;
+      });
+    }
   }
 
   Future<void> _softDeleteSelected() async {
@@ -789,11 +814,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
       await _loadPhotos();
       if (!mounted) return;
       final messenger = ScaffoldMessenger.of(context);
-      messenger.hideCurrentSnackBar();
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('已移入回收站（${ids.length} 项）'),
-          action: SnackBarAction(
+      showAppSnackBarWithMessenger(messenger, '已移入回收站（${ids.length} 项）', action: SnackBarAction(
             label: '撤销',
             onPressed: () async {
               await db.restorePhotosFromTrash(ids);
@@ -802,14 +823,10 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
                 await _loadPhotos();
               }
             },
-          ),
-        ),
-      );
+          ));
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('移入回收站失败：$e')),
-      );
+      showAppSnackBar(context, '移入回收站失败：$e');
     }
   }
 
@@ -826,14 +843,10 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
       });
       await _loadPhotos();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已恢复 ${ids.length} 项')),
-      );
+      showAppSnackBar(context, '已恢复 ${ids.length} 项');
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('恢复失败：$e')),
-      );
+      showAppSnackBar(context, '恢复失败：$e');
     }
   }
 
@@ -879,9 +892,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
           .deleteWithIds(targets.map((e) => e.mediaStoreId).toList());
       if (deletedMediaIds.isEmpty) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('未删除任何文件（可能已取消系统授权）')),
-          );
+          showAppSnackBar(context, '未删除任何文件（可能已取消系统授权）');
         }
         return;
       }
@@ -900,20 +911,12 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
       });
       await _loadPhotos();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            isEmptyAll
+      showAppSnackBar(context, isEmptyAll
                 ? '已清空回收站（彻底删除 ${deletedPhotoIds.length} 项）'
-                : '已彻底删除 ${deletedPhotoIds.length} 项',
-          ),
-        ),
-      );
+                : '已彻底删除 ${deletedPhotoIds.length} 项');
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('彻底删除失败：$e')),
-      );
+      showAppSnackBar(context, '彻底删除失败：$e');
     } finally {
       if (mounted) setState(() => _organizing = false);
     }
@@ -960,20 +963,12 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
       });
       await _loadPhotos();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '已移至 ${AppDefaults.defaultVideoFolder}：${summary.succeeded} 个'
+      showAppSnackBar(context, '已移至 ${AppDefaults.defaultVideoFolder}：${summary.succeeded} 个'
             '${summary.skippedAppResource > 0 ? ' · 跳过受保护文件 ${summary.skippedAppResource}' : ''}'
-            '${summary.failed > 0 ? ' · 失败 ${summary.failed}' : ''}',
-          ),
-        ),
-      );
+            '${summary.failed > 0 ? ' · 失败 ${summary.failed}' : ''}');
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('移动视频失败：$e')),
-      );
+      showAppSnackBar(context, '移动视频失败：$e');
     } finally {
       if (mounted) setState(() => _organizing = false);
     }
@@ -1023,27 +1018,13 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
         });
         await _loadPhotos();
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              '已重命名为 ${summary.updatedDisplayName ?? '$newStem${parts.ext}'}',
-            ),
-          ),
-        );
+        showAppSnackBar(context, '已重命名为 ${summary.updatedDisplayName ?? '$newStem${parts.ext}'}');
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              summary.errors.isNotEmpty ? summary.errors.first : '重命名失败',
-            ),
-          ),
-        );
+        showAppSnackBar(context, summary.errors.isNotEmpty ? summary.errors.first : '重命名失败');
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('重命名失败：$e')),
-      );
+      showAppSnackBar(context, '重命名失败：$e');
     } finally {
       if (mounted) setState(() => _organizing = false);
     }
@@ -1156,11 +1137,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
                       ref
                           .read(classificationPipelineProvider.notifier)
                           .startOrResumeClassification();
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('已开始从「待归类」调用百炼 API 自动分类'),
-                        ),
-                      );
+                      showAppSnackBar(context, '已开始从「待归类」调用百炼 API 自动分类');
                     },
                     icon: const Icon(Icons.auto_awesome_outlined, size: 18),
                     label: const Text('AI 分类'),
@@ -1303,6 +1280,10 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
                                               ? const [
                                                   (_PhotoQuickFilter.all, '全部'),
                                                   (
+                                                    _PhotoQuickFilter.favorites,
+                                                    '已收藏'
+                                                  ),
+                                                  (
                                                     _PhotoQuickFilter.portrait,
                                                     '竖屏'
                                                   ),
@@ -1311,8 +1292,14 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
                                                     '横屏'
                                                   ),
                                                 ]
-                                              : const [
+                                              : [
                                                   (_PhotoQuickFilter.all, '全部'),
+                                                  if (!_isFavorites)
+                                                    (
+                                                      _PhotoQuickFilter
+                                                          .favorites,
+                                                      '已收藏'
+                                                    ),
                                                   (
                                                     _PhotoQuickFilter.hasOcr,
                                                     '含文字'
@@ -1597,6 +1584,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
     }
 
     if (_isVideos) {
+      final unfav = _allSelectedAreFavorite;
       return Row(
         children: [
           Expanded(
@@ -1604,6 +1592,15 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
               icon: Icons.share_outlined,
               label: '分享',
               onTap: (!hasSelection || busy) ? null : _shareSelected,
+            ),
+          ),
+          Expanded(
+            child: _SelectionBarAction(
+              icon: unfav
+                  ? Icons.favorite_rounded
+                  : Icons.favorite_border_rounded,
+              label: unfav ? '取消收藏' : '收藏',
+              onTap: (!hasSelection || busy) ? null : _toggleFavoriteSelected,
             ),
           ),
           Expanded(
@@ -1626,7 +1623,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
           Expanded(
             child: _SelectionBarAction(
               icon: Icons.delete_outline_rounded,
-              label: '移入回收站',
+              label: '删除',
               destructive: true,
               onTap: (!hasSelection || busy) ? null : _softDeleteSelected,
             ),
@@ -1635,6 +1632,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
       );
     }
 
+    final unfav = _allSelectedAreFavorite;
     return Row(
       children: [
         Expanded(
@@ -1642,6 +1640,15 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
             icon: Icons.share_outlined,
             label: '分享',
             onTap: (!hasSelection || busy) ? null : _shareSelected,
+          ),
+        ),
+        Expanded(
+          child: _SelectionBarAction(
+            icon: unfav
+                ? Icons.favorite_rounded
+                : Icons.favorite_border_rounded,
+            label: unfav ? '取消' : '收藏',
+            onTap: (!hasSelection || busy) ? null : _toggleFavoriteSelected,
           ),
         ),
         Expanded(
@@ -2096,6 +2103,22 @@ class _PhotoGridTile extends StatelessWidget {
                         borderWidth: 1.6,
                         selectedColor: scheme.primary,
                         selectedIcon: Icons.check_rounded,
+                      ),
+                    ),
+                  if (photo.isFavorite)
+                    const Positioned(
+                      left: 5,
+                      bottom: 5,
+                      child: Icon(
+                        Icons.favorite_rounded,
+                        size: 14,
+                        color: Color(SystemCategories.favoritesColor),
+                        shadows: [
+                          Shadow(
+                            color: Color(0xAA000000),
+                            blurRadius: 4,
+                          ),
+                        ],
                       ),
                     ),
                   if (isVideo)

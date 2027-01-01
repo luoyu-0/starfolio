@@ -18,7 +18,8 @@ import '../rules/rule_editor_page.dart';
 import 'category_photos_page.dart';
 import 'duplicates_page.dart';
 import 'photo_detail_page.dart';
-
+
+import '../../shared/widgets/app_toast.dart';
 class AlbumsPage extends ConsumerStatefulWidget {
   const AlbumsPage({
     super.key,
@@ -204,6 +205,21 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
           categoryId: SystemCategories.allPhotos,
           categoryName: SystemCategories.allPhotosName,
           categoryColor: Color(SystemCategories.uncategorizedColor),
+          isSystem: true,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    ref.read(dataRevisionProvider.notifier).state++;
+  }
+
+  Future<void> _openFavorites() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => const CategoryPhotosPage(
+          categoryId: SystemCategories.favorites,
+          categoryName: SystemCategories.favoritesName,
+          categoryColor: Color(SystemCategories.favoritesColor),
           isSystem: true,
         ),
       ),
@@ -449,15 +465,9 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
             );
         ref.read(dataRevisionProvider.notifier).state++;
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              summary.category.enabled
+        showAppSnackBar(context, summary.category.enabled
                   ? '已停用「${summary.category.name}」'
-                  : '已启用「${summary.category.name}」',
-            ),
-          ),
-        );
+                  : '已启用「${summary.category.name}」');
         break;
       case 'delete':
         final confirmed = await showDialog<bool>(
@@ -483,9 +493,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
               .deleteCustomCategory(summary.category.id);
           ref.read(dataRevisionProvider.notifier).state++;
           if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('已删除分类「${summary.category.name}」')),
-          );
+          showAppSnackBar(context, '已删除分类「${summary.category.name}」');
         }
         break;
     }
@@ -497,9 +505,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
         .getPhotosByCategory(summary.category.id);
     if (!mounted) return;
     if (photos.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('当前相册暂无照片可设为封面')),
-      );
+      showAppSnackBar(context, '当前相册暂无照片可设为封面');
       return;
     }
     final picked = await showModalBottomSheet<PhotoWithClassification>(
@@ -556,9 +562,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
         .setCategoryCover(summary.category.id, picked.mediaStoreId);
     ref.read(dataRevisionProvider.notifier).state++;
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('已更新相册封面')),
-    );
+    showAppSnackBar(context, '已更新相册封面');
   }
 
   Future<void> _togglePinFromCard(CategorySummary summary) async {
@@ -568,9 +572,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
         .setCategoryPinned(summary.category.id, next);
     ref.read(dataRevisionProvider.notifier).state++;
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(next ? '已置顶「${summary.category.name}」' : '已取消置顶')),
-    );
+    showAppSnackBar(context, next ? '已置顶「${summary.category.name}」' : '已取消置顶');
   }
 
   Future<void> _openCategory(CategorySummary summary) async {
@@ -751,6 +753,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                   context,
                   summaries,
                   totalPhotos: stats?.totalPhotos ?? 0,
+                  favoriteCount: stats?.favoriteCount ?? 0,
                   trashCount: stats?.trashCount ?? 0,
                   videoCount: stats?.videoCount ?? 0,
                   hasApiKey: hasApiKey,
@@ -1204,9 +1207,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
     final albums = await ref.read(mediaScanServiceProvider).fetchAlbums();
     if (!mounted) return;
     if (albums.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('未读取到相册目录，请先授权相册读取权限')),
-      );
+      showAppSnackBar(context, '未读取到相册目录，请先授权相册读取权限');
       return;
     }
     final current = ref.read(settingsProvider);
@@ -1263,6 +1264,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
     BuildContext context,
     List<CategorySummary> summaries, {
     required int totalPhotos,
+    required int favoriteCount,
     required int trashCount,
     required int videoCount,
     required bool hasApiKey,
@@ -1371,7 +1373,63 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
             ],
           ),
           const SizedBox(height: 10),
-          // 第 1 行：待归类 | 重复与相似
+          // 第 1 行：全部照片 | 我的收藏
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: _SystemAlbumCard(
+                    title: SystemCategories.allPhotosName,
+                    count: totalPhotos,
+                    color: scheme.primary,
+                    icon: Icons.photo_library_outlined,
+                    onTap: _openAllPhotos,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _SystemAlbumCard(
+                    title: SystemCategories.favoritesName,
+                    count: favoriteCount,
+                    color: const Color(SystemCategories.favoritesColor),
+                    icon: Icons.favorite_rounded,
+                    onTap: _openFavorites,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          // 第 2 行：视频 | 回收站
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: _SystemAlbumCard(
+                    title: SystemCategories.videosName,
+                    count: videoCount,
+                    color: const Color(SystemCategories.videosColor),
+                    icon: Icons.videocam_outlined,
+                    onTap: _openVideos,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _SystemAlbumCard(
+                    title: SystemCategories.trashName,
+                    count: trashCount,
+                    color: const Color(SystemCategories.trashColor),
+                    icon: Icons.delete_outline_rounded,
+                    onTap: _openTrash,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          // 第 3 行：待归类 | 重复与相似
           IntrinsicHeight(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1427,7 +1485,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
             ),
           ),
           const SizedBox(height: 10),
-          // 第 2 行：隐私与排除 | 回收站
+          // 第 4 行：隐私与排除（保持 2 列统一卡片尺度）
           IntrinsicHeight(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1458,43 +1516,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                   ),
                 ),
                 const SizedBox(width: 10),
-                Expanded(
-                  child: _SystemAlbumCard(
-                    title: SystemCategories.trashName,
-                    count: trashCount,
-                    color: const Color(SystemCategories.trashColor),
-                    icon: Icons.delete_outline_rounded,
-                    onTap: _openTrash,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 10),
-          // 第 3 行：全部照片 | 视频
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: _SystemAlbumCard(
-                    title: SystemCategories.allPhotosName,
-                    count: totalPhotos,
-                    color: scheme.primary,
-                    icon: Icons.photo_library_outlined,
-                    onTap: _openAllPhotos,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _SystemAlbumCard(
-                    title: SystemCategories.videosName,
-                    count: videoCount,
-                    color: const Color(SystemCategories.videosColor),
-                    icon: Icons.videocam_outlined,
-                    onTap: _openVideos,
-                  ),
-                ),
+                const Spacer(),
               ],
             ),
           ),

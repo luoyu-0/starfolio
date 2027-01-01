@@ -151,6 +151,7 @@ class PhotoWithClassification {
     this.mediaType = 'image',
     this.durationMs = 0,
     this.deletedAt,
+    this.isFavorite = false,
     required this.ocrText,
     required this.privacyFlag,
     required this.privacyHitReason,
@@ -185,6 +186,7 @@ class PhotoWithClassification {
   final String mediaType;
   final int durationMs;
   final DateTime? deletedAt;
+  final bool isFavorite;
   final String ocrText;
   final bool privacyFlag;
   final String privacyHitReason;
@@ -207,6 +209,44 @@ class PhotoWithClassification {
 
   bool get isVideo => mediaType == 'video';
   bool get isTrashed => deletedAt != null;
+
+  PhotoWithClassification copyWithFavorite(bool value) {
+    return PhotoWithClassification(
+      photoId: photoId,
+      mediaStoreId: mediaStoreId,
+      contentUri: contentUri,
+      relativePath: relativePath,
+      displayName: displayName,
+      fileSize: fileSize,
+      dateTaken: dateTaken,
+      dateModified: dateModified,
+      width: width,
+      height: height,
+      mimeType: mimeType,
+      mediaType: mediaType,
+      durationMs: durationMs,
+      deletedAt: deletedAt,
+      isFavorite: value,
+      ocrText: ocrText,
+      privacyFlag: privacyFlag,
+      privacyHitReason: privacyHitReason,
+      status: status,
+      errorMessage: errorMessage,
+      perceptualHash: perceptualHash,
+      duplicateGroupId: duplicateGroupId,
+      duplicateKind: duplicateKind,
+      categoryId: categoryId,
+      categoryName: categoryName,
+      categoryColorValue: categoryColorValue,
+      confidence: confidence,
+      secondaryCategoryId: secondaryCategoryId,
+      suggestedName: suggestedName,
+      reason: reason,
+      tags: tags,
+      isManualOverride: isManualOverride,
+      modelName: modelName,
+    );
+  }
 
   String get displayTitle {
     final trimmed = suggestedName?.trim() ?? '';
@@ -320,6 +360,7 @@ class LibraryStats {
     required this.duplicateCount,
     this.trashCount = 0,
     this.videoCount = 0,
+    this.favoriteCount = 0,
     required this.totalPromptTokens,
     required this.totalCompletionTokens,
   });
@@ -332,6 +373,7 @@ class LibraryStats {
   final int duplicateCount;
   final int trashCount;
   final int videoCount;
+  final int favoriteCount;
   final int totalPromptTokens;
   final int totalCompletionTokens;
 }

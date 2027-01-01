@@ -12,6 +12,7 @@ import '../../shared/widgets/asset_thumbnail.dart';
 import '../../shared/widgets/liquid_glass.dart';
 import '../../shared/widgets/photo_selection_badge.dart';
 
+import '../../shared/widgets/app_toast.dart';
 enum _ExtPickerSourceMode { virtualAlbum, folder }
 
 class _ExtSelectableItem {
@@ -189,7 +190,24 @@ class _ExternalMediaPickerPageState
             ),
           );
         }
+      }
 
+      final favorites = (await db.getFavoritePhotos())
+          .where(_matchesRequestFilter)
+          .toList(growable: false);
+      if (favorites.isNotEmpty) {
+        virtuals.add(
+          _ExtVirtualAlbum(
+            id: SystemCategories.favorites,
+            name: SystemCategories.favoritesName,
+            count: favorites.length,
+            coverId: favorites.first.mediaStoreId,
+            isSystem: true,
+          ),
+        );
+      }
+
+      if (widget.request.acceptImages) {
         final summaries =
             await db.getCategorySummaries(includeSystem: true);
         for (final s in summaries) {
@@ -319,6 +337,8 @@ class _ExternalMediaPickerPageState
       List<PhotoWithClassification> rows;
       if (album.id == SystemCategories.allPhotos) {
         rows = await db.getAllIndexedPhotos();
+      } else if (album.id == SystemCategories.favorites) {
+        rows = await db.getFavoritePhotos();
       } else if (album.id == SystemCategories.videos) {
         rows = await db.getVideoPhotos();
       } else {
@@ -467,11 +487,7 @@ class _ExternalMediaPickerPageState
         return;
       }
       if (_selected.length >= _maxSelection) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(content: Text('最多只能选择 $_maxSelection 项')),
-          );
+        showAppSnackBar(context, '最多只能选择 $_maxSelection 项');
         return;
       }
       _selected.add(item);
@@ -494,9 +510,7 @@ class _ExternalMediaPickerPageState
           );
       if (!mounted) return;
       if (!ok) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('回传所选文件失败，请重试')),
-        );
+        showAppSnackBar(context, '回传所选文件失败，请重试');
         setState(() => _submitting = false);
       }
     } catch (_) {

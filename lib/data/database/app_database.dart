@@ -18,7 +18,7 @@ class AppDatabase extends _$AppDatabase {
       : super(executor ?? driftDatabase(name: 'starfolio_db'));
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -52,14 +52,29 @@ class AppDatabase extends _$AppDatabase {
           if (from < 4) {
             await _ensurePhotosV4Columns();
           }
+          if (from < 5) {
+            await _ensurePhotosV5Columns();
+          }
         },
         beforeOpen: (details) async {
           await customStatement('PRAGMA foreign_keys = ON');
           await _ensurePhotosV4Columns();
+          await _ensurePhotosV5Columns();
           await _seedSystemCategories();
           await healOrphanClassifications();
         },
       );
+
+  /// 幂等补齐 v5 新增列（收藏标记）。
+  Future<void> _ensurePhotosV5Columns() async {
+    final info = await customSelect('PRAGMA table_info(photos)').get();
+    final existing = info.map((r) => r.read<String>('name')).toSet();
+    if (!existing.contains('is_favorite')) {
+      await customStatement(
+        'ALTER TABLE photos ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+  }
 
   /// 幂等补齐 v4 新增列（支持 v1/v2/v3 升级与异常库自愈）。
   Future<void> _ensurePhotosV4Columns() async {
@@ -1001,6 +1016,113 @@ class AppDatabase extends _$AppDatabase {
     return rows.map(_mapJoinedPhoto).toList(growable: false);
   }
 
+  Future<void> setPhotoFavorite(String photoId, bool isFavorite) async {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    await (update(photos)..where((t) => t.id.equals(photoId))).write(
+      PhotosCompanion(
+        isFavorite: Value(isFavorite),
+        updatedAt: Value(nowMs),
+      ),
+    );
+  }
+
+  Future<void> setPhotosFavoriteBatch(
+    List<String> photoIds,
+    bool isFavorite,
+  ) async {
+    if (photoIds.isEmpty) return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    await (update(photos)..where((t) => t.id.isIn(photoIds))).write(
+      PhotosCompanion(
+        isFavorite: Value(isFavorite),
+        updatedAt: Value(nowMs),
+      ),
+    );
+  }
+
+  Future<List<PhotoWithClassification>> getFavoritePhotos({
+    PhotoSortOrder sortOrder = PhotoSortOrder.newestFirst,
+    PhotoSearchFilter? filter,
+  }) async {
+    final conditions = <String>[
+      "p.status != 'missing'",
+      'p.deleted_at IS NULL',
+      'p.is_favorite = 1',
+    ];
+    final variables = <Variable<Object>>[];
+
+    if (filter != null) {
+      final trimmed = filter.query.trim();
+      if (trimmed.isNotEmpty) {
+        final tokens = trimmed
+            .split(RegExp(r'\s+'))
+            .where((e) => e.isNotEmpty)
+            .toList(growable: false);
+        for (final token in tokens) {
+          final escaped = token
+              .replaceAll(r'\', r'\\')
+              .replaceAll('%', r'\%')
+              .replaceAll('_', r'\_');
+          final pattern = '%$escaped%';
+          conditions.add(
+            "(p.display_name LIKE ? ESCAPE '\\' OR COALESCE(c.suggested_name, '') LIKE ? ESCAPE '\\' OR p.ocr_text LIKE ? ESCAPE '\\' OR p.relative_path LIKE ? ESCAPE '\\')",
+          );
+          variables.add(Variable.withString(pattern));
+          variables.add(Variable.withString(pattern));
+          variables.add(Variable.withString(pattern));
+          variables.add(Variable.withString(pattern));
+        }
+      }
+      if (filter.startTimeMs != null) {
+        conditions.add('COALESCE(p.date_taken, p.date_modified) >= ?');
+        variables.add(Variable.withInt(filter.startTimeMs!));
+      }
+      if (filter.endTimeMs != null) {
+        conditions.add('COALESCE(p.date_taken, p.date_modified) <= ?');
+        variables.add(Variable.withInt(filter.endTimeMs!));
+      }
+    }
+
+    final String orderClause;
+    switch (sortOrder) {
+      case PhotoSortOrder.oldestFirst:
+        orderClause =
+            'COALESCE(p.date_taken, p.date_modified) ASC, p.date_modified ASC';
+      case PhotoSortOrder.largestFirst:
+        orderClause =
+            'p.file_size DESC, COALESCE(p.date_taken, p.date_modified) DESC';
+      case PhotoSortOrder.confidenceDesc:
+        orderClause =
+            'COALESCE(c.confidence, -1.0) DESC, COALESCE(p.date_taken, p.date_modified) DESC';
+      case PhotoSortOrder.newestFirst:
+        orderClause =
+            'COALESCE(p.date_taken, p.date_modified) DESC, p.date_modified DESC';
+    }
+
+    final rows = await customSelect(
+      '''
+      SELECT p.*,
+             c.category_id,
+             cat.name AS category_name,
+             cat.color_value AS category_color_value,
+             c.confidence,
+             c.secondary_category_id,
+             c.suggested_name,
+             c.reason,
+             c.tags_json,
+             c.is_manual_override,
+             c.model_name
+        FROM photos p
+        LEFT JOIN classifications c ON c.photo_id = p.id
+        LEFT JOIN categories cat ON cat.id = c.category_id
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY $orderClause
+      ''',
+      variables: variables,
+    ).get();
+    return rows.map(_mapJoinedPhoto).toList(growable: false);
+  }
+
   Future<int> countTrashPhotos() async {
     final row = await customSelect(
       '''
@@ -1824,6 +1946,7 @@ class AppDatabase extends _$AppDatabase {
         SUM(CASE WHEN p.duplicate_group_id IS NOT NULL AND p.duplicate_ignored = 0 AND p.status != 'missing' AND p.deleted_at IS NULL AND p.media_type = 'image' THEN 1 ELSE 0 END) AS duplicate_count,
         SUM(CASE WHEN p.deleted_at IS NOT NULL AND p.status != 'missing' THEN 1 ELSE 0 END) AS trash_count,
         SUM(CASE WHEN p.media_type = 'video' AND p.deleted_at IS NULL AND p.status != 'missing' THEN 1 ELSE 0 END) AS video_count,
+        SUM(CASE WHEN p.is_favorite = 1 AND p.deleted_at IS NULL AND p.status != 'missing' THEN 1 ELSE 0 END) AS favorite_count,
         COALESCE(SUM(c.prompt_tokens), 0) AS total_prompt_tokens,
         COALESCE(SUM(c.completion_tokens), 0) AS total_completion_tokens
       FROM photos p
@@ -1840,6 +1963,7 @@ class AppDatabase extends _$AppDatabase {
       duplicateCount: row.readNullable<int>('duplicate_count') ?? 0,
       trashCount: row.readNullable<int>('trash_count') ?? 0,
       videoCount: row.readNullable<int>('video_count') ?? 0,
+      favoriteCount: row.readNullable<int>('favorite_count') ?? 0,
       totalPromptTokens: row.readNullable<int>('total_prompt_tokens') ?? 0,
       totalCompletionTokens:
           row.readNullable<int>('total_completion_tokens') ?? 0,
@@ -1979,6 +2103,7 @@ class AppDatabase extends _$AppDatabase {
       deletedAt: deletedAtMs != null
           ? DateTime.fromMillisecondsSinceEpoch(deletedAtMs)
           : null,
+      isFavorite: (r.readNullable<int>('is_favorite') ?? 0) != 0,
       ocrText: r.read<String>('ocr_text'),
       privacyFlag: r.read<int>('privacy_flag') != 0,
       privacyHitReason: r.read<String>('privacy_hit_reason'),

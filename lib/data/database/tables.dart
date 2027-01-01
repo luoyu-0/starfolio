@@ -21,6 +21,7 @@ class Photos extends Table {
   TextColumn get mediaType => text().withDefault(const Constant('image'))();
   IntColumn get durationMs => integer().withDefault(const Constant(0))();
   IntColumn get deletedAt => integer().nullable()();
+  BoolColumn get isFavorite => boolean().withDefault(const Constant(false))();
   TextColumn get ocrText => text().withDefault(const Constant(''))();
   BoolColumn get privacyFlag => boolean().withDefault(const Constant(false))();
   TextColumn get privacyHitReason => text().withDefault(const Constant(''))();

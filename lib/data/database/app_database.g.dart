@@ -227,6 +227,21 @@ class $PhotosTable extends Photos with TableInfo<$PhotosTable, Photo> {
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _isFavoriteMeta = const VerificationMeta(
+    'isFavorite',
+  );
+  @override
+  late final GeneratedColumn<bool> isFavorite = GeneratedColumn<bool>(
+    'is_favorite',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("is_favorite" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
   static const VerificationMeta _ocrTextMeta = const VerificationMeta(
     'ocrText',
   );
@@ -319,6 +334,7 @@ class $PhotosTable extends Photos with TableInfo<$PhotosTable, Photo> {
     mediaType,
     durationMs,
     deletedAt,
+    isFavorite,
     ocrText,
     privacyFlag,
     privacyHitReason,
@@ -481,6 +497,12 @@ class $PhotosTable extends Photos with TableInfo<$PhotosTable, Photo> {
         deletedAt.isAcceptableOrUnknown(data['deleted_at']!, _deletedAtMeta),
       );
     }
+    if (data.containsKey('is_favorite')) {
+      context.handle(
+        _isFavoriteMeta,
+        isFavorite.isAcceptableOrUnknown(data['is_favorite']!, _isFavoriteMeta),
+      );
+    }
     if (data.containsKey('ocr_text')) {
       context.handle(
         _ocrTextMeta,
@@ -613,6 +635,10 @@ class $PhotosTable extends Photos with TableInfo<$PhotosTable, Photo> {
         DriftSqlType.int,
         data['${effectivePrefix}deleted_at'],
       ),
+      isFavorite: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}is_favorite'],
+      )!,
       ocrText: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}ocr_text'],
@@ -666,6 +692,7 @@ class Photo extends DataClass implements Insertable<Photo> {
   final String mediaType;
   final int durationMs;
   final int? deletedAt;
+  final bool isFavorite;
   final String ocrText;
   final bool privacyFlag;
   final String privacyHitReason;
@@ -692,6 +719,7 @@ class Photo extends DataClass implements Insertable<Photo> {
     required this.mediaType,
     required this.durationMs,
     this.deletedAt,
+    required this.isFavorite,
     required this.ocrText,
     required this.privacyFlag,
     required this.privacyHitReason,
@@ -727,6 +755,7 @@ class Photo extends DataClass implements Insertable<Photo> {
     if (!nullToAbsent || deletedAt != null) {
       map['deleted_at'] = Variable<int>(deletedAt);
     }
+    map['is_favorite'] = Variable<bool>(isFavorite);
     map['ocr_text'] = Variable<String>(ocrText);
     map['privacy_flag'] = Variable<bool>(privacyFlag);
     map['privacy_hit_reason'] = Variable<String>(privacyHitReason);
@@ -765,6 +794,7 @@ class Photo extends DataClass implements Insertable<Photo> {
       deletedAt: deletedAt == null && nullToAbsent
           ? const Value.absent()
           : Value(deletedAt),
+      isFavorite: Value(isFavorite),
       ocrText: Value(ocrText),
       privacyFlag: Value(privacyFlag),
       privacyHitReason: Value(privacyHitReason),
@@ -801,6 +831,7 @@ class Photo extends DataClass implements Insertable<Photo> {
       mediaType: serializer.fromJson<String>(json['mediaType']),
       durationMs: serializer.fromJson<int>(json['durationMs']),
       deletedAt: serializer.fromJson<int?>(json['deletedAt']),
+      isFavorite: serializer.fromJson<bool>(json['isFavorite']),
       ocrText: serializer.fromJson<String>(json['ocrText']),
       privacyFlag: serializer.fromJson<bool>(json['privacyFlag']),
       privacyHitReason: serializer.fromJson<String>(json['privacyHitReason']),
@@ -832,6 +863,7 @@ class Photo extends DataClass implements Insertable<Photo> {
       'mediaType': serializer.toJson<String>(mediaType),
       'durationMs': serializer.toJson<int>(durationMs),
       'deletedAt': serializer.toJson<int?>(deletedAt),
+      'isFavorite': serializer.toJson<bool>(isFavorite),
       'ocrText': serializer.toJson<String>(ocrText),
       'privacyFlag': serializer.toJson<bool>(privacyFlag),
       'privacyHitReason': serializer.toJson<String>(privacyHitReason),
@@ -861,6 +893,7 @@ class Photo extends DataClass implements Insertable<Photo> {
     String? mediaType,
     int? durationMs,
     Value<int?> deletedAt = const Value.absent(),
+    bool? isFavorite,
     String? ocrText,
     bool? privacyFlag,
     String? privacyHitReason,
@@ -889,6 +922,7 @@ class Photo extends DataClass implements Insertable<Photo> {
     mediaType: mediaType ?? this.mediaType,
     durationMs: durationMs ?? this.durationMs,
     deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
+    isFavorite: isFavorite ?? this.isFavorite,
     ocrText: ocrText ?? this.ocrText,
     privacyFlag: privacyFlag ?? this.privacyFlag,
     privacyHitReason: privacyHitReason ?? this.privacyHitReason,
@@ -937,6 +971,9 @@ class Photo extends DataClass implements Insertable<Photo> {
           ? data.durationMs.value
           : this.durationMs,
       deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
+      isFavorite: data.isFavorite.present
+          ? data.isFavorite.value
+          : this.isFavorite,
       ocrText: data.ocrText.present ? data.ocrText.value : this.ocrText,
       privacyFlag: data.privacyFlag.present
           ? data.privacyFlag.value
@@ -974,6 +1011,7 @@ class Photo extends DataClass implements Insertable<Photo> {
           ..write('mediaType: $mediaType, ')
           ..write('durationMs: $durationMs, ')
           ..write('deletedAt: $deletedAt, ')
+          ..write('isFavorite: $isFavorite, ')
           ..write('ocrText: $ocrText, ')
           ..write('privacyFlag: $privacyFlag, ')
           ..write('privacyHitReason: $privacyHitReason, ')
@@ -1005,6 +1043,7 @@ class Photo extends DataClass implements Insertable<Photo> {
     mediaType,
     durationMs,
     deletedAt,
+    isFavorite,
     ocrText,
     privacyFlag,
     privacyHitReason,
@@ -1035,6 +1074,7 @@ class Photo extends DataClass implements Insertable<Photo> {
           other.mediaType == this.mediaType &&
           other.durationMs == this.durationMs &&
           other.deletedAt == this.deletedAt &&
+          other.isFavorite == this.isFavorite &&
           other.ocrText == this.ocrText &&
           other.privacyFlag == this.privacyFlag &&
           other.privacyHitReason == this.privacyHitReason &&
@@ -1063,6 +1103,7 @@ class PhotosCompanion extends UpdateCompanion<Photo> {
   final Value<String> mediaType;
   final Value<int> durationMs;
   final Value<int?> deletedAt;
+  final Value<bool> isFavorite;
   final Value<String> ocrText;
   final Value<bool> privacyFlag;
   final Value<String> privacyHitReason;
@@ -1090,6 +1131,7 @@ class PhotosCompanion extends UpdateCompanion<Photo> {
     this.mediaType = const Value.absent(),
     this.durationMs = const Value.absent(),
     this.deletedAt = const Value.absent(),
+    this.isFavorite = const Value.absent(),
     this.ocrText = const Value.absent(),
     this.privacyFlag = const Value.absent(),
     this.privacyHitReason = const Value.absent(),
@@ -1118,6 +1160,7 @@ class PhotosCompanion extends UpdateCompanion<Photo> {
     this.mediaType = const Value.absent(),
     this.durationMs = const Value.absent(),
     this.deletedAt = const Value.absent(),
+    this.isFavorite = const Value.absent(),
     this.ocrText = const Value.absent(),
     this.privacyFlag = const Value.absent(),
     this.privacyHitReason = const Value.absent(),
@@ -1150,6 +1193,7 @@ class PhotosCompanion extends UpdateCompanion<Photo> {
     Expression<String>? mediaType,
     Expression<int>? durationMs,
     Expression<int>? deletedAt,
+    Expression<bool>? isFavorite,
     Expression<String>? ocrText,
     Expression<bool>? privacyFlag,
     Expression<String>? privacyHitReason,
@@ -1178,6 +1222,7 @@ class PhotosCompanion extends UpdateCompanion<Photo> {
       if (mediaType != null) 'media_type': mediaType,
       if (durationMs != null) 'duration_ms': durationMs,
       if (deletedAt != null) 'deleted_at': deletedAt,
+      if (isFavorite != null) 'is_favorite': isFavorite,
       if (ocrText != null) 'ocr_text': ocrText,
       if (privacyFlag != null) 'privacy_flag': privacyFlag,
       if (privacyHitReason != null) 'privacy_hit_reason': privacyHitReason,
@@ -1208,6 +1253,7 @@ class PhotosCompanion extends UpdateCompanion<Photo> {
     Value<String>? mediaType,
     Value<int>? durationMs,
     Value<int?>? deletedAt,
+    Value<bool>? isFavorite,
     Value<String>? ocrText,
     Value<bool>? privacyFlag,
     Value<String>? privacyHitReason,
@@ -1236,6 +1282,7 @@ class PhotosCompanion extends UpdateCompanion<Photo> {
       mediaType: mediaType ?? this.mediaType,
       durationMs: durationMs ?? this.durationMs,
       deletedAt: deletedAt ?? this.deletedAt,
+      isFavorite: isFavorite ?? this.isFavorite,
       ocrText: ocrText ?? this.ocrText,
       privacyFlag: privacyFlag ?? this.privacyFlag,
       privacyHitReason: privacyHitReason ?? this.privacyHitReason,
@@ -1306,6 +1353,9 @@ class PhotosCompanion extends UpdateCompanion<Photo> {
     if (deletedAt.present) {
       map['deleted_at'] = Variable<int>(deletedAt.value);
     }
+    if (isFavorite.present) {
+      map['is_favorite'] = Variable<bool>(isFavorite.value);
+    }
     if (ocrText.present) {
       map['ocr_text'] = Variable<String>(ocrText.value);
     }
@@ -1352,6 +1402,7 @@ class PhotosCompanion extends UpdateCompanion<Photo> {
           ..write('mediaType: $mediaType, ')
           ..write('durationMs: $durationMs, ')
           ..write('deletedAt: $deletedAt, ')
+          ..write('isFavorite: $isFavorite, ')
           ..write('ocrText: $ocrText, ')
           ..write('privacyFlag: $privacyFlag, ')
           ..write('privacyHitReason: $privacyHitReason, ')
@@ -3632,6 +3683,7 @@ typedef $$PhotosTableCreateCompanionBuilder =
       Value<String> mediaType,
       Value<int> durationMs,
       Value<int?> deletedAt,
+      Value<bool> isFavorite,
       Value<String> ocrText,
       Value<bool> privacyFlag,
       Value<String> privacyHitReason,
@@ -3661,6 +3713,7 @@ typedef $$PhotosTableUpdateCompanionBuilder =
       Value<String> mediaType,
       Value<int> durationMs,
       Value<int?> deletedAt,
+      Value<bool> isFavorite,
       Value<String> ocrText,
       Value<bool> privacyFlag,
       Value<String> privacyHitReason,
@@ -3771,6 +3824,11 @@ class $$PhotosTableFilterComposer
 
   ColumnFilters<int> get deletedAt => $composableBuilder(
     column: $table.deletedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get isFavorite => $composableBuilder(
+    column: $table.isFavorite,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -3909,6 +3967,11 @@ class $$PhotosTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<bool> get isFavorite => $composableBuilder(
+    column: $table.isFavorite,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get ocrText => $composableBuilder(
     column: $table.ocrText,
     builder: (column) => ColumnOrderings(column),
@@ -4026,6 +4089,11 @@ class $$PhotosTableAnnotationComposer
   GeneratedColumn<int> get deletedAt =>
       $composableBuilder(column: $table.deletedAt, builder: (column) => column);
 
+  GeneratedColumn<bool> get isFavorite => $composableBuilder(
+    column: $table.isFavorite,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get ocrText =>
       $composableBuilder(column: $table.ocrText, builder: (column) => column);
 
@@ -4098,6 +4166,7 @@ class $$PhotosTableTableManager
                 Value<String> mediaType = const Value.absent(),
                 Value<int> durationMs = const Value.absent(),
                 Value<int?> deletedAt = const Value.absent(),
+                Value<bool> isFavorite = const Value.absent(),
                 Value<String> ocrText = const Value.absent(),
                 Value<bool> privacyFlag = const Value.absent(),
                 Value<String> privacyHitReason = const Value.absent(),
@@ -4125,6 +4194,7 @@ class $$PhotosTableTableManager
                 mediaType: mediaType,
                 durationMs: durationMs,
                 deletedAt: deletedAt,
+                isFavorite: isFavorite,
                 ocrText: ocrText,
                 privacyFlag: privacyFlag,
                 privacyHitReason: privacyHitReason,
@@ -4154,6 +4224,7 @@ class $$PhotosTableTableManager
                 Value<String> mediaType = const Value.absent(),
                 Value<int> durationMs = const Value.absent(),
                 Value<int?> deletedAt = const Value.absent(),
+                Value<bool> isFavorite = const Value.absent(),
                 Value<String> ocrText = const Value.absent(),
                 Value<bool> privacyFlag = const Value.absent(),
                 Value<String> privacyHitReason = const Value.absent(),
@@ -4181,6 +4252,7 @@ class $$PhotosTableTableManager
                 mediaType: mediaType,
                 durationMs: durationMs,
                 deletedAt: deletedAt,
+                isFavorite: isFavorite,
                 ocrText: ocrText,
                 privacyFlag: privacyFlag,
                 privacyHitReason: privacyHitReason,
