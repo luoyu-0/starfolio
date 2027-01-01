@@ -516,30 +516,6 @@ class _GalleryPickerPageState extends State<_GalleryPickerPage> {
                       ),
                     ),
                   ),
-                  if (_hasVirtualAlbums)
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: ActionChip(
-                        visualDensity: VisualDensity.compact,
-                        materialTapTargetSize:
-                            MaterialTapTargetSize.shrinkWrap,
-                        label: Text(
-                          _sourceMode == _PickerSourceMode.folder
-                              ? '虚拟相册'
-                              : '文件夹',
-                          style: const TextStyle(fontSize: 11.5),
-                        ),
-                        onPressed: () {
-                          final target = _sourceMode == _PickerSourceMode.folder
-                              ? _PickerSourceMode.virtualAlbum
-                              : _PickerSourceMode.folder;
-                          setState(() {
-                            _sourceMode = target;
-                            _albumDropdownOpen = true;
-                          });
-                        },
-                      ),
-                    ),
                 ],
               ),
             ),

@@ -666,7 +666,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                           contentPadding: EdgeInsets.zero,
                           title: const Text('仅扫描常用用户目录'),
                           subtitle: const Text(
-                            '默认仅扫 DCIM / Pictures / Download / Documents',
+                            '默认关闭；开启后仅扫 DCIM / Pictures / Download / Documents，如需排除特定目录建议在下方「排除相册」勾选',
                           ),
                           value: settings.scanUserDirsOnly,
                           onChanged: (v) => notifier.update(
@@ -1113,7 +1113,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                             ],
                           ),
                           Text(
-                            '首轮低于此值才走 768px 样图复核；1.00 为强制全核验',
+                            '命中样图类时低于此值才走 768px 复核（1.00 为全核验）；跨类防漏网始终核验',
                             style: Theme.of(context)
                                 .textTheme
                                 .labelSmall

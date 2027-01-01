@@ -37,7 +37,7 @@ class AppSettings {
     this.searchHistory = const [],
     this.aiDiagnosticLogEnabled = false,
     this.excludeAppResourceDirs = true,
-    this.scanUserDirsOnly = true,
+    this.scanUserDirsOnly = false,
     this.characterGlossary = const [],
     this.modelUsageStats = const {},
   });
@@ -205,6 +205,7 @@ class SettingsRepository {
   static const _kAiDiagnosticLogEnabled = 'ai_diagnostic_log_enabled';
   static const _kExcludeAppResourceDirs = 'exclude_app_resource_dirs';
   static const _kScanUserDirsOnly = 'scan_user_dirs_only';
+  static const _kScanUserDirsOnlyMigratedV2 = 'scan_user_dirs_only_migrated_v2';
   static const _kCharacterGlossary = 'character_glossary';
   static const _kModelUsageStats = 'model_usage_stats';
 
@@ -243,6 +244,17 @@ class SettingsRepository {
         secondaryModel = AppDefaults.defaultSecondaryModel;
         await prefs.setString(_kSecondaryModel, secondaryModel);
       }
+    }
+
+    // 一次性迁移：取消旧版默认将非标准目录自动归入「隐私与排除」的限制，
+    // 改由用户在设置或新手引导中按需勾选排除相册；用户后续手动开启仍正常生效。
+    var scanUserDirsOnly = prefs.getBool(_kScanUserDirsOnly) ?? false;
+    final migratedScanUserDirs =
+        prefs.getBool(_kScanUserDirsOnlyMigratedV2) ?? false;
+    if (!migratedScanUserDirs) {
+      scanUserDirsOnly = false;
+      await prefs.setBool(_kScanUserDirsOnly, false);
+      await prefs.setBool(_kScanUserDirsOnlyMigratedV2, true);
     }
 
     return AppSettings(
@@ -286,7 +298,7 @@ class SettingsRepository {
           prefs.getBool(_kAiDiagnosticLogEnabled) ?? false,
       excludeAppResourceDirs:
           prefs.getBool(_kExcludeAppResourceDirs) ?? true,
-      scanUserDirsOnly: prefs.getBool(_kScanUserDirsOnly) ?? true,
+      scanUserDirsOnly: scanUserDirsOnly,
       characterGlossary:
           _decodeCharacterGlossary(prefs.getString(_kCharacterGlossary)),
       modelUsageStats:
@@ -338,6 +350,7 @@ class SettingsRepository {
       _kScanUserDirsOnly,
       settings.scanUserDirsOnly,
     );
+    await prefs.setBool(_kScanUserDirsOnlyMigratedV2, true);
     await prefs.setString(
       _kCharacterGlossary,
       jsonEncode(

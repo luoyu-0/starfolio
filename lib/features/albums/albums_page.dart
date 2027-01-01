@@ -1200,6 +1200,65 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
     );
   }
 
+  Future<void> _pickExcludedAlbumsFromOnboarding() async {
+    final albums = await ref.read(mediaScanServiceProvider).fetchAlbums();
+    if (!mounted) return;
+    if (albums.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('未读取到相册目录，请先授权相册读取权限')),
+      );
+      return;
+    }
+    final current = ref.read(settingsProvider);
+    final selected = Set<String>.from(current.excludedAlbums);
+
+    final updated = await showDialog<Set<String>>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('排除无需整理的文件夹'),
+          content: SizedBox(
+            width: 360,
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                for (final album in albums)
+                  CheckboxListTile(
+                    value: selected.contains(album.name),
+                    title: Text(album.name),
+                    subtitle: Text('${album.assetCount} 张'),
+                    onChanged: (checked) {
+                      setDialogState(() {
+                        if (checked == true) {
+                          selected.add(album.name);
+                        } else {
+                          selected.remove(album.name);
+                        }
+                      });
+                    },
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(selected),
+              child: const Text('完成'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (updated == null || !mounted) return;
+    await ref
+        .read(settingsProvider.notifier)
+        .update(current.copyWith(excludedAlbums: updated.toList()));
+  }
+
   Widget _buildHomeContent(
     BuildContext context,
     List<CategorySummary> summaries, {
@@ -1225,6 +1284,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
             ? 4
             : 3;
     final showOnboarding = !hasApiKey || customList.isEmpty;
+    final excludedAlbumCount = ref.watch(settingsProvider).excludedAlbums.length;
     final scheme = Theme.of(context).colorScheme;
 
     return SliverPadding(
@@ -1236,8 +1296,10 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
               hasApiKey: hasApiKey,
               hasRules: customList.isNotEmpty,
               hasPending: hasPending,
+              excludedAlbumCount: excludedAlbumCount,
               onConnectAi: () => widget.onNavigateTab(2),
               onCreateRule: () => widget.onNavigateTab(1),
+              onConfigureExcludedAlbums: _pickExcludedAlbumsFromOnboarding,
               onScan: () => ref
                   .read(classificationPipelineProvider.notifier)
                   .scanOnly(),
@@ -1374,7 +1436,6 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                   child: _SystemAlbumCard(
                     title: excludedSummary?.category.name ??
                         SystemCategories.excludedName,
-                    subtitle: '未上传云端',
                     count: excludedSummary?.photoCount ?? 0,
                     color: Color(
                       excludedSummary?.category.colorValue ??
@@ -1400,7 +1461,6 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                 Expanded(
                   child: _SystemAlbumCard(
                     title: SystemCategories.trashName,
-                    subtitle: '可恢复或清空',
                     count: trashCount,
                     color: const Color(SystemCategories.trashColor),
                     icon: Icons.delete_outline_rounded,
@@ -1419,7 +1479,6 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                 Expanded(
                   child: _SystemAlbumCard(
                     title: SystemCategories.allPhotosName,
-                    subtitle: '按时间线浏览',
                     count: totalPhotos,
                     color: scheme.primary,
                     icon: Icons.photo_library_outlined,
@@ -1430,7 +1489,6 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                 Expanded(
                   child: _SystemAlbumCard(
                     title: SystemCategories.videosName,
-                    subtitle: '本地视频合集',
                     count: videoCount,
                     color: const Color(SystemCategories.videosColor),
                     icon: Icons.videocam_outlined,
@@ -1451,16 +1509,20 @@ class _OnboardingCard extends StatelessWidget {
     required this.hasApiKey,
     required this.hasRules,
     required this.hasPending,
+    required this.excludedAlbumCount,
     required this.onConnectAi,
     required this.onCreateRule,
+    required this.onConfigureExcludedAlbums,
     required this.onScan,
   });
 
   final bool hasApiKey;
   final bool hasRules;
   final bool hasPending;
+  final int excludedAlbumCount;
   final VoidCallback onConnectAi;
   final VoidCallback onCreateRule;
+  final VoidCallback onConfigureExcludedAlbums;
   final VoidCallback onScan;
 
   @override
@@ -1479,7 +1541,7 @@ class _OnboardingCard extends StatelessWidget {
           ),
           const SizedBox(height: 2),
           Text(
-            '只需 3 步完成准备，原照片默认不做任何改动',
+            '只需 3 步完成准备，另可按需排除无需整理的文件夹',
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
@@ -1507,6 +1569,16 @@ class _OnboardingCard extends StatelessWidget {
           const SizedBox(height: 6),
           _StepRow(
             index: 3,
+            done: excludedAlbumCount > 0,
+            label: '排除无需整理的文件夹（可选）',
+            ctaLabel: excludedAlbumCount > 0 ? '已选 $excludedAlbumCount 个' : '去选择',
+            accent: g.accent,
+            fill: g.subtleFill,
+            onTap: onConfigureExcludedAlbums,
+          ),
+          const SizedBox(height: 6),
+          _StepRow(
+            index: 4,
             done: hasPending,
             label: '扫描相册（仅本地索引，不消耗 AI）',
             ctaLabel: '开始扫描',
@@ -1811,11 +1883,9 @@ class _SystemAlbumCard extends StatelessWidget {
     required this.color,
     required this.icon,
     required this.onTap,
-    this.subtitle = '',
   });
 
   final String title;
-  final String subtitle;
   final int count;
   final Color color;
   final IconData icon;
@@ -1823,7 +1893,6 @@ class _SystemAlbumCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return GlassSurfaceCard(
       padding: const EdgeInsets.all(13),
       onTap: onTap,
@@ -1852,30 +1921,13 @@ class _SystemAlbumCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-              ),
-              if (subtitle.isNotEmpty) ...[
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
+          Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
                 ),
-              ],
-            ],
           ),
         ],
       ),

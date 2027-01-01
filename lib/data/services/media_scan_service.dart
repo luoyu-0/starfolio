@@ -111,7 +111,7 @@ class MediaScanService {
   Future<MediaScanSummary> incrementalScan({
     required Set<String> excludedAlbumNames,
     bool excludeAppResources = true,
-    bool onlyUserPhotoDirs = true,
+    bool onlyUserPhotoDirs = false,
     bool computeDuplicateHashes = true,
     void Function()? onPageSynced,
   }) async {
