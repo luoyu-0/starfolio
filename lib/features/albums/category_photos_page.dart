@@ -743,6 +743,30 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
     }
   }
 
+  Future<void> _shareSelected() async {
+    final allPhotos = _photos ?? const [];
+    final targets = allPhotos
+        .where((p) => _selectedIds.contains(p.photoId))
+        .toList(growable: false);
+    if (targets.isEmpty) return;
+
+    final ok = await ref.read(nativeFileOpsServiceProvider).shareMediaBatch(
+          items: [
+            for (final item in targets)
+              (
+                mediaStoreId: item.mediaStoreId,
+                mimeType: item.mimeType,
+                isVideo: item.isVideo,
+              ),
+          ],
+          title: '分享 ${targets.length} 项内容',
+        );
+    if (!mounted || ok) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('暂时无法调起系统分享，请确认选中文件仍存在')),
+    );
+  }
+
   Future<void> _softDeleteSelected() async {
     final allPhotos = _photos ?? const [];
     final targets = allPhotos
@@ -1577,6 +1601,13 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
         children: [
           Expanded(
             child: _SelectionBarAction(
+              icon: Icons.share_outlined,
+              label: '分享',
+              onTap: (!hasSelection || busy) ? null : _shareSelected,
+            ),
+          ),
+          Expanded(
+            child: _SelectionBarAction(
               icon: Icons.drive_file_move_outline,
               label: busy ? '移动中' : '移至视频目录',
               onTap: (!hasSelection || busy)
@@ -1606,6 +1637,13 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
 
     return Row(
       children: [
+        Expanded(
+          child: _SelectionBarAction(
+            icon: Icons.share_outlined,
+            label: '分享',
+            onTap: (!hasSelection || busy) ? null : _shareSelected,
+          ),
+        ),
         Expanded(
           child: _SelectionBarAction(
             icon: Icons.drive_file_move_outline,

@@ -268,6 +268,42 @@ class NativeFileOpsService {
     }
   }
 
+  /// 调用系统原生分享面板批量分享多张图片或视频（`ACTION_SEND_MULTIPLE`）。
+  Future<bool> shareMediaBatch({
+    required List<({String mediaStoreId, String mimeType, bool isVideo})> items,
+    String? title,
+  }) async {
+    final payload = <Map<String, dynamic>>[];
+    for (final item in items) {
+      final id = item.mediaStoreId.trim();
+      if (id.isEmpty) continue;
+      final resolvedVideo =
+          item.isVideo || item.mimeType.trim().toLowerCase().startsWith('video/');
+      payload.add({
+        'mediaStoreId': id,
+        'mimeType': item.mimeType.trim().isNotEmpty
+            ? item.mimeType.trim()
+            : (resolvedVideo ? 'video/*' : 'image/*'),
+        'isVideo': resolvedVideo,
+      });
+    }
+    if (payload.isEmpty) return false;
+    try {
+      return await _channel.invokeMethod<bool>(
+            'shareMediaBatch',
+            {
+              'items': payload,
+              'title': title?.trim().isNotEmpty == true
+                  ? title!.trim()
+                  : '分享 ${payload.length} 项内容',
+            },
+          ) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// 调用 Android 原生视频播放器播放指定视频（优先使用 mediaStoreId，缺失时按 filePath 查询 Video MediaStore）。
   Future<bool> openVideo({
     String? mediaStoreId,

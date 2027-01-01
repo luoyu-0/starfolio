@@ -129,6 +129,11 @@ class FileOpsHandler(
                 val isVideo = call.argument<Boolean>("isVideo")
                 result.success(shareMedia(mediaStoreId, mimeType, title, isVideo))
             }
+            "shareMediaBatch" -> {
+                val items = call.argument<List<Map<String, Any?>>>("items") ?: emptyList()
+                val title = call.argument<String>("title") ?: ""
+                result.success(shareMediaBatch(items, title))
+            }
             "openVideo" -> {
                 val mediaStoreId = call.argument<String>("mediaStoreId") ?: ""
                 val filePath = call.argument<String>("filePath") ?: ""
@@ -558,6 +563,66 @@ class FileOpsHandler(
                 type = safeMime
                 putExtra(Intent.EXTRA_STREAM, contentUri)
                 clipData = ClipData.newRawUri(clipLabel, contentUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(sendIntent, chooserTitle).apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            activity.startActivity(chooser)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun shareMediaBatch(
+        items: List<Map<String, Any?>>,
+        title: String,
+    ): Boolean {
+        val uris = ArrayList<Uri>()
+        var hasImage = false
+        var hasVideo = false
+        var singleMime = ""
+        var singleId = ""
+        var singleIsVideo = false
+
+        for (item in items) {
+            val idStr = item["mediaStoreId"]?.toString()?.trim().orEmpty()
+            val numericId = idStr.toLongOrNull()?.takeIf { it > 0L } ?: continue
+            val mime = item["mimeType"]?.toString()?.trim().orEmpty()
+            val isVid = isVideoMedia(
+                isVideo = item["isVideo"] as? Boolean,
+                mimeType = mime,
+            )
+            uris.add(ContentUris.withAppendedId(mediaBaseUri(isVid), numericId))
+            if (isVid) hasVideo = true else hasImage = true
+            if (uris.size == 1) {
+                singleId = idStr
+                singleMime = mime
+                singleIsVideo = isVid
+            }
+        }
+
+        if (uris.isEmpty()) return false
+        if (uris.size == 1) {
+            return shareMedia(singleId, singleMime, title, singleIsVideo)
+        }
+
+        return try {
+            val combinedMime = when {
+                hasImage && hasVideo -> "*/*"
+                hasVideo -> "video/*"
+                else -> "image/*"
+            }
+            val chooserTitle = title.trim().ifBlank { "分享 ${uris.size} 项内容" }
+            val clipData = ClipData.newRawUri("media", uris.first())
+            for (i in 1 until uris.size) {
+                clipData.addItem(ClipData.Item(uris[i]))
+            }
+            val sendIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = combinedMime
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                this.clipData = clipData
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             val chooser = Intent.createChooser(sendIntent, chooserTitle).apply {
