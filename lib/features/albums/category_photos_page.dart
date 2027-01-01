@@ -68,6 +68,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
   PhotoSortOrder _sortOrder = PhotoSortOrder.newestFirst;
   _PhotoQuickFilter _quickFilter = _PhotoQuickFilter.all;
   final Set<String> _selectedIds = {};
+  final Set<String> _removingIds = {};
   bool _inSelectionMode = false;
 
   // 右侧自动弹出日期滑动条（ValueNotifier 局部刷新，避免滚动时全页 setState）
@@ -270,11 +271,14 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
         .toList(growable: false);
   }
 
-  Future<void> _loadPhotos() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  Future<void> _loadPhotos({bool silent = false}) async {
+    final showFullLoading = !silent && _photos == null;
+    if (showFullLoading || _error != null) {
+      setState(() {
+        if (showFullLoading) _loading = true;
+        _error = null;
+      });
+    }
     try {
       final db = ref.read(appDatabaseProvider);
       final list = _isTrash
@@ -301,6 +305,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
         _photos = list;
         _isPinned = pinned;
         _loading = false;
+        _removingIds.clear();
         _selectedIds.removeWhere((id) => !list.any((p) => p.photoId == id));
       });
     } catch (e) {
@@ -309,6 +314,45 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
         _error = '$e';
         _loading = false;
       });
+    }
+  }
+
+  /// 对目标照片执行原位缩小淡出退场，并在退场后直接从本地列表移除（零整页闪白）。
+  Future<void> _animateRemoveFromLocalList(
+    Iterable<String> photoIds, {
+    required Future<void> Function() commitDb,
+  }) async {
+    final removeSet = photoIds.toSet();
+    if (removeSet.isEmpty) return;
+    final reduceMotion =
+        mounted && MediaQuery.disableAnimationsOf(context);
+    setState(() {
+      _removingIds.addAll(removeSet);
+      _selectedIds.removeAll(removeSet);
+      if (_selectedIds.isEmpty) {
+        _inSelectionMode = false;
+      }
+    });
+    final animDelay = reduceMotion
+        ? Future<void>.value()
+        : Future<void>.delayed(const Duration(milliseconds: 190));
+    try {
+      await Future.wait<void>([commitDb(), animDelay]);
+      if (!mounted) return;
+      setState(() {
+        _photos = (_photos ?? const [])
+            .where((p) => !removeSet.contains(p.photoId))
+            .toList(growable: false);
+        _removingIds.removeAll(removeSet);
+        for (final id in removeSet) {
+          _tileKeys.remove(id);
+        }
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() => _removingIds.removeAll(removeSet));
+      }
+      rethrow;
     }
   }
 
@@ -804,26 +848,29 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
     final revNotifier = ref.read(dataRevisionProvider.notifier);
 
     try {
-      await db.movePhotosToTrash(ids);
-      revNotifier.state++;
-      if (!mounted) return;
-      setState(() {
-        _selectedIds.clear();
-        _inSelectionMode = false;
-      });
-      await _loadPhotos();
+      await _animateRemoveFromLocalList(
+        ids,
+        commitDb: () async {
+          await db.movePhotosToTrash(ids);
+          revNotifier.state++;
+        },
+      );
       if (!mounted) return;
       final messenger = ScaffoldMessenger.of(context);
-      showAppSnackBarWithMessenger(messenger, '已移入回收站（${ids.length} 项）', action: SnackBarAction(
-            label: '撤销',
-            onPressed: () async {
-              await db.restorePhotosFromTrash(ids);
-              revNotifier.state++;
-              if (mounted) {
-                await _loadPhotos();
-              }
-            },
-          ));
+      showAppSnackBarWithMessenger(
+        messenger,
+        '已移入回收站（${ids.length} 项）',
+        action: SnackBarAction(
+          label: '撤销',
+          onPressed: () async {
+            await db.restorePhotosFromTrash(ids);
+            revNotifier.state++;
+            if (mounted) {
+              await _loadPhotos(silent: true);
+            }
+          },
+        ),
+      );
     } catch (e) {
       if (!mounted) return;
       showAppSnackBar(context, '移入回收站失败：$e');
@@ -834,14 +881,13 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
     final ids = _selectedIds.toList(growable: false);
     if (ids.isEmpty) return;
     try {
-      await ref.read(appDatabaseProvider).restorePhotosFromTrash(ids);
-      ref.read(dataRevisionProvider.notifier).state++;
-      if (!mounted) return;
-      setState(() {
-        _selectedIds.clear();
-        _inSelectionMode = false;
-      });
-      await _loadPhotos();
+      await _animateRemoveFromLocalList(
+        ids,
+        commitDb: () async {
+          await ref.read(appDatabaseProvider).restorePhotosFromTrash(ids);
+          ref.read(dataRevisionProvider.notifier).state++;
+        },
+      );
       if (!mounted) return;
       showAppSnackBar(context, '已恢复 ${ids.length} 项');
     } catch (e) {
@@ -900,16 +946,15 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
           .where((p) => deletedMediaIds.contains(p.mediaStoreId))
           .map((p) => p.photoId)
           .toList(growable: false);
-      await ref
-          .read(appDatabaseProvider)
-          .permanentlyDeletePhotos(deletedPhotoIds);
-      ref.read(dataRevisionProvider.notifier).state++;
-      if (!mounted) return;
-      setState(() {
-        _selectedIds.clear();
-        _inSelectionMode = false;
-      });
-      await _loadPhotos();
+      await _animateRemoveFromLocalList(
+        deletedPhotoIds,
+        commitDb: () async {
+          await ref
+              .read(appDatabaseProvider)
+              .permanentlyDeletePhotos(deletedPhotoIds);
+          ref.read(dataRevisionProvider.notifier).state++;
+        },
+      );
       if (!mounted) return;
       showAppSnackBar(context, isEmptyAll
                 ? '已清空回收站（彻底删除 ${deletedPhotoIds.length} 项）'
@@ -1702,18 +1747,22 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
       itemBuilder: (context, index) {
         final item = items[index];
         final selected = _selectedIds.contains(item.photoId);
+        final removing = _removingIds.contains(item.photoId);
         final tileKey = _tileKeys.putIfAbsent(item.photoId, GlobalKey.new);
         return _PhotoGridTile(
           key: tileKey,
           photo: item,
           selected: selected,
+          removing: removing,
           selectionMode: _selectionMode,
           onTap: () {
+            if (removing) return;
             final globalIdx =
                 fullDisplayList.indexWhere((e) => e.photoId == item.photoId);
             _openDetail(fullDisplayList, globalIdx >= 0 ? globalIdx : 0);
           },
           onToggleSelection: () {
+            if (removing) return;
             setState(() {
               if (selected) {
                 _selectedIds.remove(item.photoId);
@@ -2032,6 +2081,7 @@ class _PhotoGridTile extends StatelessWidget {
     super.key,
     required this.photo,
     required this.selected,
+    this.removing = false,
     required this.selectionMode,
     required this.onTap,
     this.onToggleSelection,
@@ -2039,6 +2089,7 @@ class _PhotoGridTile extends StatelessWidget {
 
   final PhotoWithClassification photo;
   final bool selected;
+  final bool removing;
   final bool selectionMode;
   final VoidCallback onTap;
   final VoidCallback? onToggleSelection;
@@ -2048,12 +2099,23 @@ class _PhotoGridTile extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final isGif = _CategoryPhotosPageState._isGifPhoto(photo);
     final isVideo = photo.isVideo;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final animDuration =
+        reduceMotion ? Duration.zero : const Duration(milliseconds: 180);
 
-    return GlassSurfaceCard(
-      borderRadius: BorderRadius.circular(10),
-      padding: EdgeInsets.zero,
-      onTap: onTap,
-      child: Column(
+    return AnimatedScale(
+      scale: removing ? 0.76 : 1.0,
+      duration: animDuration,
+      curve: Curves.easeOutCubic,
+      child: AnimatedOpacity(
+        opacity: removing ? 0.0 : 1.0,
+        duration: animDuration,
+        curve: Curves.easeOutCubic,
+        child: GlassSurfaceCard(
+          borderRadius: BorderRadius.circular(10),
+          padding: EdgeInsets.zero,
+          onTap: onTap,
+          child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Expanded(
@@ -2209,6 +2271,8 @@ class _PhotoGridTile extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    ),
       ),
     );
   }
