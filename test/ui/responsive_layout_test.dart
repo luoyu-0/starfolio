@@ -686,7 +686,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.drag(settingsList, const Offset(0, -420));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('进阶识别与开发者工具（阈值 / 并发 / 日志）'));
+    await tester.tap(find.text('高级识别偏好（阈值 / 并发）'));
     await tester.pumpAndSettle();
     expect(find.textContaining('单次预算保护上限'), findsNothing);
     expect(tester.takeException(), isNull);
