@@ -27,20 +27,24 @@
 - **第 20 轮：编辑器液态玻璃选项菜单、文件定位真实应用图标与默认切换、非表单页防键盘顶起**：已完成。
 - **第 21 轮：多选点图放大与角标热区分离、视频播放旋转校正、深色底栏对比度与精简播放条**：已完成。
 - **第 22 轮：顶部搜索框点击热区扩大与用量页精简（移除两项柱状对比卡片）**：已完成。
-- **第 23 轮：多选删除零闪白、带撤销 SnackBar 1.5s 准时关闭与全应用灵动微动效升级**：**已完成代码、测试、真机安装与提交**。
+- **第 23 轮：多选删除零闪白、带撤销 SnackBar 1.5s 准时关闭与全应用灵动微动效升级**：已完成。
+- **第 24 轮：冷启动性能优化、AOT Release 正式包落地、编辑器悬浮条形变与多选删除 FLIP 补位**：**已完成代码、测试、Release 打包覆盖安装与提交**。
 
 ## 本轮完成清单
 
-- [x] 根治多选删除整页闪白：`CategoryPhotosPage` 新增 `_removingIds` 与 `_animateRemoveFromLocalList`，并发执行数据库写入与 190ms 原位缩小淡出退场，再直接剔除本地列表让其余照片自然补齐（零全屏 loading 重置）；`_loadPhotos(silent: true)` 避免撤销刷新闪屏
-- [x] 根治带「撤销」`SnackBar` 常驻：针对 Android 开启无障碍服务时原生带 `SnackBarAction` 提示会常驻的机制，`app_toast.dart` 内置生命周期绑定的 `_AutoDismissSnackContent` 定时器，1.5s 到点安全调用 `controller.close()` 准时关闭
-- [x] 全应用统一灵动微动效（独立提交 `d5c73a6`）：新增 `lib/shared/widgets/motion_widgets.dart`（`AnimatedFloatingOverlay` / `AnimatedExpandableSection` / `AnimatedExpandArrow`，全量响应系统降动效），接入 `ImageEditorPage`、`CategoryPhotosPage`、`PhotoDetailPage`、`AlbumsPage`、`SettingsPage`、`RuleEditorPage` 共 6 大核心页面（悬浮条/复位胶囊/多选栏/FAB/角标/识别中/播放控制/状态横幅/设置与规则折叠区）
+- [x] 根治冷启动及前几十秒交互迟滞（方案 C）：
+  - `main.dart` 将 `BackgroundSyncService.initialize()` 延后至首帧后异步执行，消除冷启首屏前主线程阻塞；
+  - `AppDatabase.beforeOpen` 开启 `WAL + synchronous=NORMAL`、幂等创建 5 个高频复合二级索引、合并 v4/v5 列检查并仅在建库/升级执行、系统类与孤儿自愈改为只读先行探测（无缺项零写盘），并将 `getCategorySummaries()` 的 N+1 循环合并为 2 条单遍聚合 SQL；
+  - `android/app/proguard-rules.pro` 补齐 `com.starfolio.album.**` 与 WorkManager R8 防混淆规则，产出全量 ABI AOT Release APK（94.5MB，较 Debug 包 215MB 缩减 56%）并覆盖安装至真机 `2710407a`（保留本地数据与配置）
+- [x] 打磨图片编辑器标记模块悬浮参数条切换动效：`ImageEditorPage._buildFloatingPanel` 合并裁切与标记为同一底边锚定的 `AnimatedContainer` + `ClipRRect` + `AnimatedSize(alignment: Alignment.bottomCenter)` 容器，内部 `AnimatedSwitcher` 改为底部对齐与非对称快速淡出/柔和上浮，消除切换子工具时的高度跳变与居中叠影
+- [x] 升级多选删除自动补位为同帧零闪跳 FLIP 二维滑行动画：`CategoryPhotosPage` 在移除项同帧基于当前视口与分组槽位预计算留存瓦片二维位移差，通过 `AnimationController`（280ms）+ GPU `Transform.translate` 平滑滑入新坑位，彻底消除 `SliverGrid` 删除后的瞬移闪跳感
 
 ## 最新验证基线
 
-- `flutter analyze`：`No issues found!`（4.2s）
-- `flutter test --no-pub`：138/138 全部通过（新增 `accessibleNavigation: true` 下带按钮 SnackBar 1.5s 自动关闭与多选删除无整页 loading 闪白回归测试）
-- APK 构建：`build/app/outputs/flutter-apk/app-debug.apk` 成功（34.6s，增量构建）
-- 真机安装：`2710407a`（`24129PN74C`）覆盖安装成功并已冷启拉起 `com.starfolio.album`
+- `flutter analyze`：`No issues found!`（7.3s）
+- `flutter test --no-pub`：138/138 全部通过（含 4 视口响应式布局、编辑器与多选删除回归测试）
+- APK 构建：`build/app/outputs/flutter-apk/app-release.apk` 成功（94.5MB，AOT + R8 + 图标裁剪 98.9%）
+- 真机安装：`2710407a`（`24129PN74C`）无损覆盖安装成功（非 DEBUGGABLE，含 `libapp.so`）
 
 ## 下一步建议
 

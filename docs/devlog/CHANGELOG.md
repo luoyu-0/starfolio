@@ -2,6 +2,18 @@
 
 > 按日期倒序记录每轮迭代的核心变更、验证结果与 Commit 索引。
 
+## 2027-01-01（第二十四轮）— 冷启动根治、AOT Release 正式包、编辑器悬浮条形变与多选删除 FLIP 补位
+
+- **冷启动与数据库性能根治（ADR-023）**：
+  - `lib/main.dart` 将 `BackgroundSyncService.initialize()` 延后至 `addPostFrameCallback` 异步执行，不再阻塞首帧启动。
+  - `AppDatabase.beforeOpen` 开启 `PRAGMA journal_mode = WAL` 与 `synchronous = NORMAL`，幂等创建 5 个高频复合二级索引（`photos`/`classifications`/`move_ledger`）；将 v4/v5 列检查收敛至建库/升级分支；`_seedSystemCategoriesIfNeeded` 与 `healOrphanClassifications` 改为先只读探测、无缺项零写盘；`getCategorySummaries()` 合并 N+1 循环查询为 2 条单遍聚合 SQL。
+  - `android/app/proguard-rules.pro` 补充 `com.starfolio.album.**` 与 WorkManager R8 防混淆规则，产出 94.5MB 全量 ABI AOT Release APK（原 Debug JIT 包 215MB）覆盖安装真机，彻底消除 Debug JIT 冷启前几十秒卡顿。
+- **图片编辑器悬浮条丝滑形变**：
+  - `ImageEditorPage._buildFloatingPanel` 将裁切比例条与标记参数面板统一至同一底边锚定的 `AnimatedContainer` + `ClipRRect` + `AnimatedSize(alignment: Alignment.bottomCenter)` 容器，内部 `AnimatedSwitcher` 改为底部对齐与非对称快速淡出/轻上浮淡入，消除切换子工具时的高度跳变与居中重影。
+- **多选删除同帧零闪跳 FLIP 二维滑行补位**：
+  - `CategoryPhotosPage` 在目标项原位缩小淡出（165ms）后，移除列表的同一帧基于当前视口坐标与月份分组槽位预计算留存瓦片二维位移差，通过 `AnimationController`（280ms）与 GPU `Transform.translate` 平滑滑行补位，彻底消除 `SliverGrid` 瞬移闪跳感。
+- **验证**：`flutter analyze` 0 issues；`flutter test --no-pub` 138/138 全部通过；Release APK（94.5MB）成功覆盖安装至真机 `2710407a`。
+
 ## 2027-01-01（第二十三轮）— 多选删除零闪白、SnackBar 准时关闭与全应用灵动动效升级
 
 - **多选删除零闪白**：

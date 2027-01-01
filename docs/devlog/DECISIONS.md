@@ -198,3 +198,12 @@
   - **底栏高频 5 键 + 右下角「更多」浮层菜单**：顶栏仅保留返回与标题（及识别中状态胶囊）；照片底栏严格按序固定为高频 5 键「分享、编辑、收藏、删除、更多」（视频同步提供「更多」），选中「更多」时按钮呈柔和胶囊高亮并在底部操作栏正上方弹出深浅色自适应高透磨砂卡片，将 `详情 / 改分类 / 重新 AI 分类 / 记入角色词典` 与 `重命名 / 物理移动到 / 定位文件所在位置` 分组收口；`_PhotoMetaSheet` 回归纯信息展示（视频保留「播放视频」），避免重复按钮堆积。
   - **「物理移动到」显式选目录**：新增 `PhysicalOrganizerService.movePhotoToFolder` 与 `sanitizeTargetRelativeFolder`，复用 Kotlin 四步原子事务、`MediaPathGuard` 缓存目录拦截、`DCIM/Camera` 风险提示及 `move_ledger` 撤销账本；候选列表合并系统相册与自定义分类目标目录，并支持「新建文件夹」（纯名称默认创建于 `Pictures/` 下）。
 - **状态**：已采纳并由 `physical_move_to_folder_test.dart` 与 `responsive_layout_test.dart`（133/133）守护。
+
+## ADR-023：冷启动 JIT 根治（AOT Release + SQLite 索引/WAL）、编辑器底部锚定形变与多选删除 FLIP 补位
+
+- **背景**：真机实测定位到三项体验瓶颈：① 安装 215MB Debug 包（76.4MB `kernel_blob.bin` + JIT + `-Xcheck:jni` + 全量 `assert`）导致冷启主线程烧满 4 秒 CPU、`Choreographer Skipped 62 frames`、首滑 220ms 拖至 405ms 且 `moveCount` 跌至 4，叠加首帧前同步 `WorkManager` 初始化与数据库冷启全表写事务/N+1 查询；② 图片编辑器切换标记子工具时 `AnimatedSwitcher` 缺 `AnimatedSize` 且居中对齐导致悬浮条先撑大再塌陷、新旧控件叠影；③ `SliverGrid.builder` 原生无重排位移动画，多选删除退场后其余照片 1 帧瞬移补位带来“闪过去”的割裂感。
+- **决策**：
+  - **AOT Release + 冷启轻量化**：延后 `BackgroundSyncService.initialize()` 至首帧后；SQLite 开启 `WAL + NORMAL`、补齐 5 个复合二级索引、将冷启系统类/孤儿检查改为只读先行探测、将 `getCategorySummaries` 合并为 2 条聚合 SQL；完善 `proguard-rules.pro` 产出全 ABI AOT Release APK（94.5MB）无损覆盖真机。
+  - **底边锚定液态形变悬浮条**：`ImageEditorPage._buildFloatingPanel` 统一为 `AnimatedContainer` + `ClipRRect` + `AnimatedSize(alignment: Alignment.bottomCenter)`，内部采用底部对齐非对称淡出/上浮淡入，保证底边稳贴工具栏、顶边丝滑伸缩。
+  - **同帧零闪跳 FLIP 二维滑行补位**：`CategoryPhotosPage` 在列表移除同帧预计算留存可见瓦片的二维槽位偏移（涵盖同行左移、跨行折行与前序分组行数变化上移），首帧即带 `Transform.translate` 停在原坐标，随后由 280ms GPU 合成层动画平滑滑入新坑位。
+- **状态**：已采纳并由 `flutter analyze`、`flutter test`（138/138）及 Release 真机包校验守护。
