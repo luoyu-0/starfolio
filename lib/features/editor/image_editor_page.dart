@@ -42,18 +42,33 @@ class ImageEditorPage extends ConsumerStatefulWidget {
   ConsumerState<ImageEditorPage> createState() => _ImageEditorPageState();
 }
 
+enum _MarkupGestureMode {
+  idle,
+  suppressedByPanel,
+  singlePending,
+  drawing,
+  itemDrag,
+  itemResize,
+  pinchZoom,
+}
+
 class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
+  // 精选 10 个常用预设色（固定 2 行 × 5 列）
   static const List<Color> _presetColors = [
-    Color(0xFFFFFFFF),
-    Color(0xFF94A3B8),
-    Color(0xFF111827),
-    Color(0xFFEF4444),
-    Color(0xFFF97316),
-    Color(0xFFFACC15),
-    Color(0xFF22C55E),
-    Color(0xFF3B82F6),
-    Color(0xFF8B5CF6),
+    Color(0xFFFFFFFF), // 白
+    Color(0xFFCBD5E1), // 浅灰
+    Color(0xFF111827), // 黑
+    Color(0xFFEF4444), // 正红
+    Color(0xFFF97316), // 活力橙
+    Color(0xFFFACC15), // 明黄
+    Color(0xFF22C55E), // 翠绿
+    Color(0xFF0EA5E9), // 天蓝
+    Color(0xFF4F46E5), // 靛蓝
+    Color(0xFF8B5CF6), // 紫罗兰
   ];
+
+  static const double _topBarHeight = 52.0;
+  static const double _canvasEdgePad = 12.0;
 
   final _history = EditorHistoryController();
   ui.Image? _sourceImage;
@@ -65,7 +80,7 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
 
   EditorPrimaryMode _mode = EditorPrimaryMode.markup;
   MarkupTool _tool = MarkupTool.brush;
-  Color _activeColor = const Color(0xFF3B82F6);
+  Color _activeColor = const Color(0xFF0EA5E9);
   double _strokeSlider = 0.28; // 0..1 映射为不同工具笔触粗细
   EditorShapeKind _shapeKind = EditorShapeKind.rect;
   bool _shapeFilled = false;
@@ -73,23 +88,39 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
   bool _overwriteOriginal = false;
   String? _selectedItemId;
 
+  // 标记画布视口缩放与平移状态（1.0x..4.0x）
+  EditorViewportTransform _viewport = EditorViewportTransform.identity;
+  final Map<int, Offset> _activePointers = <int, Offset>{};
+  _MarkupGestureMode _gestureMode = _MarkupGestureMode.idle;
+  int? _singlePointerId;
+  Offset? _singleDownPos;
+  bool _singleMoved = false;
+  int? _pinchPointerA;
+  int? _pinchPointerB;
+  Offset _pinchStartFocal = Offset.zero;
+  double _pinchStartDist = 1.0;
+  EditorViewportTransform _pinchStartViewport = EditorViewportTransform.identity;
+
   // 实时绘制临时态
   List<Offset>? _draftPoints;
   Offset? _draftShapeStart;
   Offset? _draftShapeEnd;
 
   // 裁切拖拽临时态
+  int _cropActivePointers = 0;
+  bool _cropSuppressGesture = false;
   String? _activeCropHandle;
   Offset? _cropDragAnchor;
   Rect? _cropDragStartRect;
   Offset? _cropDragStartNorm;
 
-  // 对象拖拽临时态
+  // 对象拖拽/缩放临时态
+  EditorDocumentSnapshot? _itemPreGestureSnapshot;
+  bool _itemMutatedInGesture = false;
   Offset? _itemDragStartNorm;
   Offset? _itemDragStartCenter;
   double? _itemResizeStartDist;
   double? _itemResizeStartScale;
-  bool _itemResizing = false;
 
   @override
   void initState() {
@@ -406,13 +437,35 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
     });
   }
 
-  Future<void> _openCustomColorDialog() async {
-    final picked = await showDialog<Color>(
-      context: context,
-      builder: (_) => _CustomColorDialog(initialColor: _activeColor),
-    );
-    if (picked == null || !mounted) return;
-    _applyColor(picked);
+  void _resetZoomState() {
+    _viewport = EditorViewportTransform.identity;
+    _activePointers.clear();
+    _gestureMode = _MarkupGestureMode.idle;
+    _singlePointerId = null;
+    _singleDownPos = null;
+    _singleMoved = false;
+    _pinchPointerA = null;
+    _pinchPointerB = null;
+    _draftPoints = null;
+    _draftShapeStart = null;
+    _draftShapeEnd = null;
+    _cropActivePointers = 0;
+    _cropSuppressGesture = false;
+    _clearItemGestureState();
+  }
+
+  void _resetZoom() {
+    if (!_viewport.isZoomed && _viewport.offset == Offset.zero) return;
+    setState(_resetZoomState);
+  }
+
+  void _clearItemGestureState() {
+    _itemPreGestureSnapshot = null;
+    _itemMutatedInGesture = false;
+    _itemDragStartNorm = null;
+    _itemDragStartCenter = null;
+    _itemResizeStartDist = null;
+    _itemResizeStartScale = null;
   }
 
   void _applyColor(Color color) {
@@ -502,9 +555,8 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
   Widget build(BuildContext context) {
     final g = StarfolioGlassTheme.of(context);
     final savedSignatures = _readSavedSignatures();
-    final isLandscape =
-        MediaQuery.sizeOf(context).width > MediaQuery.sizeOf(context).height &&
-            MediaQuery.sizeOf(context).height < 620;
+    final size = MediaQuery.sizeOf(context);
+    final isLandscape = size.width > size.height && size.height < 620;
 
     return PopScope(
       canPop: !_history.current.isDirty,
@@ -534,13 +586,17 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
                                 child: Text(_loadError!),
                               ),
                             )
-                          : _buildCanvasArea(context, g),
+                          : _buildCanvasViewportStack(
+                              context,
+                              g,
+                              savedSignatures,
+                              compact: isLandscape,
+                            ),
                 ),
                 if (!_loading && _loadError == null)
-                  _buildBottomControls(
+                  _buildFixedBottomDock(
                     context,
                     g,
-                    savedSignatures,
                     compact: isLandscape,
                   ),
               ],
@@ -587,103 +643,133 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
       );
     }
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-      child: Row(
-        children: [
-          circleBtn(
-            icon: Icons.close_rounded,
-            tooltip: '关闭',
-            onTap: () async {
-              final ok = await _confirmDiscardIfDirty();
-              if (ok && context.mounted) Navigator.of(context).pop();
-            },
-          ),
-          const SizedBox(width: 8),
-          circleBtn(
-            icon: Icons.undo_rounded,
-            tooltip: '撤销',
-            onTap: _history.canUndo ? _undo : null,
-          ),
-          const SizedBox(width: 6),
-          circleBtn(
-            icon: Icons.redo_rounded,
-            tooltip: '重做',
-            onTap: _history.canRedo ? _redo : null,
-          ),
-          const Spacer(),
-          FilledButton(
-            onPressed: (_saving || _sourceImage == null) ? null : _handleSave,
-            style: FilledButton.styleFrom(
-              backgroundColor: circleBg,
-              foregroundColor: scheme.onSurface,
-              minimumSize: const Size(0, 38),
-              padding: const EdgeInsets.symmetric(horizontal: 18),
-              shape: StadiumBorder(side: BorderSide(color: borderColor)),
+    return SizedBox(
+      height: _topBarHeight,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Row(
+          children: [
+            circleBtn(
+              icon: Icons.close_rounded,
+              tooltip: '关闭',
+              onTap: () async {
+                final ok = await _confirmDiscardIfDirty();
+                if (ok && context.mounted) Navigator.of(context).pop();
+              },
             ),
-            child: _saving
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : Text(
-                    _overwriteOriginal ? '覆盖' : '保存',
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-          ),
-          const SizedBox(width: 6),
-          PopupMenuButton<String>(
-            tooltip: '保存选项',
-            onSelected: (value) {
-              if (value == 'copy') {
-                setState(() => _overwriteOriginal = false);
-                showAppSnackBar(context, '已切换为：另存为新图（推荐）');
-              } else if (value == 'overwrite') {
-                setState(() => _overwriteOriginal = true);
-                showAppSnackBar(context, '已切换为：覆盖原图');
-              } else if (value == 'reset') {
-                setState(() {
-                  _history.resetToInitial();
-                  _selectedItemId = null;
-                });
-                showAppSnackBar(context, '已重置全部编辑');
-              }
-            },
-            itemBuilder: (_) => [
-              CheckedPopupMenuItem<String>(
-                value: 'copy',
-                checked: !_overwriteOriginal,
-                child: const Text('另存为新图（推荐）'),
-              ),
-              CheckedPopupMenuItem<String>(
-                value: 'overwrite',
-                checked: _overwriteOriginal,
-                child: const Text('覆盖原图'),
-              ),
-              const PopupMenuDivider(),
-              const PopupMenuItem<String>(
-                value: 'reset',
-                child: Text('重置全部编辑'),
-              ),
-            ],
-            child: Container(
-              width: 38,
-              height: 38,
-              decoration: BoxDecoration(
-                color: circleBg,
-                shape: BoxShape.circle,
-                border: Border.all(color: borderColor),
-              ),
-              child: Icon(Icons.more_vert_rounded, size: 20, color: scheme.onSurface),
+            const SizedBox(width: 8),
+            circleBtn(
+              icon: Icons.undo_rounded,
+              tooltip: '撤销',
+              onTap: _history.canUndo ? _undo : null,
             ),
-          ),
-        ],
+            const SizedBox(width: 6),
+            circleBtn(
+              icon: Icons.redo_rounded,
+              tooltip: '重做',
+              onTap: _history.canRedo ? _redo : null,
+            ),
+            const Spacer(),
+            FilledButton(
+              onPressed: (_saving || _sourceImage == null) ? null : _handleSave,
+              style: FilledButton.styleFrom(
+                backgroundColor: circleBg,
+                foregroundColor: scheme.onSurface,
+                minimumSize: const Size(0, 38),
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+                shape: StadiumBorder(side: BorderSide(color: borderColor)),
+              ),
+              child: _saving
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Text(
+                      _overwriteOriginal ? '覆盖' : '保存',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+            ),
+            const SizedBox(width: 6),
+            PopupMenuButton<String>(
+              tooltip: '保存选项',
+              onSelected: (value) {
+                if (value == 'copy') {
+                  setState(() => _overwriteOriginal = false);
+                  showAppSnackBar(context, '已切换为：另存为新图（推荐）');
+                } else if (value == 'overwrite') {
+                  setState(() => _overwriteOriginal = true);
+                  showAppSnackBar(context, '已切换为：覆盖原图');
+                } else if (value == 'reset') {
+                  setState(() {
+                    _history.resetToInitial();
+                    _selectedItemId = null;
+                    _resetZoomState();
+                  });
+                  showAppSnackBar(context, '已重置全部编辑');
+                }
+              },
+              itemBuilder: (_) => [
+                CheckedPopupMenuItem<String>(
+                  value: 'copy',
+                  checked: !_overwriteOriginal,
+                  child: const Text('另存为新图（推荐）'),
+                ),
+                CheckedPopupMenuItem<String>(
+                  value: 'overwrite',
+                  checked: _overwriteOriginal,
+                  child: const Text('覆盖原图'),
+                ),
+                const PopupMenuDivider(),
+                const PopupMenuItem<String>(
+                  value: 'reset',
+                  child: Text('重置全部编辑'),
+                ),
+              ],
+              child: Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: circleBg,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: borderColor),
+                ),
+                child: Icon(
+                  Icons.more_vert_rounded,
+                  size: 20,
+                  color: scheme.onSurface,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildCanvasArea(BuildContext context, StarfolioGlassTheme g) {
+  Rect _computeBaseImageRect(Size viewportSize, double canvasAspect) {
+    final availW = math.max(80.0, viewportSize.width - _canvasEdgePad * 2);
+    final availH = math.max(80.0, viewportSize.height - _canvasEdgePad * 2);
+    double drawW;
+    double drawH;
+    if (availW / availH > canvasAspect) {
+      drawH = availH;
+      drawW = drawH * canvasAspect;
+    } else {
+      drawW = availW;
+      drawH = drawW / canvasAspect;
+    }
+    final left = (viewportSize.width - drawW) / 2.0;
+    final top = (viewportSize.height - drawH) / 2.0;
+    return Rect.fromLTWH(left, top, drawW, drawH);
+  }
+
+  Widget _buildCanvasViewportStack(
+    BuildContext context,
+    StarfolioGlassTheme g,
+    List<SavedSignatureTemplate> savedSignatures, {
+    required bool compact,
+  }) {
     final img = _sourceImage!;
     final snapshot = _history.current;
     final rawW = img.width.toDouble();
@@ -693,141 +779,738 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
         : snapshot.transform.croppedAspectRatio(rawW, rawH);
 
     return LayoutBuilder(
+      key: const ValueKey('editor_canvas_viewport'),
       builder: (context, constraints) {
-        const pad = 12.0;
-        final availW = math.max(100.0, constraints.maxWidth - pad * 2);
-        final availH = math.max(100.0, constraints.maxHeight - pad * 2);
-        double drawW;
-        double drawH;
-        if (availW / availH > canvasAspect) {
-          drawH = availH;
-          drawW = drawH * canvasAspect;
-        } else {
-          drawW = availW;
-          drawH = drawW / canvasAspect;
-        }
-        final canvasSize = Size(drawW, drawH);
+        final viewportSize = constraints.biggest;
+        final baseRect = _computeBaseImageRect(viewportSize, canvasAspect);
 
-        return Center(
-          child: SizedBox(
-            width: drawW,
-            height: drawH,
-            child: _mode == EditorPrimaryMode.crop
-                ? _buildCropCanvas(img, canvasSize)
-                : _buildMarkupCanvas(img, canvasSize),
-          ),
+        return Stack(
+          children: [
+            Positioned.fill(
+              child: ClipRect(
+                child: _mode == EditorPrimaryMode.crop
+                    ? _buildCropCanvas(img, viewportSize, baseRect)
+                    : _buildMarkupCanvas(img, viewportSize, baseRect),
+              ),
+            ),
+            if (_mode == EditorPrimaryMode.markup && _viewport.isZoomed)
+              Positioned(
+                top: 10,
+                right: 14,
+                child: _buildZoomResetPill(context, g),
+              ),
+            if (_paramsPanelVisible)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 8,
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: _mode == EditorPrimaryMode.crop ? 480 : 400,
+                        maxHeight: math.max(72.0, viewportSize.height - 16),
+                      ),
+                      child: SingleChildScrollView(
+                        physics: const ClampingScrollPhysics(),
+                        child: _buildFloatingPanel(
+                          context,
+                          g,
+                          savedSignatures,
+                          compact: compact,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
         );
       },
     );
   }
 
-  Widget _buildCropCanvas(ui.Image img, Size size) {
-    final transform = _history.current.transform;
-    final orientedRatio = transform.orientedAspectRatio(
-      img.width.toDouble(),
-      img.height.toDouble(),
-    );
+  Widget _buildZoomResetPill(BuildContext context, StarfolioGlassTheme g) {
+    final scheme = Theme.of(context).colorScheme;
+    final bg = g.isDark
+        ? const Color(0xDC151A2A)
+        : Colors.white.withValues(alpha: 0.94);
+    final border = g.isDark ? const Color(0x36FFFFFF) : const Color(0x18000000);
 
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onPanStart: (details) {
-        final local = details.localPosition;
-        final norm = Offset(
-          (local.dx / size.width).clamp(0.0, 1.0),
-          (local.dy / size.height).clamp(0.0, 1.0),
-        );
-        final rect = transform.cropRect;
-        final pxRect = Rect.fromLTRB(
-          rect.left * size.width,
-          rect.top * size.height,
-          rect.right * size.width,
-          rect.bottom * size.height,
-        );
-        const hitRadius = 28.0;
-        if ((local - pxRect.topLeft).distance <= hitRadius) {
-          _activeCropHandle = 'tl';
-          _cropDragAnchor = rect.bottomRight;
-        } else if ((local - pxRect.topRight).distance <= hitRadius) {
-          _activeCropHandle = 'tr';
-          _cropDragAnchor = rect.bottomLeft;
-        } else if ((local - pxRect.bottomLeft).distance <= hitRadius) {
-          _activeCropHandle = 'bl';
-          _cropDragAnchor = rect.topRight;
-        } else if ((local - pxRect.bottomRight).distance <= hitRadius) {
-          _activeCropHandle = 'br';
-          _cropDragAnchor = rect.topLeft;
-        } else if (pxRect.contains(local)) {
-          _activeCropHandle = 'move';
-          _cropDragStartRect = rect;
-          _cropDragStartNorm = norm;
-        } else {
-          _activeCropHandle = null;
-        }
-      },
-      onPanUpdate: (details) {
-        final handle = _activeCropHandle;
-        if (handle == null) return;
-        final norm = Offset(
-          (details.localPosition.dx / size.width).clamp(0.0, 1.0),
-          (details.localPosition.dy / size.height).clamp(0.0, 1.0),
-        );
-        Rect nextRect = transform.cropRect;
-        if (handle == 'move' &&
-            _cropDragStartRect != null &&
-            _cropDragStartNorm != null) {
-          nextRect = EditorTransform.shiftCropRect(
-            _cropDragStartRect!,
-            norm - _cropDragStartNorm!,
-          );
-        } else if (_cropDragAnchor != null) {
-          nextRect = EditorTransform.resizeCropCorner(
-            current: transform.cropRect,
-            anchor: _cropDragAnchor!,
-            moving: norm,
-            targetRatio: transform.aspectPreset.aspectRatio,
-            orientedRatio: orientedRatio,
-          );
-        }
-        setState(() {
-          _history.replaceCurrent(
-            _history.current.copyWith(
-              transform: transform.copyWith(cropRect: nextRect),
-            ),
-          );
-        });
-      },
-      onPanEnd: (_) {
-        if (_activeCropHandle != null) {
-          final currentRect = _history.current.transform.cropRect;
-          if (_cropDragStartRect != currentRect) {
-            // 将本次手势作为一条撤销节点
-            final before = _history.current.copyWith(
-              transform: transform.copyWith(
-                cropRect: _cropDragStartRect ?? transform.cropRect,
+    return Material(
+      key: const ValueKey('editor_zoom_reset_btn'),
+      color: bg,
+      shape: StadiumBorder(side: BorderSide(color: border)),
+      elevation: 2,
+      shadowColor: Colors.black.withValues(alpha: g.isDark ? 0.45 : 0.12),
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: _resetZoom,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.center_focus_strong_rounded,
+                size: 15,
+                color: scheme.primary,
               ),
-            );
-            final after = _history.current;
-            _history.replaceCurrent(before);
-            _history.push(after);
-          }
-        }
-        _activeCropHandle = null;
-        _cropDragAnchor = null;
-        _cropDragStartRect = null;
-        _cropDragStartNorm = null;
-      },
-      child: CustomPaint(
-        size: size,
-        painter: _CropCanvasPainter(
-          image: img,
-          transform: transform,
+              const SizedBox(width: 5),
+              Text(
+                '100% 复位',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.onSurface,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildMarkupCanvas(ui.Image img, Size size) {
+  Widget _buildCropCanvas(ui.Image img, Size viewportSize, Rect baseRect) {
+    final transform = _history.current.transform;
+    final size = baseRect.size;
+    final orientedRatio = transform.orientedAspectRatio(
+      img.width.toDouble(),
+      img.height.toDouble(),
+    );
+
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: (_) {
+        _cropActivePointers++;
+        if (_cropActivePointers == 1 && _paramsPanelVisible) {
+          _cropSuppressGesture = true;
+          setState(() => _paramsPanelVisible = false);
+        }
+      },
+      onPointerUp: (_) {
+        _cropActivePointers = math.max(0, _cropActivePointers - 1);
+        if (_cropActivePointers == 0) {
+          _cropSuppressGesture = false;
+        }
+      },
+      onPointerCancel: (_) {
+        _cropActivePointers = math.max(0, _cropActivePointers - 1);
+        if (_cropActivePointers == 0) {
+          _cropSuppressGesture = false;
+        }
+      },
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onPanStart: (details) {
+          if (_cropSuppressGesture) return;
+          final local = details.localPosition - baseRect.topLeft;
+          final norm = Offset(
+            (local.dx / size.width).clamp(0.0, 1.0),
+            (local.dy / size.height).clamp(0.0, 1.0),
+          );
+          final rect = transform.cropRect;
+          final pxRect = Rect.fromLTRB(
+            rect.left * size.width,
+            rect.top * size.height,
+            rect.right * size.width,
+            rect.bottom * size.height,
+          );
+          const hitRadius = 28.0;
+          if ((local - pxRect.topLeft).distance <= hitRadius) {
+            _activeCropHandle = 'tl';
+            _cropDragAnchor = rect.bottomRight;
+            _cropDragStartRect = rect;
+          } else if ((local - pxRect.topRight).distance <= hitRadius) {
+            _activeCropHandle = 'tr';
+            _cropDragAnchor = rect.bottomLeft;
+            _cropDragStartRect = rect;
+          } else if ((local - pxRect.bottomLeft).distance <= hitRadius) {
+            _activeCropHandle = 'bl';
+            _cropDragAnchor = rect.topRight;
+            _cropDragStartRect = rect;
+          } else if ((local - pxRect.bottomRight).distance <= hitRadius) {
+            _activeCropHandle = 'br';
+            _cropDragAnchor = rect.topLeft;
+            _cropDragStartRect = rect;
+          } else if (pxRect.contains(local)) {
+            _activeCropHandle = 'move';
+            _cropDragStartRect = rect;
+            _cropDragStartNorm = norm;
+          } else {
+            _activeCropHandle = null;
+          }
+        },
+        onPanUpdate: (details) {
+          if (_cropSuppressGesture) return;
+          final handle = _activeCropHandle;
+          if (handle == null) return;
+          final local = details.localPosition - baseRect.topLeft;
+          final norm = Offset(
+            (local.dx / size.width).clamp(0.0, 1.0),
+            (local.dy / size.height).clamp(0.0, 1.0),
+          );
+          Rect nextRect = transform.cropRect;
+          if (handle == 'move' &&
+              _cropDragStartRect != null &&
+              _cropDragStartNorm != null) {
+            nextRect = EditorTransform.shiftCropRect(
+              _cropDragStartRect!,
+              norm - _cropDragStartNorm!,
+            );
+          } else if (_cropDragAnchor != null) {
+            nextRect = EditorTransform.resizeCropCorner(
+              current: transform.cropRect,
+              anchor: _cropDragAnchor!,
+              moving: norm,
+              targetRatio: transform.aspectPreset.aspectRatio,
+              orientedRatio: orientedRatio,
+            );
+          }
+          setState(() {
+            _history.replaceCurrent(
+              _history.current.copyWith(
+                transform: transform.copyWith(cropRect: nextRect),
+              ),
+            );
+          });
+        },
+        onPanEnd: (_) {
+          if (_activeCropHandle != null) {
+            final currentRect = _history.current.transform.cropRect;
+            if (_cropDragStartRect != null && _cropDragStartRect != currentRect) {
+              // 将本次手势作为一条撤销节点
+              final before = _history.current.copyWith(
+                transform: transform.copyWith(cropRect: _cropDragStartRect!),
+              );
+              final after = _history.current;
+              _history.replaceCurrent(before);
+              _history.push(after);
+            }
+          }
+          _activeCropHandle = null;
+          _cropDragAnchor = null;
+          _cropDragStartRect = null;
+          _cropDragStartNorm = null;
+        },
+        child: SizedBox(
+          width: viewportSize.width,
+          height: viewportSize.height,
+          child: Stack(
+            children: [
+              Positioned.fromRect(
+                rect: baseRect,
+                child: CustomPaint(
+                  key: const ValueKey('editor_canvas_surface'),
+                  size: size,
+                  painter: _CropCanvasPainter(
+                    image: img,
+                    transform: transform,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  String? _hitTestOverlay(
+    Offset imageLocal,
+    Size imageSize,
+    double viewportScale,
+  ) {
+    final annotations = _history.current.annotations;
+    final pad = 10.0 / viewportScale.clamp(1.0, EditorViewportTransform.maxScale);
+    for (var i = annotations.length - 1; i >= 0; i--) {
+      final ann = annotations[i];
+      if (ann is TextAnnotation) {
+        final box = computeTextBounds(ann, imageSize).inflate(pad);
+        if (box.contains(imageLocal)) return ann.id;
+      } else if (ann is SignatureAnnotation) {
+        final box = computeSignatureBounds(ann, imageSize).inflate(pad);
+        if (box.contains(imageLocal)) return ann.id;
+      }
+    }
+    return null;
+  }
+
+  bool _hitResizeHandle(
+    Offset imageLocal,
+    Size imageSize,
+    String itemId,
+    double viewportScale,
+  ) {
+    final radius =
+        24.0 / viewportScale.clamp(1.0, EditorViewportTransform.maxScale);
+    for (final ann in _history.current.annotations) {
+      if (ann is TextAnnotation && ann.id == itemId) {
+        final box = computeTextBounds(ann, imageSize).inflate(5);
+        return (imageLocal - box.bottomRight).distance <= radius;
+      }
+      if (ann is SignatureAnnotation && ann.id == itemId) {
+        final box = computeSignatureBounds(ann, imageSize).inflate(5);
+        return (imageLocal - box.bottomRight).distance <= radius;
+      }
+    }
+    return false;
+  }
+
+  void _anchorPinchFromActivePointers(EditorViewportTransform currentViewport) {
+    final keys = _activePointers.keys.toList(growable: false);
+    if (keys.length < 2) return;
+    _pinchPointerA = keys[0];
+    _pinchPointerB = keys[1];
+    final pA = _activePointers[_pinchPointerA!]!;
+    final pB = _activePointers[_pinchPointerB!]!;
+    _pinchStartFocal = (pA + pB) / 2.0;
+    _pinchStartDist = math.max(1.0, (pA - pB).distance);
+    _pinchStartViewport = currentViewport;
+  }
+
+  void _handleMarkupPointerDown(
+    PointerDownEvent event,
+    Size viewportSize,
+    Rect baseRect,
+    EditorViewportTransform effectiveViewport,
+  ) {
+    _activePointers[event.pointer] = event.localPosition;
+
+    if (_activePointers.length == 1) {
+      // 悬浮参数面板展开时，首次触摸画布仅收起浮板并消费整次手势，绝不落笔
+      if (_paramsPanelVisible) {
+        _gestureMode = _MarkupGestureMode.suppressedByPanel;
+        setState(() => _paramsPanelVisible = false);
+        return;
+      }
+
+      _singlePointerId = event.pointer;
+      _singleDownPos = event.localPosition;
+      _singleMoved = false;
+
+      final imageLocal = effectiveViewport.screenToImageLocal(
+        screenPoint: event.localPosition,
+        viewportSize: viewportSize,
+        baseRect: baseRect,
+      );
+      final norm = effectiveViewport.screenToNormalized(
+        screenPoint: event.localPosition,
+        viewportSize: viewportSize,
+        baseRect: baseRect,
+      );
+      final imageSize = baseRect.size;
+
+      // 1. 优先命中选中对象的右下角缩放手柄
+      if (_selectedItemId != null &&
+          _hitResizeHandle(
+            imageLocal,
+            imageSize,
+            _selectedItemId!,
+            effectiveViewport.scale,
+          )) {
+        final selected = _findSelectedItem();
+        if (selected is TextAnnotation) {
+          final centerPx = Offset(
+            selected.position.dx * imageSize.width,
+            selected.position.dy * imageSize.height,
+          );
+          _gestureMode = _MarkupGestureMode.itemResize;
+          _itemPreGestureSnapshot = _history.current;
+          _itemMutatedInGesture = false;
+          _itemResizeStartDist =
+              (imageLocal - centerPx).distance.clamp(12.0, 9999.0);
+          _itemResizeStartScale = selected.scale;
+          return;
+        }
+        if (selected is SignatureAnnotation) {
+          final centerPx = Offset(
+            selected.center.dx * imageSize.width,
+            selected.center.dy * imageSize.height,
+          );
+          _gestureMode = _MarkupGestureMode.itemResize;
+          _itemPreGestureSnapshot = _history.current;
+          _itemMutatedInGesture = false;
+          _itemResizeStartDist =
+              (imageLocal - centerPx).distance.clamp(12.0, 9999.0);
+          _itemResizeStartScale = selected.scale;
+          return;
+        }
+      }
+
+      // 2. 命中文字/签名对象进入拖动模式
+      final hitId = _hitTestOverlay(
+        imageLocal,
+        imageSize,
+        effectiveViewport.scale,
+      );
+      if (hitId != null &&
+          (_tool == MarkupTool.text ||
+              _tool == MarkupTool.signature ||
+              hitId == _selectedItemId)) {
+        _gestureMode = _MarkupGestureMode.itemDrag;
+        _itemPreGestureSnapshot = _history.current;
+        _itemMutatedInGesture = false;
+        _itemDragStartNorm = norm;
+        setState(() => _selectedItemId = hitId);
+        final selected = _findSelectedItem();
+        if (selected is TextAnnotation) {
+          _itemDragStartCenter = selected.position;
+        } else if (selected is SignatureAnnotation) {
+          _itemDragStartCenter = selected.center;
+        }
+        return;
+      }
+
+      // 3. 画笔/马赛克/橡皮/图形在图片区域内落笔绘制草稿
+      final hitTolerance = 16.0 / effectiveViewport.scale;
+      final insideImage =
+          (Offset.zero & imageSize).inflate(hitTolerance).contains(imageLocal);
+      if (insideImage &&
+          (_tool == MarkupTool.brush ||
+              _tool == MarkupTool.mosaic ||
+              _tool == MarkupTool.eraser)) {
+        _gestureMode = _MarkupGestureMode.drawing;
+        setState(() {
+          _selectedItemId = null;
+          _draftPoints = [norm];
+        });
+        return;
+      }
+      if (insideImage && _tool == MarkupTool.shape) {
+        _gestureMode = _MarkupGestureMode.drawing;
+        setState(() {
+          _selectedItemId = null;
+          _draftShapeStart = norm;
+          _draftShapeEnd = norm;
+        });
+        return;
+      }
+
+      // 4. 其他情况（文字工具空白处点击、点击取消选中等）等待抬手确认
+      _gestureMode = _MarkupGestureMode.singlePending;
+      return;
+    }
+
+    // 第二指及以上落下：若当前处于面板收起拦截态则继续屏蔽，否则取消草稿并切入双指缩放平移
+    if (_gestureMode == _MarkupGestureMode.suppressedByPanel) {
+      return;
+    }
+
+    final hadDraft =
+        _draftPoints != null || _draftShapeStart != null || _draftShapeEnd != null;
+    final hadItemEdit = (_gestureMode == _MarkupGestureMode.itemDrag ||
+            _gestureMode == _MarkupGestureMode.itemResize) &&
+        _itemPreGestureSnapshot != null;
+
+    if (hadDraft || hadItemEdit) {
+      setState(() {
+        _draftPoints = null;
+        _draftShapeStart = null;
+        _draftShapeEnd = null;
+        if (hadItemEdit) {
+          _history.replaceCurrent(_itemPreGestureSnapshot!);
+        }
+        _clearItemGestureState();
+      });
+    } else {
+      _clearItemGestureState();
+    }
+
+    final needAnchor = _gestureMode != _MarkupGestureMode.pinchZoom ||
+        _pinchPointerA == null ||
+        _pinchPointerB == null;
+    _gestureMode = _MarkupGestureMode.pinchZoom;
+    if (needAnchor) {
+      _anchorPinchFromActivePointers(effectiveViewport);
+    }
+  }
+
+  void _handleMarkupPointerMove(
+    PointerMoveEvent event,
+    Size viewportSize,
+    Rect baseRect,
+    EditorViewportTransform effectiveViewport,
+  ) {
+    if (!_activePointers.containsKey(event.pointer)) return;
+    _activePointers[event.pointer] = event.localPosition;
+
+    switch (_gestureMode) {
+      case _MarkupGestureMode.idle:
+      case _MarkupGestureMode.suppressedByPanel:
+        return;
+      case _MarkupGestureMode.pinchZoom:
+        if (_pinchPointerA == null || _pinchPointerB == null) return;
+        final pA = _activePointers[_pinchPointerA!];
+        final pB = _activePointers[_pinchPointerB!];
+        if (pA == null || pB == null) return;
+        final currFocal = (pA + pB) / 2.0;
+        final currDist = math.max(1.0, (pA - pB).distance);
+        final nextViewport = EditorViewportTransform.fromPinch(
+          start: _pinchStartViewport,
+          startFocal: _pinchStartFocal,
+          currentFocal: currFocal,
+          scaleFactor: currDist / _pinchStartDist,
+          viewportSize: viewportSize,
+          contentSize: baseRect.size,
+          edgeMargin: _canvasEdgePad,
+        );
+        setState(() => _viewport = nextViewport);
+        return;
+      case _MarkupGestureMode.singlePending:
+        if (event.pointer == _singlePointerId && _singleDownPos != null) {
+          if ((event.localPosition - _singleDownPos!).distance > 8.0) {
+            _singleMoved = true;
+          }
+        }
+        return;
+      case _MarkupGestureMode.itemResize:
+        if (event.pointer != _singlePointerId ||
+            _selectedItemId == null ||
+            _itemResizeStartDist == null ||
+            _itemResizeStartScale == null) {
+          return;
+        }
+        final imageLocal = effectiveViewport.screenToImageLocal(
+          screenPoint: event.localPosition,
+          viewportSize: viewportSize,
+          baseRect: baseRect,
+        );
+        final imageSize = baseRect.size;
+        final next = _history.current.annotations.map((a) {
+          if (a is TextAnnotation && a.id == _selectedItemId) {
+            final c = Offset(
+              a.position.dx * imageSize.width,
+              a.position.dy * imageSize.height,
+            );
+            final factor = (imageLocal - c).distance / _itemResizeStartDist!;
+            return a.copyWith(scale: _itemResizeStartScale! * factor);
+          }
+          if (a is SignatureAnnotation && a.id == _selectedItemId) {
+            final c = Offset(
+              a.center.dx * imageSize.width,
+              a.center.dy * imageSize.height,
+            );
+            final factor = (imageLocal - c).distance / _itemResizeStartDist!;
+            return a.copyWith(scale: _itemResizeStartScale! * factor);
+          }
+          return a;
+        }).toList(growable: false);
+        _itemMutatedInGesture = true;
+        setState(() {
+          _history.replaceCurrent(_history.current.copyWith(annotations: next));
+        });
+        return;
+      case _MarkupGestureMode.itemDrag:
+        if (event.pointer != _singlePointerId ||
+            _selectedItemId == null ||
+            _itemDragStartNorm == null ||
+            _itemDragStartCenter == null) {
+          return;
+        }
+        if (_singleDownPos != null &&
+            (event.localPosition - _singleDownPos!).distance > 4.0) {
+          _singleMoved = true;
+        }
+        final norm = effectiveViewport.screenToNormalized(
+          screenPoint: event.localPosition,
+          viewportSize: viewportSize,
+          baseRect: baseRect,
+        );
+        final delta = norm - _itemDragStartNorm!;
+        final target = Offset(
+          (_itemDragStartCenter!.dx + delta.dx).clamp(0.05, 0.95),
+          (_itemDragStartCenter!.dy + delta.dy).clamp(0.05, 0.95),
+        );
+        final next = _history.current.annotations.map((a) {
+          if (a is TextAnnotation && a.id == _selectedItemId) {
+            return a.copyWith(position: target);
+          }
+          if (a is SignatureAnnotation && a.id == _selectedItemId) {
+            return a.copyWith(center: target);
+          }
+          return a;
+        }).toList(growable: false);
+        _itemMutatedInGesture = true;
+        setState(() {
+          _history.replaceCurrent(_history.current.copyWith(annotations: next));
+        });
+        return;
+      case _MarkupGestureMode.drawing:
+        if (event.pointer != _singlePointerId) return;
+        final norm = effectiveViewport.screenToNormalized(
+          screenPoint: event.localPosition,
+          viewportSize: viewportSize,
+          baseRect: baseRect,
+        );
+        if (_draftPoints != null) {
+          setState(() {
+            _draftPoints = [..._draftPoints!, norm];
+          });
+        } else if (_draftShapeStart != null) {
+          setState(() {
+            _draftShapeEnd = norm;
+          });
+        }
+        return;
+    }
+  }
+
+  void _handleMarkupPointerUpOrCancel(
+    int pointer,
+    Offset localPosition,
+    Size viewportSize,
+    Rect baseRect,
+    EditorViewportTransform effectiveViewport, {
+    required bool cancelled,
+  }) {
+    _activePointers.remove(pointer);
+
+    if (_gestureMode == _MarkupGestureMode.pinchZoom) {
+      if (pointer == _pinchPointerA || pointer == _pinchPointerB) {
+        _pinchPointerA = null;
+        _pinchPointerB = null;
+        if (_activePointers.length >= 2) {
+          _anchorPinchFromActivePointers(effectiveViewport);
+        }
+      }
+      if (_activePointers.isEmpty) {
+        if (_viewport.scale < 1.02) {
+          setState(() => _viewport = EditorViewportTransform.identity);
+        }
+        _gestureMode = _MarkupGestureMode.idle;
+      }
+      return;
+    }
+
+    if (_gestureMode == _MarkupGestureMode.suppressedByPanel) {
+      if (_activePointers.isEmpty) {
+        _gestureMode = _MarkupGestureMode.idle;
+      }
+      return;
+    }
+
+    if (pointer == _singlePointerId) {
+      switch (_gestureMode) {
+        case _MarkupGestureMode.drawing:
+          if (cancelled) {
+            setState(() {
+              _draftPoints = null;
+              _draftShapeStart = null;
+              _draftShapeEnd = null;
+            });
+          } else {
+            _commitActiveDraft();
+          }
+        case _MarkupGestureMode.itemDrag:
+        case _MarkupGestureMode.itemResize:
+          if (cancelled && _itemPreGestureSnapshot != null) {
+            setState(() {
+              _history.replaceCurrent(_itemPreGestureSnapshot!);
+            });
+          } else if (_itemMutatedInGesture && _itemPreGestureSnapshot != null) {
+            final after = _history.current;
+            _history.replaceCurrent(_itemPreGestureSnapshot!);
+            _history.push(after);
+          }
+          _clearItemGestureState();
+        case _MarkupGestureMode.singlePending:
+          if (!cancelled && !_singleMoved) {
+            final imageLocal = effectiveViewport.screenToImageLocal(
+              screenPoint: localPosition,
+              viewportSize: viewportSize,
+              baseRect: baseRect,
+            );
+            final hit = _hitTestOverlay(
+              imageLocal,
+              baseRect.size,
+              effectiveViewport.scale,
+            );
+            if (hit != null) {
+              setState(() => _selectedItemId = hit);
+            } else if (_selectedItemId != null) {
+              setState(() => _selectedItemId = null);
+            } else if (_tool == MarkupTool.text &&
+                (Offset.zero & baseRect.size).contains(imageLocal)) {
+              unawaited(_openTextDialog());
+            }
+          }
+        case _MarkupGestureMode.idle:
+        case _MarkupGestureMode.suppressedByPanel:
+        case _MarkupGestureMode.pinchZoom:
+          break;
+      }
+      _singlePointerId = null;
+      _singleDownPos = null;
+      _singleMoved = false;
+    }
+
+    if (_activePointers.isEmpty) {
+      _gestureMode = _MarkupGestureMode.idle;
+    }
+  }
+
+  void _commitActiveDraft() {
+    if (_draftPoints != null && _draftPoints!.isNotEmpty) {
+      final points = List<Offset>.unmodifiable(_draftPoints!);
+      EditorAnnotation? ann;
+      if (_tool == MarkupTool.brush) {
+        ann = BrushStrokeAnnotation(
+          points: points,
+          color: _activeColor,
+          strokeWidthRatio: _currentStrokeRatio,
+        );
+      } else if (_tool == MarkupTool.mosaic) {
+        ann = MosaicStrokeAnnotation(
+          points: points,
+          strokeWidthRatio: _currentStrokeRatio,
+        );
+      } else if (_tool == MarkupTool.eraser) {
+        ann = EraserStrokeAnnotation(
+          points: points,
+          strokeWidthRatio: _currentStrokeRatio,
+        );
+      }
+      setState(() {
+        if (ann != null) {
+          final next = List<EditorAnnotation>.from(_history.current.annotations)
+            ..add(ann);
+          _history.push(_history.current.copyWith(annotations: next));
+        }
+        _draftPoints = null;
+      });
+    } else if (_draftShapeStart != null && _draftShapeEnd != null) {
+      final dist = (_draftShapeEnd! - _draftShapeStart!).distance;
+      setState(() {
+        if (dist >= 0.015) {
+          final ann = ShapeAnnotation(
+            kind: _shapeKind,
+            start: _draftShapeStart!,
+            end: _draftShapeEnd!,
+            color: _activeColor,
+            strokeWidthRatio: _currentStrokeRatio,
+            filled: _shapeFilled,
+          );
+          final next = List<EditorAnnotation>.from(_history.current.annotations)
+            ..add(ann);
+          _history.push(_history.current.copyWith(annotations: next));
+        }
+        _draftShapeStart = null;
+        _draftShapeEnd = null;
+      });
+    }
+  }
+
+  Widget _buildMarkupCanvas(ui.Image img, Size viewportSize, Rect baseRect) {
     final snapshot = _history.current;
+    final effectiveViewport = _viewport.clamped(
+      viewportSize: viewportSize,
+      contentSize: baseRect.size,
+      edgeMargin: _canvasEdgePad,
+    );
+    final zoomMatrix = effectiveViewport.toMatrix4(viewportSize);
     final previewAnns = <EditorAnnotation>[
       ...snapshot.annotations,
       if (_draftPoints != null && _draftPoints!.isNotEmpty)
@@ -860,260 +1543,148 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
         ),
     ];
 
-    Offset toNorm(Offset local) => Offset(
-          (local.dx / size.width).clamp(0.0, 1.0),
-          (local.dy / size.height).clamp(0.0, 1.0),
-        );
-
-    String? hitTestOverlay(Offset local) {
-      for (var i = snapshot.annotations.length - 1; i >= 0; i--) {
-        final ann = snapshot.annotations[i];
-        if (ann is TextAnnotation) {
-          final box = computeTextBounds(ann, size).inflate(10);
-          if (box.contains(local)) return ann.id;
-        } else if (ann is SignatureAnnotation) {
-          final box = computeSignatureBounds(ann, size).inflate(10);
-          if (box.contains(local)) return ann.id;
-        }
-      }
-      return null;
-    }
-
-    bool hitResizeHandle(Offset local, String itemId) {
-      for (final ann in snapshot.annotations) {
-        if (ann is TextAnnotation && ann.id == itemId) {
-          final box = computeTextBounds(ann, size).inflate(5);
-          return (local - box.bottomRight).distance <= 22;
-        }
-        if (ann is SignatureAnnotation && ann.id == itemId) {
-          final box = computeSignatureBounds(ann, size).inflate(5);
-          return (local - box.bottomRight).distance <= 22;
-        }
-      }
-      return false;
-    }
-
-    return GestureDetector(
+    return Listener(
       behavior: HitTestBehavior.opaque,
-      onTapUp: (details) {
-        final hit = hitTestOverlay(details.localPosition);
-        if (hit != null) {
-          setState(() => _selectedItemId = hit);
-        } else if (_selectedItemId != null) {
-          setState(() => _selectedItemId = null);
-        } else if (_tool == MarkupTool.text) {
-          _openTextDialog();
-        }
-      },
-      onPanStart: (details) {
-        final local = details.localPosition;
-        final norm = toNorm(local);
-
-        // 优先命中选中对象的右下角缩放点
-        if (_selectedItemId != null && hitResizeHandle(local, _selectedItemId!)) {
-          final selected = _findSelectedItem();
-          if (selected is TextAnnotation) {
-            final centerPx = Offset(
-              selected.position.dx * size.width,
-              selected.position.dy * size.height,
-            );
-            _itemResizing = true;
-            _itemResizeStartDist = (local - centerPx).distance.clamp(12.0, 9999.0);
-            _itemResizeStartScale = selected.scale;
-            return;
-          }
-          if (selected is SignatureAnnotation) {
-            final centerPx = Offset(
-              selected.center.dx * size.width,
-              selected.center.dy * size.height,
-            );
-            _itemResizing = true;
-            _itemResizeStartDist = (local - centerPx).distance.clamp(12.0, 9999.0);
-            _itemResizeStartScale = selected.scale;
-            return;
-          }
-        }
-
-        // 命中文字/签名对象进入拖动模式
-        final hitId = hitTestOverlay(local);
-        if (hitId != null &&
-            (_tool == MarkupTool.text ||
-                _tool == MarkupTool.signature ||
-                hitId == _selectedItemId)) {
-          setState(() => _selectedItemId = hitId);
-          final selected = _findSelectedItem();
-          _itemResizing = false;
-          _itemDragStartNorm = norm;
-          if (selected is TextAnnotation) {
-            _itemDragStartCenter = selected.position;
-          } else if (selected is SignatureAnnotation) {
-            _itemDragStartCenter = selected.center;
-          }
-          return;
-        }
-
-        // 否则按当前标记工具落笔绘制，并收起参数浮板扩大视野
-        if (_tool == MarkupTool.brush ||
-            _tool == MarkupTool.mosaic ||
-            _tool == MarkupTool.eraser) {
-          setState(() {
-            _selectedItemId = null;
-            _paramsPanelVisible = false;
-            _draftPoints = [norm];
-          });
-        } else if (_tool == MarkupTool.shape) {
-          setState(() {
-            _selectedItemId = null;
-            _paramsPanelVisible = false;
-            _draftShapeStart = norm;
-            _draftShapeEnd = norm;
-          });
-        }
-      },
-      onPanUpdate: (details) {
-        final local = details.localPosition;
-        final norm = toNorm(local);
-
-        if (_itemResizing &&
-            _selectedItemId != null &&
-            _itemResizeStartDist != null &&
-            _itemResizeStartScale != null) {
-          final next = _history.current.annotations.map((a) {
-            if (a is TextAnnotation && a.id == _selectedItemId) {
-              final c = Offset(
-                a.position.dx * size.width,
-                a.position.dy * size.height,
-              );
-              final factor = (local - c).distance / _itemResizeStartDist!;
-              return a.copyWith(scale: _itemResizeStartScale! * factor);
-            }
-            if (a is SignatureAnnotation && a.id == _selectedItemId) {
-              final c = Offset(
-                a.center.dx * size.width,
-                a.center.dy * size.height,
-              );
-              final factor = (local - c).distance / _itemResizeStartDist!;
-              return a.copyWith(scale: _itemResizeStartScale! * factor);
-            }
-            return a;
-          }).toList(growable: false);
-          setState(() {
-            _history.replaceCurrent(_history.current.copyWith(annotations: next));
-          });
-          return;
-        }
-
-        if (_itemDragStartNorm != null &&
-            _itemDragStartCenter != null &&
-            _selectedItemId != null) {
-          final delta = norm - _itemDragStartNorm!;
-          final target = Offset(
-            (_itemDragStartCenter!.dx + delta.dx).clamp(0.05, 0.95),
-            (_itemDragStartCenter!.dy + delta.dy).clamp(0.05, 0.95),
-          );
-          final next = _history.current.annotations.map((a) {
-            if (a is TextAnnotation && a.id == _selectedItemId) {
-              return a.copyWith(position: target);
-            }
-            if (a is SignatureAnnotation && a.id == _selectedItemId) {
-              return a.copyWith(center: target);
-            }
-            return a;
-          }).toList(growable: false);
-          setState(() {
-            _history.replaceCurrent(_history.current.copyWith(annotations: next));
-          });
-          return;
-        }
-
-        if (_draftPoints != null) {
-          setState(() {
-            _draftPoints = [..._draftPoints!, norm];
-          });
-        } else if (_draftShapeStart != null) {
-          setState(() {
-            _draftShapeEnd = norm;
-          });
-        }
-      },
-      onPanEnd: (_) {
-        if (_itemResizing || _itemDragStartNorm != null) {
-          _itemResizing = false;
-          _itemDragStartNorm = null;
-          _itemDragStartCenter = null;
-          _itemResizeStartDist = null;
-          _itemResizeStartScale = null;
-          return;
-        }
-
-        if (_draftPoints != null && _draftPoints!.isNotEmpty) {
-          final points = List<Offset>.unmodifiable(_draftPoints!);
-          EditorAnnotation? ann;
-          if (_tool == MarkupTool.brush) {
-            ann = BrushStrokeAnnotation(
-              points: points,
-              color: _activeColor,
-              strokeWidthRatio: _currentStrokeRatio,
-            );
-          } else if (_tool == MarkupTool.mosaic) {
-            ann = MosaicStrokeAnnotation(
-              points: points,
-              strokeWidthRatio: _currentStrokeRatio,
-            );
-          } else if (_tool == MarkupTool.eraser) {
-            ann = EraserStrokeAnnotation(
-              points: points,
-              strokeWidthRatio: _currentStrokeRatio,
-            );
-          }
-          setState(() {
-            if (ann != null) {
-              final next =
-                  List<EditorAnnotation>.from(_history.current.annotations)
-                    ..add(ann);
-              _history.push(_history.current.copyWith(annotations: next));
-            }
-            _draftPoints = null;
-          });
-        } else if (_draftShapeStart != null && _draftShapeEnd != null) {
-          final dist = (_draftShapeEnd! - _draftShapeStart!).distance;
-          setState(() {
-            if (dist >= 0.015) {
-              final ann = ShapeAnnotation(
-                kind: _shapeKind,
-                start: _draftShapeStart!,
-                end: _draftShapeEnd!,
-                color: _activeColor,
-                strokeWidthRatio: _currentStrokeRatio,
-                filled: _shapeFilled,
-              );
-              final next =
-                  List<EditorAnnotation>.from(_history.current.annotations)
-                    ..add(ann);
-              _history.push(_history.current.copyWith(annotations: next));
-            }
-            _draftShapeStart = null;
-            _draftShapeEnd = null;
-          });
-        }
-      },
-      child: CustomPaint(
-        size: size,
-        painter: _MarkupCanvasPainter(
-          image: img,
-          mosaicImage: _mosaicImage,
-          transform: snapshot.transform,
-          annotations: previewAnns,
-          selectedItemId: _selectedItemId,
+      onPointerDown: (e) => _handleMarkupPointerDown(
+        e,
+        viewportSize,
+        baseRect,
+        effectiveViewport,
+      ),
+      onPointerMove: (e) => _handleMarkupPointerMove(
+        e,
+        viewportSize,
+        baseRect,
+        effectiveViewport,
+      ),
+      onPointerUp: (e) => _handleMarkupPointerUpOrCancel(
+        e.pointer,
+        e.localPosition,
+        viewportSize,
+        baseRect,
+        effectiveViewport,
+        cancelled: false,
+      ),
+      onPointerCancel: (e) => _handleMarkupPointerUpOrCancel(
+        e.pointer,
+        e.localPosition,
+        viewportSize,
+        baseRect,
+        effectiveViewport,
+        cancelled: true,
+      ),
+      child: SizedBox(
+        width: viewportSize.width,
+        height: viewportSize.height,
+        child: Transform(
+          transform: zoomMatrix,
+          child: Stack(
+            children: [
+              Positioned.fromRect(
+                rect: baseRect,
+                child: CustomPaint(
+                  key: const ValueKey('editor_canvas_surface'),
+                  size: baseRect.size,
+                  painter: _MarkupCanvasPainter(
+                    image: img,
+                    mosaicImage: _mosaicImage,
+                    transform: snapshot.transform,
+                    annotations: previewAnns,
+                    selectedItemId: _selectedItemId,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildBottomControls(
+  Widget _buildFloatingPanel(
     BuildContext context,
     StarfolioGlassTheme g,
     List<SavedSignatureTemplate> savedSignatures, {
+    required bool compact,
+  }) {
+    final panelBg =
+        g.isDark ? const Color(0xF2151A2A) : Colors.white.withValues(alpha: 0.96);
+    final borderColor =
+        g.isDark ? const Color(0x2EFFFFFF) : const Color(0x14000000);
+
+    if (_mode == EditorPrimaryMode.crop) {
+      return Container(
+        key: const ValueKey('editor_floating_panel'),
+        padding: EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: compact ? 6 : 8,
+        ),
+        decoration: BoxDecoration(
+          color: panelBg,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: borderColor),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: g.isDark ? 0.38 : 0.08),
+              blurRadius: 18,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var i = 0; i < CropAspectPreset.values.length; i++) ...[
+                if (i > 0) const SizedBox(width: 6),
+                ChoiceChip(
+                  label: Text(CropAspectPreset.values[i].label),
+                  visualDensity: VisualDensity.compact,
+                  selected: _history.current.transform.aspectPreset ==
+                      CropAspectPreset.values[i],
+                  onSelected: (_) =>
+                      _selectAspectPreset(CropAspectPreset.values[i]),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      key: const ValueKey('editor_floating_panel'),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        compact ? 8 : 12,
+        16,
+        compact ? 8 : 12,
+      ),
+      decoration: BoxDecoration(
+        color: panelBg,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: borderColor),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: g.isDark ? 0.38 : 0.08),
+            blurRadius: 20,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: _buildToolParamsContent(
+        context,
+        g,
+        savedSignatures,
+        compact: compact,
+      ),
+    );
+  }
+
+  Widget _buildFixedBottomDock(
+    BuildContext context,
+    StarfolioGlassTheme g, {
     required bool compact,
   }) {
     final scheme = Theme.of(context).colorScheme;
@@ -1121,211 +1692,196 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
         g.isDark ? const Color(0xF0151A2A) : Colors.white.withValues(alpha: 0.96);
     final borderColor =
         g.isDark ? const Color(0x2EFFFFFF) : const Color(0x12000000);
+    final toolbarHeight = compact ? 54.0 : 60.0;
+    final modeBarHeight = compact ? 38.0 : 44.0;
+    final totalDockHeight = toolbarHeight + modeBarHeight + 12.0;
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (_mode == EditorPrimaryMode.crop)
+    return SizedBox(
+      key: const ValueKey('editor_bottom_dock'),
+      height: totalDockHeight,
+      child: Column(
+        children: [
+          const SizedBox(height: 4),
+          // 中层固定高度工具条：裁切态与标记态保持完全一致的容器尺寸
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
-            child: Container(
-              padding: EdgeInsets.symmetric(
-                horizontal: 10,
-                vertical: compact ? 6 : 10,
-              ),
-              decoration: BoxDecoration(
-                color: panelBg,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: borderColor),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: g.isDark ? 0.35 : 0.06),
-                    blurRadius: 16,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        for (final preset in CropAspectPreset.values) ...[
-                          ChoiceChip(
-                            label: Text(preset.label),
-                            visualDensity: VisualDensity.compact,
-                            selected:
-                                _history.current.transform.aspectPreset == preset,
-                            onSelected: (_) => _selectAspectPreset(preset),
-                          ),
-                          const SizedBox(width: 6),
-                        ],
-                      ],
-                    ),
-                  ),
-                  SizedBox(height: compact ? 4 : 8),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceAround,
-                    children: [
-                      _CompactToolAction(
-                        icon: Icons.rotate_left_rounded,
-                        label: '左旋90°',
-                        onTap: () => _rotateBy(-1),
-                      ),
-                      _CompactToolAction(
-                        icon: Icons.rotate_right_rounded,
-                        label: '右旋90°',
-                        onTap: () => _rotateBy(1),
-                      ),
-                      _CompactToolAction(
-                        icon: Icons.flip_rounded,
-                        label: '镜像',
-                        onTap: _toggleFlipHorizontal,
-                      ),
-                      _CompactToolAction(
-                        icon: Icons.restart_alt_rounded,
-                        label: '重置裁切',
-                        onTap: _resetCrop,
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          )
-        else ...[
-          if (_paramsPanelVisible)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 420),
+                constraints: const BoxConstraints(maxWidth: 480),
                 child: Container(
-                  padding: EdgeInsets.fromLTRB(
-                    16,
-                    compact ? 8 : 12,
-                    16,
-                    compact ? 8 : 12,
-                  ),
+                  height: toolbarHeight,
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
                   decoration: BoxDecoration(
                     color: panelBg,
-                    borderRadius: BorderRadius.circular(22),
+                    borderRadius: BorderRadius.circular(20),
                     border: Border.all(color: borderColor),
                     boxShadow: [
                       BoxShadow(
-                        color:
-                            Colors.black.withValues(alpha: g.isDark ? 0.35 : 0.08),
-                        blurRadius: 20,
-                        offset: const Offset(0, 6),
+                        color: Colors.black
+                            .withValues(alpha: g.isDark ? 0.28 : 0.05),
+                        blurRadius: 12,
+                        offset: const Offset(0, 3),
                       ),
                     ],
                   ),
-                  child: _buildToolParamsContent(
-                    context,
-                    g,
-                    savedSignatures,
-                    compact: compact,
-                  ),
-                ),
-              ),
-            ),
-          // 6 项标记工具胶囊栏（严格不含贴纸）
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 480),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-                decoration: BoxDecoration(
-                  color: panelBg,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: borderColor),
-                  boxShadow: [
-                    BoxShadow(
-                      color:
-                          Colors.black.withValues(alpha: g.isDark ? 0.28 : 0.05),
-                      blurRadius: 12,
-                      offset: const Offset(0, 3),
-                    ),
-                  ],
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceAround,
-                  children: [
-                    _MarkupToolButton(
-                      icon: Icons.edit_rounded,
-                      label: '画笔',
-                      selected: _tool == MarkupTool.brush,
-                      onTap: () => _selectMarkupTool(MarkupTool.brush),
-                    ),
-                    _MarkupToolButton(
-                      icon: Icons.grid_on_rounded,
-                      label: '马赛克',
-                      selected: _tool == MarkupTool.mosaic,
-                      onTap: () => _selectMarkupTool(MarkupTool.mosaic),
-                    ),
-                    _MarkupToolButton(
-                      icon: Icons.cleaning_services_outlined,
-                      label: '橡皮',
-                      selected: _tool == MarkupTool.eraser,
-                      onTap: () => _selectMarkupTool(MarkupTool.eraser),
-                    ),
-                    _MarkupToolButton(
-                      icon: Icons.category_outlined,
-                      label: '图形',
-                      selected: _tool == MarkupTool.shape,
-                      onTap: () => _selectMarkupTool(MarkupTool.shape),
-                    ),
-                    _MarkupToolButton(
-                      icon: Icons.title_rounded,
-                      label: '文字',
-                      selected: _tool == MarkupTool.text,
-                      onTap: () => _selectMarkupTool(MarkupTool.text),
-                    ),
-                    _MarkupToolButton(
-                      icon: Icons.draw_rounded,
-                      label: '签名',
-                      selected: _tool == MarkupTool.signature,
-                      onTap: () => _selectMarkupTool(MarkupTool.signature),
-                    ),
-                  ],
+                  child: _mode == EditorPrimaryMode.crop
+                      ? Row(
+                          children: [
+                            Expanded(
+                              child: _MarkupToolButton(
+                                icon: Icons.aspect_ratio_rounded,
+                                label: '比例',
+                                selected: _paramsPanelVisible,
+                                compact: compact,
+                                onTap: () => setState(
+                                  () => _paramsPanelVisible = !_paramsPanelVisible,
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: _MarkupToolButton(
+                                icon: Icons.rotate_left_rounded,
+                                label: '左旋90°',
+                                selected: false,
+                                compact: compact,
+                                onTap: () => _rotateBy(-1),
+                              ),
+                            ),
+                            Expanded(
+                              child: _MarkupToolButton(
+                                icon: Icons.rotate_right_rounded,
+                                label: '右旋90°',
+                                selected: false,
+                                compact: compact,
+                                onTap: () => _rotateBy(1),
+                              ),
+                            ),
+                            Expanded(
+                              child: _MarkupToolButton(
+                                icon: Icons.flip_rounded,
+                                label: '镜像',
+                                selected:
+                                    _history.current.transform.flipHorizontal,
+                                compact: compact,
+                                onTap: _toggleFlipHorizontal,
+                              ),
+                            ),
+                            Expanded(
+                              child: _MarkupToolButton(
+                                icon: Icons.restart_alt_rounded,
+                                label: '重置',
+                                selected: false,
+                                compact: compact,
+                                onTap: _resetCrop,
+                              ),
+                            ),
+                          ],
+                        )
+                      : Row(
+                          children: [
+                            Expanded(
+                              child: _MarkupToolButton(
+                                icon: Icons.edit_rounded,
+                                label: '画笔',
+                                selected: _tool == MarkupTool.brush,
+                                compact: compact,
+                                onTap: () => _selectMarkupTool(MarkupTool.brush),
+                              ),
+                            ),
+                            Expanded(
+                              child: _MarkupToolButton(
+                                icon: Icons.grid_on_rounded,
+                                label: '马赛克',
+                                selected: _tool == MarkupTool.mosaic,
+                                compact: compact,
+                                onTap: () => _selectMarkupTool(MarkupTool.mosaic),
+                              ),
+                            ),
+                            Expanded(
+                              child: _MarkupToolButton(
+                                icon: Icons.cleaning_services_outlined,
+                                label: '橡皮',
+                                selected: _tool == MarkupTool.eraser,
+                                compact: compact,
+                                onTap: () => _selectMarkupTool(MarkupTool.eraser),
+                              ),
+                            ),
+                            Expanded(
+                              child: _MarkupToolButton(
+                                icon: Icons.category_outlined,
+                                label: '图形',
+                                selected: _tool == MarkupTool.shape,
+                                compact: compact,
+                                onTap: () => _selectMarkupTool(MarkupTool.shape),
+                              ),
+                            ),
+                            Expanded(
+                              child: _MarkupToolButton(
+                                icon: Icons.title_rounded,
+                                label: '文字',
+                                selected: _tool == MarkupTool.text,
+                                compact: compact,
+                                onTap: () => _selectMarkupTool(MarkupTool.text),
+                              ),
+                            ),
+                            Expanded(
+                              child: _MarkupToolButton(
+                                icon: Icons.draw_rounded,
+                                label: '签名',
+                                selected: _tool == MarkupTool.signature,
+                                compact: compact,
+                                onTap: () =>
+                                    _selectMarkupTool(MarkupTool.signature),
+                              ),
+                            ),
+                          ],
+                        ),
                 ),
               ),
             ),
           ),
+          const SizedBox(height: 4),
+          // 底层固定高度主模式切换：裁切 | 标记
+          SizedBox(
+            height: modeBarHeight,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                _PrimaryModePill(
+                  icon: Icons.crop_rotate_rounded,
+                  label: '裁切',
+                  selected: _mode == EditorPrimaryMode.crop,
+                  accent: scheme.primary,
+                  onTap: () {
+                    if (_mode == EditorPrimaryMode.crop) return;
+                    setState(() {
+                      _mode = EditorPrimaryMode.crop;
+                      _selectedItemId = null;
+                      _paramsPanelVisible = true;
+                      _resetZoomState();
+                    });
+                  },
+                ),
+                const SizedBox(width: 14),
+                _PrimaryModePill(
+                  icon: Icons.gesture_rounded,
+                  label: '标记',
+                  selected: _mode == EditorPrimaryMode.markup,
+                  accent: scheme.primary,
+                  onTap: () {
+                    if (_mode == EditorPrimaryMode.markup) return;
+                    setState(() {
+                      _mode = EditorPrimaryMode.markup;
+                      _paramsPanelVisible = true;
+                    });
+                  },
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 4),
         ],
-        // 底层主模式切换：裁切 | 标记
-        Padding(
-          padding: EdgeInsets.only(bottom: compact ? 4 : 8, top: 2),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              _PrimaryModePill(
-                icon: Icons.crop_rotate_rounded,
-                label: '裁切',
-                selected: _mode == EditorPrimaryMode.crop,
-                accent: scheme.primary,
-                onTap: () => setState(() {
-                  _mode = EditorPrimaryMode.crop;
-                  _selectedItemId = null;
-                }),
-              ),
-              const SizedBox(width: 14),
-              _PrimaryModePill(
-                icon: Icons.gesture_rounded,
-                label: '标记',
-                selected: _mode == EditorPrimaryMode.markup,
-                accent: scheme.primary,
-                onTap: () => setState(() {
-                  _mode = EditorPrimaryMode.markup;
-                  _paramsPanelVisible = true;
-                }),
-              ),
-            ],
-          ),
-        ),
-      ],
+      ),
     );
   }
 
@@ -1436,7 +1992,7 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
             ),
           ],
           const SizedBox(height: 8),
-          _buildColorGrid(compact: compact),
+          _buildColorGrid(context, g, compact: compact),
         ],
       );
     }
@@ -1505,7 +2061,7 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
           ),
           const SizedBox(height: 6),
         ],
-        // 复刻图 1 的宽圆角粗细滑杆
+        // 宽圆角粗细滑杆
         SliderTheme(
           data: SliderTheme.of(context).copyWith(
             trackHeight: compact ? 12 : 16,
@@ -1522,75 +2078,128 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
             onChanged: _applyStrokeSlider,
           ),
         ),
-        SizedBox(height: compact ? 2 : 6),
-        _buildColorGrid(compact: compact),
+        SizedBox(height: compact ? 4 : 8),
+        _buildColorGrid(context, g, compact: compact),
       ],
     );
   }
 
-  Widget _buildColorGrid({required bool compact}) {
+  Widget _buildColorGrid(
+    BuildContext context,
+    StarfolioGlassTheme g, {
+    required bool compact,
+  }) {
     final swatchSize = compact ? 26.0 : 30.0;
-    final items = <Widget>[
-      for (final c in _presetColors)
-        GestureDetector(
-          onTap: () => _applyColor(c),
-          child: Container(
-            width: swatchSize,
-            height: swatchSize,
-            decoration: BoxDecoration(
-              color: c,
-              shape: BoxShape.circle,
-              border: Border.all(
-                color: c == const Color(0xFFFFFFFF)
-                    ? const Color(0x33000000)
-                    : Colors.transparent,
-              ),
-              boxShadow: _activeColor.toARGB32() == c.toARGB32()
-                  ? [
-                      const BoxShadow(
-                        color: Colors.white,
-                        spreadRadius: 2,
-                      ),
-                      BoxShadow(
-                        color: c == const Color(0xFFFFFFFF)
-                            ? const Color(0xFF3B82F6)
-                            : c,
-                        spreadRadius: 4,
-                      ),
-                    ]
-                  : null,
-            ),
+    final scheme = Theme.of(context).colorScheme;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var row = 0; row < 2; row++) ...[
+          if (row > 0) SizedBox(height: compact ? 8 : 10),
+          Row(
+            children: [
+              for (var col = 0; col < 5; col++)
+                Expanded(
+                  child: Center(
+                    child: _buildColorSwatch(
+                      index: row * 5 + col,
+                      color: _presetColors[row * 5 + col],
+                      size: swatchSize,
+                      isDark: g.isDark,
+                      accent: scheme.primary,
+                    ),
+                  ),
+                ),
+            ],
           ),
-        ),
-      // 彩虹色盘按钮
-      GestureDetector(
-        onTap: _openCustomColorDialog,
-        child: Container(
-          width: swatchSize,
-          height: swatchSize,
-          decoration: const BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: SweepGradient(
-              colors: [
-                Color(0xFFFF0000),
-                Color(0xFFFFFF00),
-                Color(0xFF00FF00),
-                Color(0xFF00FFFF),
-                Color(0xFF0000FF),
-                Color(0xFFFF00FF),
-                Color(0xFFFF0000),
-              ],
-            ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildColorSwatch({
+    required int index,
+    required Color color,
+    required double size,
+    required bool isDark,
+    required Color accent,
+  }) {
+    final selected = _activeColor.toARGB32() == color.toARGB32();
+    final isLightSwatch = color.computeLuminance() > 0.52;
+    final checkColor = isLightSwatch ? const Color(0xFF111827) : Colors.white;
+    final outerDiameter = size + 8.0;
+
+    final Color outerRingColor;
+    if (color.toARGB32() == 0xFFFFFFFF) {
+      outerRingColor = accent;
+    } else if (color.toARGB32() == 0xFF111827 && isDark) {
+      outerRingColor = Colors.white;
+    } else {
+      outerRingColor = color;
+    }
+    final innerGapColor = isDark ? const Color(0xFF0F172A) : Colors.white;
+    final subtleBorder = isLightSwatch
+        ? const Color(0x33000000)
+        : (isDark ? const Color(0x38FFFFFF) : const Color(0x14000000));
+
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: GestureDetector(
+        key: ValueKey('editor_color_swatch_$index'),
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _applyColor(color),
+        child: SizedBox(
+          width: outerDiameter,
+          height: outerDiameter,
+          child: Center(
+            child: selected
+                ? Container(
+                    width: outerDiameter,
+                    height: outerDiameter,
+                    padding: const EdgeInsets.all(2.2),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: innerGapColor,
+                      border: Border.all(
+                        color: outerRingColor,
+                        width: 2.2,
+                      ),
+                    ),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: color,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: subtleBorder,
+                          width: 0.8,
+                        ),
+                      ),
+                      child: Center(
+                        child: Icon(
+                          Icons.check_rounded,
+                          size: size * 0.56,
+                          color: checkColor,
+                        ),
+                      ),
+                    ),
+                  )
+                : Container(
+                    width: size,
+                    height: size,
+                    decoration: BoxDecoration(
+                      color: color,
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: subtleBorder,
+                        width: 1.0,
+                      ),
+                    ),
+                  ),
           ),
         ),
       ),
-    ];
-
-    return Wrap(
-      alignment: WrapAlignment.spaceBetween,
-      runSpacing: compact ? 8 : 10,
-      spacing: 12,
-      children: items,
     );
   }
 }
@@ -1722,12 +2331,14 @@ class _MarkupToolButton extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onTap,
+    this.compact = false,
   });
 
   final IconData icon;
   final String label;
   final bool selected;
   final VoidCallback onTap;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -1736,7 +2347,11 @@ class _MarkupToolButton extends StatelessWidget {
       borderRadius: BorderRadius.circular(14),
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        height: double.infinity,
+        padding: EdgeInsets.symmetric(
+          horizontal: 4,
+          vertical: compact ? 3 : 5,
+        ),
         decoration: BoxDecoration(
           color: selected
               ? scheme.primary.withValues(alpha: 0.14)
@@ -1744,56 +2359,25 @@ class _MarkupToolButton extends StatelessWidget {
           borderRadius: BorderRadius.circular(14),
         ),
         child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
               icon,
-              size: 20,
+              size: compact ? 18 : 20,
               color: selected ? scheme.primary : scheme.onSurfaceVariant,
             ),
             const SizedBox(height: 2),
             Text(
               label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 10,
+                height: 1.15,
                 fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                 color: selected ? scheme.primary : scheme.onSurfaceVariant,
               ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _CompactToolAction extends StatelessWidget {
-  const _CompactToolAction({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 20, color: scheme.onSurface),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: TextStyle(fontSize: 10.5, color: scheme.onSurfaceVariant),
             ),
           ],
         ),
@@ -2126,88 +2710,4 @@ class _SignatureThumbPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _SignatureThumbPainter oldDelegate) =>
       oldDelegate.strokes != strokes || oldDelegate.color != color;
-}
-
-class _CustomColorDialog extends StatefulWidget {
-  const _CustomColorDialog({required this.initialColor});
-
-  final Color initialColor;
-
-  @override
-  State<_CustomColorDialog> createState() => _CustomColorDialogState();
-}
-
-class _CustomColorDialogState extends State<_CustomColorDialog> {
-  late HSVColor _hsv = HSVColor.fromColor(widget.initialColor);
-
-  @override
-  Widget build(BuildContext context) {
-    final color = _hsv.toColor();
-    return AlertDialog(
-      title: const Text('自定义颜色'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            height: 44,
-            decoration: BoxDecoration(
-              color: color,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: Theme.of(context).colorScheme.outline,
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              const SizedBox(width: 36, child: Text('色相')),
-              Expanded(
-                child: Slider(
-                  value: _hsv.hue,
-                  max: 360,
-                  onChanged: (v) =>
-                      setState(() => _hsv = _hsv.withHue(v)),
-                ),
-              ),
-            ],
-          ),
-          Row(
-            children: [
-              const SizedBox(width: 36, child: Text('饱和')),
-              Expanded(
-                child: Slider(
-                  value: _hsv.saturation,
-                  onChanged: (v) =>
-                      setState(() => _hsv = _hsv.withSaturation(v)),
-                ),
-              ),
-            ],
-          ),
-          Row(
-            children: [
-              const SizedBox(width: 36, child: Text('明度')),
-              Expanded(
-                child: Slider(
-                  value: _hsv.value,
-                  onChanged: (v) =>
-                      setState(() => _hsv = _hsv.withValue(v)),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(color),
-          child: const Text('应用'),
-        ),
-      ],
-    );
-  }
 }

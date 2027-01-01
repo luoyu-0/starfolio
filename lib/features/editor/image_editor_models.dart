@@ -451,6 +451,119 @@ class EditorDocumentSnapshot {
   }
 }
 
+/// 标记画布视口缩放与平移变换（基于视口中心缩放 + 视口像素偏移）。
+@immutable
+class EditorViewportTransform {
+  const EditorViewportTransform({
+    this.scale = 1.0,
+    this.offset = Offset.zero,
+  });
+
+  static const double minScale = 1.0;
+  static const double maxScale = 4.0;
+  static const EditorViewportTransform identity = EditorViewportTransform();
+
+  final double scale;
+  final Offset offset;
+
+  bool get isZoomed => scale > 1.001;
+
+  /// 将缩放比例与平移偏移量限制在视口可用范围内，防止图片移出可视区。
+  EditorViewportTransform clamped({
+    required Size viewportSize,
+    required Size contentSize,
+    double edgeMargin = 12.0,
+  }) {
+    final s = scale.clamp(minScale, maxScale);
+    if (s <= 1.001) {
+      return identity;
+    }
+    final availW = math.max(0.0, viewportSize.width - edgeMargin * 2);
+    final availH = math.max(0.0, viewportSize.height - edgeMargin * 2);
+    final maxDx = math.max(0.0, (contentSize.width * s - availW) / 2.0);
+    final maxDy = math.max(0.0, (contentSize.height * s - availH) / 2.0);
+    return EditorViewportTransform(
+      scale: s,
+      offset: Offset(
+        offset.dx.clamp(-maxDx, maxDx),
+        offset.dy.clamp(-maxDy, maxDy),
+      ),
+    );
+  }
+
+  /// 生成作用于视口坐标系的列主序 4x4 变换矩阵。
+  Matrix4 toMatrix4(Size viewportSize) {
+    final cx = viewportSize.width / 2.0;
+    final cy = viewportSize.height / 2.0;
+    final tx = cx + offset.dx - cx * scale;
+    final ty = cy + offset.dy - cy * scale;
+    return Matrix4(
+      scale, 0, 0, 0,
+      0, scale, 0, 0,
+      0, 0, 1, 0,
+      tx, ty, 0, 1,
+    );
+  }
+
+  /// 将视口触摸坐标通过逆变换映射回未缩放图片局部坐标（相对 [baseRect.topLeft]）。
+  Offset screenToImageLocal({
+    required Offset screenPoint,
+    required Size viewportSize,
+    required Rect baseRect,
+  }) {
+    final cx = viewportSize.width / 2.0;
+    final cy = viewportSize.height / 2.0;
+    final safeScale = scale.clamp(minScale, maxScale);
+    final contentX = cx + (screenPoint.dx - cx - offset.dx) / safeScale;
+    final contentY = cy + (screenPoint.dy - cy - offset.dy) / safeScale;
+    return Offset(contentX - baseRect.left, contentY - baseRect.top);
+  }
+
+  /// 将视口触摸坐标精准映射回图片归一化 0..1 坐标。
+  Offset screenToNormalized({
+    required Offset screenPoint,
+    required Size viewportSize,
+    required Rect baseRect,
+  }) {
+    final local = screenToImageLocal(
+      screenPoint: screenPoint,
+      viewportSize: viewportSize,
+      baseRect: baseRect,
+    );
+    final safeW = baseRect.width > 0 ? baseRect.width : 1.0;
+    final safeH = baseRect.height > 0 ? baseRect.height : 1.0;
+    return Offset(
+      (local.dx / safeW).clamp(0.0, 1.0),
+      (local.dy / safeH).clamp(0.0, 1.0),
+    );
+  }
+
+  /// 基于双指手势起始锚点计算新的缩放与平移状态，保持双指焦点下的内容不漂移。
+  static EditorViewportTransform fromPinch({
+    required EditorViewportTransform start,
+    required Offset startFocal,
+    required Offset currentFocal,
+    required double scaleFactor,
+    required Size viewportSize,
+    required Size contentSize,
+    double edgeMargin = 12.0,
+  }) {
+    final nextScale = (start.scale * scaleFactor).clamp(minScale, maxScale);
+    final center = Offset(viewportSize.width / 2.0, viewportSize.height / 2.0);
+    final effectiveRatio = nextScale / start.scale;
+    final rawOffset = (currentFocal - center) -
+        (startFocal - center - start.offset) * effectiveRatio;
+    return EditorViewportTransform(
+      scale: nextScale,
+      offset: rawOffset,
+    ).clamped(
+      viewportSize: viewportSize,
+      contentSize: contentSize,
+      edgeMargin: edgeMargin,
+    );
+  }
+}
+
 /// 编辑历史栈控制器（支持撤销 / 重做 / 重置）。
 class EditorHistoryController {
   EditorHistoryController({
