@@ -43,6 +43,177 @@ class PhysicalOrganizerService {
   final NativeFileOpsService _nativeOps;
   static const _uuid = Uuid();
 
+  /// 清洗目标相对文件夹路径（统一 `/`、剔除空段及 `.`/`..`）。
+  static String sanitizeTargetRelativeFolder(String raw) {
+    final normalized = raw.trim().replaceAll('\\', '/');
+    if (normalized.isEmpty) return '';
+    final segments = normalized
+        .split('/')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty && s != '.' && s != '..')
+        .toList(growable: false);
+    return segments.join('/');
+  }
+
+  /// 物理移动单张照片至用户指定的相对相册文件夹（保持原文件名并记录 `move_ledger`）。
+  Future<PhysicalOrganizeSummary> movePhotoToFolder({
+    required PhotoWithClassification photo,
+    required String targetRelativeFolder,
+  }) async {
+    final batchId = _uuid.v4();
+    if (photo.isVideo) {
+      return PhysicalOrganizeSummary(
+        batchId: batchId,
+        succeeded: 0,
+        skippedCamera: 0,
+        failed: 1,
+        errors: ['${photo.displayName}：视频请使用专属视频移动入口'],
+      );
+    }
+
+    final hasAccess = await _nativeOps.hasAllFilesAccess();
+    if (!hasAccess) {
+      return PhysicalOrganizeSummary(
+        batchId: batchId,
+        succeeded: 0,
+        skippedCamera: 0,
+        failed: 1,
+        needsAllFilesPermission: true,
+        errors: const ['未授予「所有文件访问权限」，请先授权后再移动'],
+      );
+    }
+
+    final cleanedTarget = sanitizeTargetRelativeFolder(targetRelativeFolder);
+    if (cleanedTarget.isEmpty ||
+        MediaPathGuard.isAppOrCacheResourcePath(cleanedTarget, cleanedTarget)) {
+      return PhysicalOrganizeSummary(
+        batchId: batchId,
+        succeeded: 0,
+        skippedCamera: 0,
+        failed: 1,
+        errors: const ['目标文件夹无效或不允许移入应用缓存目录'],
+      );
+    }
+
+    var srcPath = photo.contentUri;
+    if (srcPath.isEmpty || !File(srcPath).existsSync()) {
+      final asset = await AssetEntity.fromId(photo.mediaStoreId);
+      final file = await asset?.file;
+      srcPath = file?.path ?? '';
+    }
+    if (srcPath.isEmpty || !File(srcPath).existsSync()) {
+      return PhysicalOrganizeSummary(
+        batchId: batchId,
+        succeeded: 0,
+        skippedCamera: 0,
+        failed: 1,
+        errors: ['${photo.displayName}：原文件不存在'],
+      );
+    }
+
+    final storageRoot = await _nativeOps.getExternalStorageRoot();
+    final relSrcForGuard = _toRelativePathWithFile(srcPath, storageRoot);
+    if (MediaPathGuard.isAppOrCacheResourcePath(
+      photo.relativePath,
+      relSrcForGuard,
+    )) {
+      return PhysicalOrganizeSummary(
+        batchId: batchId,
+        succeeded: 0,
+        skippedCamera: 0,
+        skippedAppResource: 1,
+        failed: 1,
+        errors: const ['应用缓存或资源目录文件不允许移动'],
+      );
+    }
+
+    final dstDir = p.join(storageRoot, cleanedTarget);
+    final normalizedSrcDir = p
+        .dirname(srcPath)
+        .replaceAll('\\', '/')
+        .replaceAll(RegExp(r'/+$'), '')
+        .toLowerCase();
+    final normalizedDstDir = dstDir
+        .replaceAll('\\', '/')
+        .replaceAll(RegExp(r'/+$'), '')
+        .toLowerCase();
+    if (normalizedSrcDir == normalizedDstDir) {
+      return PhysicalOrganizeSummary(
+        batchId: batchId,
+        succeeded: 1,
+        skippedCamera: 0,
+        failed: 0,
+        updatedPath: srcPath,
+        updatedDisplayName: p.basename(srcPath),
+      );
+    }
+
+    final mtime = File(srcPath).lastModifiedSync().millisecondsSinceEpoch;
+    final outcomes = await _nativeOps.executeBatchOperations([
+      FileOpRequest(
+        photoId: photo.photoId,
+        srcPath: srcPath,
+        dstDir: dstDir,
+        dstFileName: p.basename(srcPath),
+        originalMtime: mtime,
+      ),
+    ]);
+    if (outcomes.isEmpty) {
+      return PhysicalOrganizeSummary(
+        batchId: batchId,
+        succeeded: 0,
+        skippedCamera: 0,
+        failed: 1,
+        errors: const ['原生文件服务未返回执行结果'],
+      );
+    }
+
+    final outcome = outcomes.first;
+    if (!outcome.ok || outcome.dstPath == null) {
+      return PhysicalOrganizeSummary(
+        batchId: batchId,
+        succeeded: 0,
+        skippedCamera: 0,
+        failed: 1,
+        errors: [outcome.error ?? '移动失败'],
+      );
+    }
+
+    final newDisplayName = p.basename(outcome.dstPath!);
+    final newRelativePath = _toRelativePath(outcome.dstPath!, storageRoot);
+    if (outcome.dstPath != outcome.srcPath) {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      await _db.insertMoveLedgerEntries([
+        MoveLedgerCompanion.insert(
+          id: _uuid.v4(),
+          batchId: batchId,
+          photoId: photo.photoId,
+          actionType: PhysicalActionType.move,
+          srcPath: outcome.srcPath,
+          dstPath: outcome.dstPath!,
+          originalMtime: outcome.originalMtime ?? mtime,
+          movedAt: now,
+        ),
+      ]);
+      await _db.updatePhotoLocationAfterPhysicalOp(
+        photoId: photo.photoId,
+        newPath: outcome.dstPath!,
+        newRelativePath: newRelativePath,
+        newDisplayName: newDisplayName,
+        newMediaStoreId: outcome.newMediaStoreId,
+      );
+    }
+
+    return PhysicalOrganizeSummary(
+      batchId: batchId,
+      succeeded: 1,
+      skippedCamera: 0,
+      failed: 0,
+      updatedPath: outcome.dstPath,
+      updatedDisplayName: newDisplayName,
+    );
+  }
+
   /// 批量执行物理移动/重命名事务，并记录 `move_ledger` 供一键撤销。
   Future<PhysicalOrganizeSummary> organizePhotos({
     required List<PhotoWithClassification> photos,
