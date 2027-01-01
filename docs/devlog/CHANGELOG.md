@@ -2,6 +2,26 @@
 
 > 按日期倒序记录每轮迭代的核心变更、验证结果与 Commit 索引。
 
+## 2027-01-01（第二十五轮）— 11 项 C 端体验全量优化、隐私锁集成与分 ABI 瘦身构建
+
+- **上手引导、灵感规则包、配置 JSON 备份与分 ABI 瘦身脚本（#1/#2/#6/#7-A，ADR-024）**：
+  - 新增 `lib/features/settings/api_key_guide_sheet.dart`（3 步获取百炼 Key 指引与 HTTP 401/402/403/404/429 报错速查），`SettingsPage` API Key 卡片新增「获取指引」按钮；`BailianApiClient` 新增 `formatFriendlyError` 输出中文排查建议并保留原始状态码。
+  - 新增 `lib/core/constants/rule_template_packs.dart`（通用日常包 / 二次元与表情包 / 学习办公包，仅用户主动点击一键导入入库，零硬编码预置）；`RulesPage` 顶部显著操作区直挂「常驻角色词典」入口。
+  - 新增 `lib/core/utils/config_backup_codec.dart`（`schema_version=1` + 规范键序 SHA-256 `checksum`，导出自定义规则/角色词典/敏感词/命名模板/阈值，100% 禁止读取或导出 API Key 并剥离本地绝对路径，导入支持合并跳过/合并覆盖/覆盖恢复）；`SettingsPage` 新增「配置备份与恢复」入口（剪贴板与文档目录备份文件）。
+  - 新增 `scripts/build_release_split.ps1` 封装 `flutter build apk --release --split-per-abi --no-pub` 与可选代理注入，不修改默认 `android/app/build.gradle.kts`。
+- **本机来源相册、回收站空间提醒、大批量费用确认与去重新图增量检测（#3/#4/#8/#9）**：
+  - `domain_models.dart` 与 `app_database.dart` 新增 `SourceAlbumSummary`、`getSourceAlbumSummaries()` 单遍聚合 SQL、`getPhotosBySourceAlbum()`、`TrashStorageSummary`、`getTrashStorageSummary(expireDays: 30)` 及 `countPhotosMissingPerceptualHash()`。
+  - 新增 `lib/features/albums/source_albums_page.dart`，首页「其他相簿」底部新增「本机相册」直达入口并复用 `CategoryPhotosPage`（扩展 `sourceAlbumPath`/`sourceAlbumTitle`）。
+  - 回收站非空顶部展示空间占用与 30 天过期提示，提供二次确认后的「清理 30 天前」与「一键清空」（走真实系统删除链路，零静默删文件）。
+  - `ClassificationPipelineNotifier.startOrResumeClassification({int? maxPhotos})` 支持限量处理；`AlbumsPage` 待归类 > 30 张时弹出预估费用区间确认卡（提供「先整理最新 50 张」「全部整理」「取消」）。
+  - `MediaScanService` 与 `ClassificationPipelineNotifier` 新增 `incrementalScanMissingDuplicates()`，仅补算缺失 dHash 的新图并保留已忽略分组；`DuplicatesPage` 顶部新增「有 N 张新图尚未参与相似度检测」+「快速检测」轻条。
+- **隐私相册本地锁、现场纠偏教 AI、OCR 分段复制/搜索命中高亮与视频截帧存图（#5/#7-B/#10/#11）**：
+  - 新增 `lib/data/services/privacy_lock_service.dart`（16B 随机盐 + 4096 轮 SHA-256 常量时间校验存 `flutter_secure_storage`、无明文落盘、5 次起持久化递增冷却、内存会话解锁及 `PrivacyLockNotifier` 异步 `mounted` 守卫）与 `lib/features/albums/privacy_lock_gate.dart`；`MainActivity.kt` 注册 `com.starfolio.album/privacy_lock`（原生 `BiometricPrompt`/`KeyguardManager` 平滑回退 PIN），`AndroidManifest.xml` 补充 `USE_BIOMETRIC` 权限。
+  - 完成 5 处集成接线：`AlbumsPage` 进入 `excluded` 前接入 `PrivacyLockHelper.guardOpenExcludedAlbum`，`_buildSearchResults` 卡片文字流内挂入 `SearchHitReasonBadge(compact: true)`；`CategoryPhotosPage` 对 `excluded` 外包 `PrivacyLockGate` 并增顶栏「隐私锁设置」按钮；`SettingsPage` 隐私分区新增「隐私相册本地锁」状态入口。
+  - `PhotoDetailPage` 手动改自定义分类或编辑智能标题后提供非阻塞液态玻璃浮条一键加样图/提取角色词典；`_CollapsibleOcrSection` 升级为段落/行卡片 + `SelectableText` + 单段快捷复制；新增 `lib/core/utils/search_hit_highlighter.dart`（Unicode `.runes` 安全截断）。
+  - `InlineVideoPlayerHandler.kt` 新增后台 `MediaMetadataRetriever` 按当前播放进度提帧并经 `MediaStore.Images.Media` 存入 `Pictures/Starfolio/Frames/`（JPEG 92%，`finally` 必释资源并回收 `Bitmap`）；`InlineVideoController` 新增 `captureCurrentFrame`；`PhotoDetailPage` 播放控制栏新增「截帧存图」按钮并刷新本地索引。
+- **验证**：`flutter analyze --no-pub` 0 issues；`flutter test --no-pub` 176/176 全部通过；分 ABI Release 构建产出 `app-arm64-v8a-release.apk`（35.86 MB，较 94.6 MB 瘦身 62.1%）、`app-armeabi-v7a-release.apk`（29.55 MB）、`app-x86_64-release.apk`（37.95 MB）；`arm64-v8a` 包覆盖安装真机 `2710407a` 冷启成功（`568ms`，零崩溃）。
+
 ## 2027-01-01（第二十四轮）— 冷启动根治、AOT Release 正式包、编辑器悬浮条形变与多选删除 FLIP 补位
 
 - **冷启动与数据库性能根治（ADR-023）**：

@@ -208,3 +208,14 @@
   - **同帧零闪跳 FLIP 二维滑行补位**：`CategoryPhotosPage` 在列表移除同帧预计算留存可见瓦片的二维槽位偏移（涵盖同行左移、跨行折行与前序分组行数变化上移），首帧即带 `Transform.translate` 停在原坐标，随后由 280ms GPU 合成层动画平滑滑入新坑位。
   - **无感自动增量同步**：`AppShell` 在首帧后 600ms、切回前台及前台 `PhotoManager` 变更时自动触发纯本地 `silentSyncNewMedia`（无权限窗、跳过 dHash 聚类、零 AI 扣费、无变动不刷新 UI），将手动扫描定位为全量兜底与去重聚类入口；同步在 `proguard-rules.pro` 完整保留 `com.google.mlkit.**` 与 `com.google.firebase.components.**` 避免 Release R8 误裁 `MlKitInitProvider` 依赖。
 - **状态**：已采纳并由 `flutter analyze`、`flutter test`（138/138）及 Release 真机冷启 `321ms / 120Hz` 实测守护。
+
+## ADR-024：11 项 C 端体验全量升级的零新依赖/零 Schema 变更实现与隐私安全边界
+
+- **背景**：完成基础稳定性与性能治理后，面向实际 C 端使用场景仍存在 11 项体验痛点：首次配置百炼 Key 与空规则门槛高、全量 ABI Release 包体 94.6MB 偏大、缺少手机本机目录视图、回收站空间占用不透明、隐私相册缺少本地二次保护、规则/词典换机无备份恢复、角色词典与规则页割裂且看图纠偏无法顺手教 AI、大批量整理缺乏费用预期、去重页缺少新图增量提示、OCR 仅整段复制且搜索命中原因不直观、内嵌视频缺少当前帧存图。
+- **决策**：
+  - **严格零新第三方依赖与零 Drift Schema 变更**：全部 11 项能力复用既有依赖（`flutter_secure_storage`、`crypto`、`photo_manager`、`drift`）与 Android 原生能力（`BiometricPrompt`/`KeyguardManager`、`MediaMetadataRetriever`、`MediaStore.Images.Media`），所有数据聚合通过只读 SQL 扩展完成，确保覆盖安装零迁移风险。
+  - **严守零硬编码分类与 API Key 永不导出红线**：3 套灵感规则包以纯常量模板呈现，仅在用户显式点击「一键导入」时批量入库；`ConfigBackupCodec` 在编解码层彻底隔离 `apiKey`（导出不读取、不写入任何密钥字段，剥离本机绝对路径仅留参考图文件名提示，并以规范键序 SHA-256 `checksum` 防篡改，3 种导入模式始终保留本机 API Key）。
+  - **隐私锁多层防线与状态安全**：采用 16 字节加密随机盐 + 4096 轮 SHA-256 常量时间校验存 `flutter_secure_storage`（零明文落盘），连续输错 5 次起持久化递增冷却（30s→60s→120s→300s），内存级会话解锁；同时在入口（`PrivacyLockHelper.guardOpenExcludedAlbum`）与页面层（`PrivacyLockGate`）双重门控，Android 端声明 `USE_BIOMETRIC` 启用原生生物识别并平滑回退 `KeyguardManager` / PIN；`PrivacyLockNotifier` 异步回调写 `state` 前统一检查 `mounted`。
+  - **分 ABI 瘦身脚本不污染默认构建配置**：通过独立脚本 `scripts/build_release_split.ps1` 封装 `--split-per-abi` 构建与可选代理注入，保持 `android/app/build.gradle.kts` 默认配置兼容通用打包；实测主流 `arm64-v8a` 包体由 `94.6 MB` 降至 `35.86 MB`（瘦身 62.1%）。
+  - **视频截帧免权限落盘与零泄漏**：`InlineVideoPlayerHandler.kt` 在后台单线程通过 `MediaMetadataRetriever` 提帧并经 `MediaStore.Images.Media` 写入 `Pictures/Starfolio/Frames/`（JPEG 92%，Android 10+ 免额外存储权限且自动入库），在 `finally` 块强制释放 `retriever` 与 `Bitmap.recycle()`；回收站清理与大批量 AI 整理均坚持前置二次确认。
+- **状态**：已采纳并由 `flutter analyze`（0 issues）、`flutter test --no-pub`（176/176，含 4 视口与多端回归）、分 ABI Release 构建与 `arm64-v8a` 真机覆盖冷启实测守护。

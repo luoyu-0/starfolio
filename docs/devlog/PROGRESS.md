@@ -28,26 +28,34 @@
 - **第 21 轮：多选点图放大与角标热区分离、视频播放旋转校正、深色底栏对比度与精简播放条**：已完成。
 - **第 22 轮：顶部搜索框点击热区扩大与用量页精简（移除两项柱状对比卡片）**：已完成。
 - **第 23 轮：多选删除零闪白、带撤销 SnackBar 1.5s 准时关闭与全应用灵动微动效升级**：已完成。
-- **第 24 轮：冷启动性能优化、AOT Release 正式包（含 ML Kit R8 修复）、无感自动增量同步、编辑器悬浮条形变与多选删除 FLIP 补位**：**已完成代码、测试、真机冷启动 321ms/120Hz 满帧实测与提交**。
+- **第 24 轮：冷启动性能优化、AOT Release 正式包（含 ML Kit R8 修复）、无感自动增量同步、编辑器悬浮条形变与多选删除 FLIP 补位**：已完成。
+- **第 25 轮：11 项 C 端体验全量优化（上手引导/规则包、分 ABI 瘦身构建、本机来源相册、回收站空间提醒、隐私相册本地锁、配置 JSON 备份恢复、调教入口整合、大批量费用确认、去重新图增量检测、OCR 分段复制/搜索命中高亮、视频截帧存图）**：**已完成三路合入、跨模块集成接线、全量测试、分 ABI Release 构建与真机覆盖冷启实测**。
 
 ## 本轮完成清单
 
-- [x] 根治冷启动及前几十秒交互迟滞（方案 C + ML Kit R8 修复）：
-  - `main.dart` 将 `BackgroundSyncService.initialize()` 延后至首帧后异步执行，消除冷启首屏前主线程阻塞；
-  - `AppDatabase.beforeOpen` 开启 `WAL + synchronous=NORMAL`、幂等创建 5 个高频复合二级索引、合并 v4/v5 列检查并仅在建库/升级执行、系统类与孤儿自愈改为只读先行探测（无缺项零写盘），并将 `getCategorySummaries()` 的 N+1 循环合并为 2 条单遍聚合 SQL；
-  - `android/app/proguard-rules.pro` 全面保留 `com.google.mlkit.**`、`com.google.android.gms.internal.mlkit_**`、`com.google.firebase.components.**`（含 `ComponentRegistrar`）、`com.starfolio.album.**` 与 WorkManager，根治首次 Release 包 `MlKitInitProvider` 依赖被 R8 混淆导致的启动闪退
-- [x] 纯本地无感自动增量同步（手动扫描转为兜底）：
-  - `MediaScanService` 新增无弹窗 `hasPermissionSilently()` 与 `removedCount` 返回；`ClassificationPipelineNotifier` 新增 `silentSyncNewMedia()`（重入锁 + 8s 冷却 + 跳过 dHash 聚类 + 零 AI 扣费 + 仅在确有增删时刷新 UI）；
-  - `AppShell` 在首帧后 600ms、切回前台（`resumed`）及前台运行期间常驻 `PhotoManager` 变更监听自动触发无感同步，体验贴近原生系统相册
-- [x] 打磨图片编辑器标记模块悬浮参数条切换动效：`ImageEditorPage._buildFloatingPanel` 合并裁切与标记为同一底边锚定的 `AnimatedContainer` + `ClipRRect` + `AnimatedSize(alignment: Alignment.bottomCenter)` 容器，内部 `AnimatedSwitcher` 改为底部对齐与非对称快速淡出/柔和上浮，消除切换子工具时的高度跳变与居中叠影
-- [x] 升级多选删除自动补位为同帧零闪跳 FLIP 二维滑行动画：`CategoryPhotosPage` 在移除项同帧基于当前视口与分组槽位预计算留存瓦片二维位移差，通过 `AnimationController`（280ms）+ GPU `Transform.translate` 平滑滑入新坑位，彻底消除 `SliverGrid` 删除后的瞬移闪跳感
+- [x] 上手引导、灵感规则包、调教入口整合、配置 JSON 备份与分 ABI 瘦身脚本（#1/#2/#6/#7-A）：
+  - 新增 `api_key_guide_sheet.dart`（3 步获取百炼 Key 指引与 401/402/403/404/429 报错速查），`BailianApiClient` 翻译高频 HTTP/网络报错为中文排查建议；
+  - 新增 `rule_template_packs.dart`（3 套可选灵感规则包，仅用户主动点击入库，严守零硬编码预置红线），`RulesPage` 顶部直挂「常驻角色词典」入口；
+  - 新增 `config_backup_codec.dart`（`schema_version=1` + 规范键序 SHA-256 校验，100% 禁止读取/导出 API Key 并剥离本机绝对路径，支持合并跳过/合并覆盖/覆盖恢复），`SettingsPage` 接入备份与恢复面板；
+  - 新增 `scripts/build_release_split.ps1` 封装 `--split-per-abi` Release 构建与包体汇总，不改默认 Gradle 配置。
+- [x] 本机来源相册、回收站空间提醒、大批量费用确认与去重新图增量检测（#3/#4/#8/#9）：
+  - `AppDatabase` 新增 `getSourceAlbumSummaries()` 单遍聚合 SQL、`getPhotosBySourceAlbum()`、`getTrashStorageSummary(expireDays: 30)` 及 `countPhotosMissingPerceptualHash()`；
+  - 新增 `source_albums_page.dart` 并由首页直达，复用 `CategoryPhotosPage` 时间轴/筛选/多选/看图；回收站非空顶部展示本地空间占用与 30 天过期提示，提供二次确认后的「清理 30 天前」与「一键清空」；
+  - `ClassificationPipelineNotifier.startOrResumeClassification({int? maxPhotos})` 支持限量分批，`AlbumsPage` 待归类 > 30 张时弹出预估费用区间确认卡（支持「先整理最新 50 张」）；`DuplicatesPage` 顶部新增缺失 dHash 新图轻条与「快速检测」增量聚类（保留已忽略分组）。
+- [x] 隐私相册本地锁、现场纠偏教 AI、OCR 分段复制/搜索命中高亮与视频截帧存图（#5/#7-B/#10/#11）：
+  - 新增 `privacy_lock_service.dart`（16B 随机盐 + 4096 轮 SHA-256 常量时间比对存 `flutter_secure_storage`、5 次起递增持久化冷却、内存会话解锁、异步写 `state` 前 `mounted` 守卫）与 `privacy_lock_gate.dart`；`MainActivity.kt` 桥接原生 `BiometricPrompt`/`KeyguardManager` 回退 PIN，`AndroidManifest.xml` 补齐 `USE_BIOMETRIC`；
+  - 完成 5 处跨模块集成接线：`AlbumsPage` 进入 `excluded` 前门控 + `_buildSearchResults` 文字流内挂入 `SearchHitReasonBadge`；`CategoryPhotosPage` 对 `excluded` 外包 `PrivacyLockGate` 并增顶栏「隐私锁设置」按钮；`SettingsPage` 隐私区增「隐私相册本地锁」状态入口；
+  - `PhotoDetailPage` 改自定义分类/编辑智能标题后提供非阻塞液态玻璃浮条一键加样图/提取角色词典；OCR 区块升级分段 `SelectableText` + 单段复制；`InlineVideoPlayerHandler.kt` 新增后台 `MediaMetadataRetriever` 提帧经 `MediaStore` 存 `Pictures/Starfolio/Frames/`（`finally` 必释资源并回收 `Bitmap`），播放器控制栏新增「截帧存图」。
 
 ## 最新验证基线
 
-- `flutter analyze`：`No issues found!`（4.9s）
-- `flutter test --no-pub`：138/138 全部通过（含 4 视口响应式布局、编辑器与多选删除回归测试）
-- APK 构建：`build/app/outputs/flutter-apk/app-release.apk` 成功（94.6MB，AOT + R8 + 图标裁剪 98.9%）
-- 真机实测（`2710407a`）：冷启动 `TotalTime` 从 `977ms` 降至 **`321ms`**，`Choreographer` 从 `Skipped 62 frames` 降至 **0 丢帧**，冷启后首次滑屏从 `405ms / moveCount: 4` 提升至连续 4 次稳定 **`220ms / moveCount: 26`**（120Hz 满帧，零崩溃）
+- `flutter analyze --no-pub`：`No issues found!`（5.3s）
+- `flutter test --no-pub`：176/176 全部通过（含 4 视口响应式布局、`config_backup_codec_test`、`album_space_queries_test`、`privacy_lock_and_search_hit_test`）
+- 分 ABI Release 构建（`scripts/build_release_split.ps1`）：
+  - `app-arm64-v8a-release.apk`：**35.86 MB**（较原全量 ABI 94.6 MB 瘦身 **62.1%**）
+  - `app-armeabi-v7a-release.apk`：**29.55 MB**
+  - `app-x86_64-release.apk`：**37.95 MB**
+- 真机实测（`2710407a`，`arm64-v8a`）：`adb install -r` 覆盖安装 `app-arm64-v8a-release.apk` 成功，冷启动 `Status: ok`、`TotalTime: 568ms`，进程持续存活且 crash 日志零报错
 
 ## 下一步建议
 
