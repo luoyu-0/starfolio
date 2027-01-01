@@ -2,6 +2,18 @@
 
 > 按日期倒序记录每轮迭代的核心变更、验证结果与 Commit 索引。
 
+## 2027-01-01（第十三轮）— 扫描与 AI 整理拆分、单图重分类、大图缩放修复与动漫目录防误拦
+
+- **扫描与 AI 分类入口解耦 + 单图即时重分类**：
+  - `AlbumsPage` 顶部操作胶囊拆分为「扫描」（调用 `scanOnly()`，仅索引新图与视频，不触发 AI 分类）与「AI整理」（直接分类「待归类」队列）。
+  - `ClassificationPipelineNotifier` 新增单图即时 AI 重分类能力；`PhotoDetailPage` 详情抽屉「重新 AI 分类」接入直跑并展示执行结果反馈。
+- **大图双指缩放修复与隐私/排除原因可视化**：
+  - `PhotoDetailPage` 修复多指捏合缩放与 `PageView` 翻页手势冲突，缩放流畅度与还原行为恢复正常。
+  - `MediaPathGuard` 放行 `stickers`、`Tencent/QQ_Images`、`Bilibili`、`Pixiv`、`MIUI/Gallery` 等常见用户/二次元图片目录，保持对 `Android/data`、`cache` 及包名目录的拦截，并新增 `explainExclusionReason` 透传具体拦截原因至扫描与详情抽屉（含无明确原因时的兜底说明）。
+- **测试与验证**：
+  - 扩展 `media_path_guard_test.dart`（放行/拦截与 `explainExclusionReason`）与 `responsive_layout_test.dart`（360dp/平板竖屏/16:10/4:3 四视口首页双胶囊零溢界与详情页隐私/排除原因渲染）。
+  - `flutter analyze --no-pub` 0 issues；`flutter test --no-pub` 95/95 全部通过；Debug APK 编译并覆盖安装冷启真机 `2710407a` 无崩溃。
+
 ## 2027-01-01（第十二轮）— 回收站、虚拟视频相册、GIF 动图、文件夹选择器、网格密度与液态玻璃新图标
 
 - **Drift v4 回收站与虚拟视频相册（ADR-016）**：

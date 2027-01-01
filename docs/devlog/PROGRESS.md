@@ -16,23 +16,22 @@
 - **全仓审计 P0/P1 根治 + 7 项真机体验精修（图 1~6 + 键盘视频）**：已完成。
 - **第 10 轮真机体验精修（9 项反馈 + `openFolder` 根因修复 + 详情 Tag 重设计）**：已完成代码与测试。
 - **液态玻璃通透度升级 + 重复组排序与统一白边角标**：已完成。
-- **Drift v4 回收站、虚拟视频相册、GIF 动图播放、文件夹选择器、网格密度升级与液态玻璃新图标**：**已完成代码、测试、构包与真机安装验收**。
+- **Drift v4 回收站、虚拟视频相册、GIF 动图播放、文件夹选择器、网格密度升级与液态玻璃新图标**：已完成。
+- **首页「扫描/AI整理」解耦、单图即时 AI 重分类、大图双指缩放修复与动漫目录防误拦**：**已完成代码、测试、构包与真机安装验收**。
 
 ## 本轮完成清单
 
-- [x] Drift 升级至 schema v4（`photos` 新增 `media_type`、`duration_ms`、`trashed_at`），严格保持仅 3 个系统内置数据库分类，落地虚拟「回收站（`__trash__`）」与虚拟「视频（`__videos__`）」视图
-- [x] 扫描接入本地视频且隔离于 AI 分类队列；普通相簿、大图详情与去重页删除默认软删至回收站并提供「撤销」与恢复，支持「清空回收站」与「彻底删除」；视频与照片均支持保留扩展名重命名，视频支持定向移入 `Movies/Starfolio` 并全量写 `move_ledger`
-- [x] 修复 GIF 缩略图与大图动图渲染（`AssetThumbnail` 支持 `isGif` / `animateGif` 原字节多帧播放）；视频详情页改用 1080px 关键帧封面 + 原生 `openVideo` 拉起外部播放器及 `video/*` 原生分享
-- [x] Kotlin `FileOpsHandler` 升级为 `queryFolderOpeners` / `openFolderWithOption` 用户自选文件管理器弹窗（含系统选择器兜底；仅已安装 MT 管理器时显示「官方适配 · 直达高亮定位」，不再硬编码强制跳转）
-- [x] 首页「我的分类」升级为响应 3/4/5 列，「其他相簿」改为三行对称双列（「待归类 | 重复与相似」「隐私与排除 | 回收站」「全部照片 | 视频」）并移除底部说明文案；相簿网格升级为 4/6/8 列
-- [x] `RuleEditorPage` 移除冗余「启用此分类」开关并重构参考样图网格；`DuplicatesPage` 新增「全局重算」恢复忽略分组并全量重聚；替换 Android 自适应与传统星匣液态玻璃桌面图标
-- [x] 补全 4 视口（手机竖屏、平板竖屏、16:10 横屏、4:3 横屏）+ 软键盘自动化 UI 回归测试（首页 3 列/回收站/视频、回收站与视频相簿视图、规则编辑页与去重全局重算）
+- [x] 首页顶部胶囊拆分为「扫描」（仅增量索引未扫描新图与视频，不触发 AI）与「AI整理」（直接分类待归类图），避免手动扫描意外消耗 Token
+- [x] 新增单图即时 AI 重分类流水线能力并接入 `PhotoDetailPage` 详情抽屉，执行后展示即时反馈并刷新分类与标签
+- [x] 修复 `PhotoDetailPage` 双指捏合缩放手势冲突（多指期间锁定 `PageView` 翻页并正确传递 `InteractiveViewer` 缩放手势）
+- [x] 放宽 `MediaPathGuard` 路径护栏以兼容动漫/常用图片目录（放行 `stickers`、`Tencent/QQ_Images`、`Bilibili`、`Pixiv`、`MIUI/Gallery` 等，保留 `Android/data`、`cache` 及包名目录拦截），并在 `PhotoDetailPage` 详情抽屉展示清晰的隐私/排除原因
+- [x] 补全 `MediaPathGuard` 放行/拦截与原因说明单测、4 视口（含 360dp 窄屏）首页双胶囊无溢界测试及详情页排除原因回归测试
 
 ## 最新验证基线
 
-- `flutter analyze --no-pub`：`No issues found!`（3.7s）
-- `flutter test --no-pub`：88/88 全部通过（含 4 视口 + 软键盘布局回归）
-- APK 构建：`build/app/outputs/flutter-apk/app-debug.apk`（214.7 MB）成功（43.9s），已覆盖安装并冷启真机 `2710407a`（Xiaomi `24129PN74C`），冷启无崩溃
+- `flutter analyze --no-pub`：`No issues found!`（3.8s）
+- `flutter test --no-pub`：95/95 全部通过（含 4 视口 + 360dp 窄屏 + 软键盘布局回归）
+- APK 构建：`build/app/outputs/flutter-apk/app-debug.apk`（214.72 MB）成功（33.5s），已覆盖安装并冷启真机 `2710407a`（Xiaomi `24129PN74C`），进程存活且无崩溃异常
 
 ## 下一步建议
 
