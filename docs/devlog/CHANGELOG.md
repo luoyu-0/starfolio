@@ -2,6 +2,16 @@
 
 > 按日期倒序记录每轮迭代的核心变更、验证结果与 Commit 索引。
 
+## 2027-01-01（第二十一轮）— 多选点图放大与角标热区分离、视频旋转校正与播放底栏对比度修复
+
+- **多选态交互与热区优化**：
+  - `CategoryPhotosPage` `_PhotoGridTile` 分离点击事件：选择模式下点击图片主体直接进入 `PhotoDetailPage` 放大查看（返回后保留选集）；点击右上角角标切换选中态，并将角标点击热区向左下各扩大 12dp（总 36×36dp，`HitTestBehavior.opaque`）提升点击容错。
+- **视频播放体验与旋转 Bug 根治**：
+  - 修复竖拍视频起播自动横置 90°：`InlineVideoPlayerHandler.kt` 区分编码器原始宽高（`rawWidth`/`rawHeight`）与展示宽高，`applyBufferSize` 改传原始宽高并按 `SurfaceProducer.handlesCropAndRotation()` 判断是否回传 `rotationDegrees`；`InlineVideoController` 新增 `rotationDegrees`/`quarterTurns`，`_InlineVideoSlide` 在需要时使用 `RotatedBox` 校正，避免 Impeller HardwareBuffer 路径未应用 MP4 旋转矩阵导致画面横倒。
+  - 修复视频播放时底栏看不清：`_ViewerActionButton` 新增 `darkSurface` 参数，在播放态深色胶囊内强制使用高对比度白色图标/文字与亮红破坏色，解决浅色主题下黑字黑底问题。
+  - 移除播放条右侧易与底栏分享混淆的「外部打开」图标按钮（保留解码失败兜底卡片内的外部打开入口）。
+- **测试**：更新 `responsive_layout_test.dart` 覆盖视频 90° 旋转 `RotatedBox`、浅色主题深色底栏白字对比度、精简播放条及多选态点角标勾选/点图放大返回保留选集（136/136 全部通过）。
+
 ## 2027-01-01（第二十轮）— 编辑器液态玻璃菜单、文件定位真实图标/默认管理与防键盘顶起
 
 - **编辑器右上角选项菜单液态玻璃化**：

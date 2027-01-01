@@ -1299,8 +1299,9 @@ void main() {
           case 'create':
             return {
               'textureId': 42,
-              'width': 1280,
-              'height': 720,
+              'width': 720,
+              'height': 1280,
+              'rotationDegrees': 90,
               'durationMs': 18000,
               'isPlaying': true,
               'isMuted': false,
@@ -1366,7 +1367,7 @@ void main() {
       ProviderScope(
         overrides: [appDatabaseProvider.overrideWithValue(db)],
         child: MaterialApp(
-          theme: AppTheme.dark(),
+          theme: AppTheme.light(),
           home: const PhotoDetailPage(photoId: 'vid_inline_1'),
         ),
       ),
@@ -1381,8 +1382,18 @@ void main() {
     expect(videoCalls, contains('create'));
     expect(fileOpsCalls, isNot(contains('openVideo')));
     expect(find.byType(Texture), findsOneWidget);
+    final rotatedBox = tester.widget<RotatedBox>(
+      find.ancestor(
+        of: find.byType(Texture),
+        matching: find.byType(RotatedBox),
+      ).first,
+    );
+    expect(rotatedBox.quarterTurns, 1);
     expect(find.byTooltip('静音'), findsOneWidget);
-    expect(find.byTooltip('使用外部播放器打开'), findsOneWidget);
+    expect(find.byTooltip('使用外部播放器打开'), findsNothing);
+    // 浅色主题下视频播放使用深色胶囊，底栏图标文字应切为白色高对比度
+    final shareText = tester.widget<Text>(find.text('分享'));
+    expect(shareText.style?.color, Colors.white);
     expect(tester.takeException(), isNull);
   });
 
@@ -1679,7 +1690,26 @@ void main() {
 
     await tester.longPress(find.text('测试s1'));
     await tester.pumpAndSettle();
+    expect(find.text('已选 1 张'), findsOneWidget);
     expect(find.text('分享'), findsOneWidget);
+
+    // 多选态下点击第二张图角标切换选中
+    final badges = find.byType(PhotoSelectionBadge);
+    expect(badges, findsNWidgets(2));
+    await tester.tap(badges.at(1));
+    await tester.pumpAndSettle();
+    expect(find.text('已选 2 张'), findsOneWidget);
+
+    // 多选态下点击图片主体放大进入大图详情页
+    await tester.tap(find.text('测试s1'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(PhotoDetailPage), findsOneWidget);
+    // 返回列表后仍保留多选态
+    await tester.tap(find.byIcon(Icons.arrow_back_rounded).last);
+    await tester.pumpAndSettle();
+    expect(find.text('已选 2 张'), findsOneWidget);
+
     await tester.tap(find.text('分享'));
     await tester.pumpAndSettle();
     expect(calls, contains('shareMediaBatch'));

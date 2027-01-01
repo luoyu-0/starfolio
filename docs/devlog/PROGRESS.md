@@ -24,19 +24,21 @@
 - **第 17 轮：图片编辑（裁切旋转 + 6 项标记）、收藏功能、1.5s 统一提示、后台扫描解耦三档整理与视频性能优化**：已完成。
 - **第 18 轮：编辑器恒定画布与双指缩放重构、首页「全部照片」通栏 3×2 布局及状态横幅 4 情景精简**：已完成。
 - **第 19 轮：照片详情页底栏收口（「更多」悬浮磨砂菜单）、精简详情抽屉与「物理移动到」选文件夹**：已完成。
-- **第 20 轮：编辑器液态玻璃选项菜单、文件定位真实应用图标与默认切换、非表单页防键盘顶起**：**已完成代码、测试与打包**。
+- **第 20 轮：编辑器液态玻璃选项菜单、文件定位真实应用图标与默认切换、非表单页防键盘顶起**：已完成。
+- **第 21 轮：多选点图放大与角标热区分离、视频播放旋转校正、深色底栏对比度与精简播放条**：**已完成代码、测试、真机部署与推送**。
 
 ## 本轮完成清单
 
-- [x] `ImageEditorPage` 右上角保存选项菜单液态玻璃化：移除默认 Material `PopupMenuButton`，改为右上角锚定 `showGeneralDialog` + 20px 圆角 `BackdropFilter(18)` 悬浮磨砂气泡（晴空浅/深空暗双色适配），紧凑展示「保存方式」分组（另存为新图 / 覆盖原图）与「重置全部编辑」
-- [x] 文件定位弹窗真实 App 图标与默认选择闭环（方案 A）：`FileOpsHandler.kt` 将 `queryFolderOpeners` 迁至后台 `ioExecutor`，提取并缓存各文件管理器 96×96 PNG 图标（`iconBytes`）；`FolderOpenerOption` 解析并用圆角 `Image.memory` 展示真实图标，修复 MT 管理器标题被胶囊挤断的问题；支持在弹窗内勾选「设为默认，下次直接打开」或「改为每次询问」，在「设置 → 文件定位方式」集中切换，以及长按「定位文件所在位置」/详情「所在文件夹」原地重选；默认应用失效时自动清除并回退弹窗
-- [x] 根治弹窗输入时软键盘顶起背后图片与底栏：`PhotoDetailPage`、`ImageEditorPage`、`CategoryPhotosPage`、`DuplicatesPage` 主 `Scaffold` 统一设置 `resizeToAvoidBottomInset: false`，并顺手修复 `SettingsPage` 在 360dp 窄屏下底部概览行 33px 溢出与 `SegmentedButton` 紧凑布局
+- [x] `CategoryPhotosPage` 多选交互重构：选择状态下点击图片主体直接放大进入 `PhotoDetailPage`（返回后完整保留选集），点击右上角角标才切换勾选；角标透明点击热区向左下各扩大 12dp（总 36×36dp，`HitTestBehavior.opaque`）防误触
+- [x] 修复视频播放时底部悬浮导航栏看不清：`PhotoDetailPage` 视频播放态的深色无 Blur 胶囊向 `_ViewerActionButton` 传入 `darkSurface: true`，浅色主题下自动切换为高亮白字/白图标与亮红破坏色，保证清晰锐利
+- [x] 精简视频内嵌播放条：移除播放条右侧易与底栏分享混淆的「外部打开」图标按钮（保留解码失败错误提示卡片中的兜底外部打开入口）
+- [x] 根治竖拍视频起播自动横置 90°：`InlineVideoPlayerHandler.kt` 分离存储原始编码器分辨率（`rawWidth`/`rawHeight`）用于 `SurfaceProducer.setSize`，并依据 `handlesCropAndRotation()` 透传 `rotationDegrees`；`InlineVideoController` 与 `_InlineVideoSlide` 使用 `RotatedBox(quarterTurns: ctrl.quarterTurns)` 精准顺时针旋转校正，画面方向与封面 100% 一致
 
 ## 最新验证基线
 
-- `flutter analyze`：`No issues found!`（3.8s）
-- `flutter test --no-pub`：136/136 全部通过（含默认定位持久化、`iconBytes` 解析、`PhotoDetailPage` 软键盘不压缩验证及 4 视口 `SettingsPage` 文件定位弹窗校验）
-- APK 构建：`build/app/outputs/flutter-apk/app-debug.apk` 成功（46.1s，增量构建）
+- `flutter analyze`：`No issues found!`（3.7s）
+- `flutter test --no-pub`：136/136 全部通过（含视频 `RotatedBox` 90° 校正、浅色主题深色底栏白字对比度、无多余外部打开图标及多选态角标切换/点图进大图返回保留选集校验）
+- APK 构建：`build/app/outputs/flutter-apk/app-debug.apk` 成功（45.4s，增量构建）
 - 真机安装：`2710407a`（`24129PN74C`）覆盖安装成功并已冷启拉起 `com.starfolio.album`
 
 ## 下一步建议
