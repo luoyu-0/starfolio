@@ -53,27 +53,6 @@ class ActualUsageBarItem {
   }
 }
 
-/// 预设模型千张成本对比数据项。
-class PricingComparisonBarItem {
-  const PricingComparisonBarItem({
-    required this.model,
-    required this.inputPerMillionCny,
-    required this.outputPerMillionCny,
-    required this.costPer1kImagesCny,
-    required this.ratio,
-    required this.isPrimary,
-    required this.isSecondary,
-  });
-
-  final String model;
-  final double inputPerMillionCny;
-  final double outputPerMillionCny;
-  final double costPer1kImagesCny;
-  final double ratio;
-  final bool isPrimary;
-  final bool isSecondary;
-}
-
 /// 环形图切片数据项。
 class DonutSliceItem {
   const DonutSliceItem({
@@ -528,37 +507,5 @@ abstract final class UsageChartBuilder {
       );
     }
     return points;
-  }
-
-  /// 计算百炼预设模型每 1,000 张图片（按默认单图估算 Token 口径）费用对比，升序排列。
-  static List<PricingComparisonBarItem> buildPricingComparisonBars({
-    required String primaryModel,
-    required String secondaryModel,
-  }) {
-    final items = AppDefaults.presetModelIds.map((modelId) {
-      final pricing = AppDefaults.pricingForModel(modelId);
-      final costPer1k = AppSettings.estimateBatchCostCny(1000, model: modelId);
-      return (
-        model: modelId,
-        pricing: pricing,
-        costPer1k: costPer1k,
-      );
-    }).toList(growable: false)
-      ..sort((a, b) => a.costPer1k.compareTo(b.costPer1k));
-
-    final maxCost = items.isNotEmpty ? items.last.costPer1k : 1.0;
-    final safeMax = maxCost > 0 ? maxCost : 1.0;
-
-    return items.map((e) {
-      return PricingComparisonBarItem(
-        model: e.model,
-        inputPerMillionCny: e.pricing.inputPerMillionCny,
-        outputPerMillionCny: e.pricing.outputPerMillionCny,
-        costPer1kImagesCny: e.costPer1k,
-        ratio: (e.costPer1k / safeMax).clamp(0.0, 1.0),
-        isPrimary: e.model == primaryModel.trim(),
-        isSecondary: e.model == secondaryModel.trim(),
-      );
-    }).toList(growable: false);
   }
 }

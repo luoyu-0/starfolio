@@ -692,7 +692,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                         _buildHeaderActionCapsule(context, pipeline, g),
                       ],
                     ),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 10),
                     _buildSearchCapsule(context),
                     AnimatedBuilder(
                       animation: _dropdownController,
@@ -917,50 +917,60 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
 
   Widget _buildSearchCapsule(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return LiquidGlassSurface(
-      borderRadius: BorderRadius.circular(99),
-      blurSigma: 14,
-      padding: const EdgeInsets.symmetric(horizontal: 14),
-      child: SizedBox(
-        height: 46,
-        child: Row(
-          children: [
-            Icon(
-              Icons.search_rounded,
-              size: 19,
-              color: scheme.onSurfaceVariant,
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: TextField(
-                controller: _searchController,
-                focusNode: _searchFocus,
-                onChanged: _onSearchChanged,
-                onSubmitted: (v) => _onSearchChanged(v, saveHistory: true),
-                textInputAction: TextInputAction.search,
-                decoration: const InputDecoration(
-                  hintText: '搜标题、文字、标签或时间',
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  filled: false,
-                  contentPadding: EdgeInsets.zero,
-                  isDense: true,
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () {
+        if (!_searchFocus.hasFocus) {
+          _searchFocus.requestFocus();
+        }
+      },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: LiquidGlassSurface(
+          borderRadius: BorderRadius.circular(99),
+          blurSigma: 14,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: SizedBox(
+            height: 46,
+            child: Row(
+              children: [
+                Icon(
+                  Icons.search_rounded,
+                  size: 19,
+                  color: scheme.onSurfaceVariant,
                 ),
-              ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _searchController,
+                    focusNode: _searchFocus,
+                    onChanged: _onSearchChanged,
+                    onSubmitted: (v) => _onSearchChanged(v, saveHistory: true),
+                    textInputAction: TextInputAction.search,
+                    decoration: const InputDecoration(
+                      hintText: '搜标题、文字、标签或时间',
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      filled: false,
+                      contentPadding: EdgeInsets.symmetric(vertical: 12),
+                    ),
+                  ),
+                ),
+                if (_isSearchMode)
+                  IconButton(
+                    tooltip: '清空搜索',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () {
+                      _searchController.clear();
+                      setState(() => _quickDim = null);
+                      _onSearchChanged('');
+                    },
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                  ),
+              ],
             ),
-            if (_isSearchMode)
-              IconButton(
-                tooltip: '清空搜索',
-                visualDensity: VisualDensity.compact,
-                onPressed: () {
-                  _searchController.clear();
-                  setState(() => _quickDim = null);
-                  _onSearchChanged('');
-                },
-                icon: const Icon(Icons.close_rounded, size: 18),
-              ),
-          ],
+          ),
         ),
       ),
     );

@@ -11,9 +11,7 @@ import '../../shared/widgets/app_toast.dart';
 /// 克制的色盲友好统计图色板（参考 Okabe-Ito 衍生规范）。
 abstract final class _ChartPalette {
   static const Color promptBlue = Color(0xFF2563EB);
-  static const Color completionTeal = Color(0xFF0D9488);
   static const Color priceAmber = Color(0xFFD97706);
-  static const Color secondaryPurple = Color(0xFF7C3AED);
   static const Color trackLight = Color(0xFFE2E8F0);
   static const Color trackDark = Color(0x2EFFFFFF);
   static const Color gridLight = Color(0x1F0F172A);
@@ -23,10 +21,8 @@ abstract final class _ChartPalette {
 enum _UsageSection {
   overview,
   dailyTrend,
-  actualModelBars,
   modelShareDonut,
   channelShareDonut,
-  pricingBars,
 }
 
 /// Token 消耗总览与模型对比可视化页面（纯 Flutter `CustomPainter`，零新增依赖）。
@@ -41,19 +37,14 @@ class _UsageStatsPageState extends ConsumerState<UsageStatsPage> {
   final Map<_UsageSection, bool> _expanded = {
     _UsageSection.overview: true,
     _UsageSection.dailyTrend: true,
-    _UsageSection.actualModelBars: true,
     _UsageSection.modelShareDonut: false,
     _UsageSection.channelShareDonut: false,
-    _UsageSection.pricingBars: false,
   };
 
   UsageMetric _overviewMetric = UsageMetric.tokens;
   UsageMetric _dailyMetric = UsageMetric.cost;
   int _dailyRangeDays = 7;
   int? _selectedDailyIndex;
-
-  UsageMetric _actualBarMetric = UsageMetric.tokens;
-  int? _selectedActualBarIndex;
 
   UsageMetric _modelDonutMetric = UsageMetric.tokens;
   ModelShareDimension _modelDonutDimension = ModelShareDimension.total;
@@ -62,7 +53,6 @@ class _UsageStatsPageState extends ConsumerState<UsageStatsPage> {
   UsageMetric _channelDonutMetric = UsageMetric.cost;
   int? _selectedChannelSliceIndex;
 
-  int? _selectedPricingBarIndex;
   int? _selectedIoSliceIndex;
 
   bool get _allExpanded => _expanded.values.every((v) => v);
@@ -130,10 +120,6 @@ class _UsageStatsPageState extends ConsumerState<UsageStatsPage> {
       settingsDaily: settings.dailyUsageStats,
       dbDaily: dbDaily,
       days: _dailyRangeDays,
-    );
-    final pricingBars = UsageChartBuilder.buildPricingComparisonBars(
-      primaryModel: settings.primaryModel,
-      secondaryModel: settings.secondaryModel,
     );
 
     final dailyRangeTotalCost = dailyPoints.fold<double>(
@@ -353,133 +339,7 @@ class _UsageStatsPageState extends ConsumerState<UsageStatsPage> {
                       ),
                       const SizedBox(height: 12),
 
-                      // 3. 各模型实际消耗对比（竖向柱状图）
-                      _CollapsibleChartCard(
-                        title: '各模型实际消耗对比',
-                        icon: Icons.bar_chart_rounded,
-                        summary: usageBars.isEmpty
-                            ? '暂无记录'
-                            : '${usageBars.length} 个模型',
-                        expanded:
-                            _expanded[_UsageSection.actualModelBars] ?? true,
-                        onToggle: () =>
-                            _toggleSection(_UsageSection.actualModelBars),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    '按模型合并累计与历史记录，点击柱体查看明细',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .labelSmall
-                                        ?.copyWith(
-                                          color: scheme.onSurfaceVariant,
-                                        ),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                _CompactMetricToggle(
-                                  metric: _actualBarMetric,
-                                  onChanged: (m) => setState(() {
-                                    _actualBarMetric = m;
-                                    _selectedActualBarIndex = null;
-                                  }),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 10),
-                            if (usageBars.isEmpty)
-                              Padding(
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 20),
-                                child: Text(
-                                  '暂无分模型消耗记录，执行一次效果试测或分类后将自动绘制。',
-                                  textAlign: TextAlign.center,
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .bodySmall
-                                      ?.copyWith(
-                                        color: scheme.onSurfaceVariant,
-                                      ),
-                                ),
-                              )
-                            else ...[
-                              _VerticalColumnChart(
-                                items: [
-                                  for (final item in usageBars)
-                                    _VerticalBarDatum(
-                                      id: item.model,
-                                      shortLabel:
-                                          UsageChartBuilder.shortModelLabel(
-                                        item.model,
-                                      ),
-                                      topValueText:
-                                          _actualBarMetric == UsageMetric.cost
-                                              ? UsageChartBuilder
-                                                  .formatCompactCny(
-                                                  item.estimatedCostCny,
-                                                )
-                                              : UsageChartBuilder
-                                                  .formatCompactNumber(
-                                                  item.totalTokens,
-                                                ),
-                                      ratio:
-                                          _actualBarMetric == UsageMetric.cost
-                                              ? item.costRatio
-                                              : item.totalRatio,
-                                      primaryShare:
-                                          _actualBarMetric == UsageMetric.cost
-                                              ? item.promptCostShare
-                                              : item.promptShare,
-                                      primaryColor: _ChartPalette.promptBlue,
-                                      secondaryColor:
-                                          _ChartPalette.completionTeal,
-                                      badge: item.model ==
-                                              settings.primaryModel.trim()
-                                          ? '主力'
-                                          : (item.model ==
-                                                  settings.secondaryModel.trim()
-                                              ? '复判'
-                                              : null),
-                                    ),
-                                ],
-                                selectedIndex: _selectedActualBarIndex,
-                                onSelect: (idx) => setState(
-                                  () => _selectedActualBarIndex = idx,
-                                ),
-                                trackColor: trackColor,
-                                gridColor: gridColor,
-                              ),
-                              const SizedBox(height: 8),
-                              const Wrap(
-                                spacing: 14,
-                                runSpacing: 4,
-                                children: [
-                                  _LegendDot(
-                                    color: _ChartPalette.promptBlue,
-                                    text: '输入 (Prompt)',
-                                  ),
-                                  _LegendDot(
-                                    color: _ChartPalette.completionTeal,
-                                    text: '输出 (Completion)',
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 10),
-                              _ActualModelDetailBox(
-                                item: usageBars[(_selectedActualBarIndex ?? 0)
-                                    .clamp(0, usageBars.length - 1)],
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-
-                      // 4. 各模型输入/输出消耗占比（环形图）
+                      // 3. 各模型输入/输出消耗占比（环形图）
                       _CollapsibleChartCard(
                         title: '各模型输入/输出占比',
                         icon: Icons.pie_chart_outline_rounded,
@@ -628,79 +488,6 @@ class _UsageStatsPageState extends ConsumerState<UsageStatsPage> {
                                         )),
                               emptyText: '暂无分渠道消耗数据，分类或提取角色后将自动归因。',
                               trackColor: trackColor,
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-
-                      // 6. 预设模型千张成本对比（竖向柱状图）
-                      _CollapsibleChartCard(
-                        title: '预设模型千张成本对比',
-                        icon: Icons.compare_arrows_rounded,
-                        summary:
-                            '¥${pricingBars.first.costPer1kImagesCny.toStringAsFixed(2)} ~ ¥${pricingBars.last.costPer1kImagesCny.toStringAsFixed(2)}',
-                        expanded: _expanded[_UsageSection.pricingBars] ?? false,
-                        onToggle: () =>
-                            _toggleSection(_UsageSection.pricingBars),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Text(
-                              '按单图 650 输入 + 120 输出 Tokens 参考估算（不含缓存折扣与二次复判），单位：元 / 1,000 张',
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .labelSmall
-                                  ?.copyWith(color: scheme.onSurfaceVariant),
-                            ),
-                            const SizedBox(height: 12),
-                            _VerticalColumnChart(
-                              items: [
-                                for (final item in pricingBars)
-                                  _VerticalBarDatum(
-                                    id: item.model,
-                                    shortLabel:
-                                        UsageChartBuilder.shortModelLabel(
-                                      item.model,
-                                    ),
-                                    topValueText:
-                                        '¥${item.costPer1kImagesCny.toStringAsFixed(2)}',
-                                    ratio: item.ratio,
-                                    primaryShare: 1.0,
-                                    primaryColor: item.isPrimary
-                                        ? _ChartPalette.promptBlue
-                                        : (item.isSecondary
-                                            ? _ChartPalette.secondaryPurple
-                                            : _ChartPalette.priceAmber),
-                                    secondaryColor: item.isPrimary
-                                        ? _ChartPalette.promptBlue
-                                        : (item.isSecondary
-                                            ? _ChartPalette.secondaryPurple
-                                            : _ChartPalette.priceAmber),
-                                    badge: item.isPrimary
-                                        ? '主力'
-                                        : (item.isSecondary ? '复判' : null),
-                                  ),
-                              ],
-                              selectedIndex: _selectedPricingBarIndex,
-                              onSelect: (idx) => setState(
-                                () => _selectedPricingBarIndex = idx,
-                              ),
-                              trackColor: trackColor,
-                              gridColor: gridColor,
-                            ),
-                            const SizedBox(height: 10),
-                            _PricingDetailBox(
-                              item: pricingBars[(_selectedPricingBarIndex ?? 0)
-                                  .clamp(0, pricingBars.length - 1)],
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              '注：实际扣费以阿里云百炼控制台账单为准。',
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .labelSmall
-                                  ?.copyWith(color: scheme.onSurfaceVariant),
                             ),
                           ],
                         ),
@@ -1012,37 +799,6 @@ class _KpiTile extends StatelessWidget {
   }
 }
 
-class _LegendDot extends StatelessWidget {
-  const _LegendDot({required this.color, required this.text});
-
-  final Color color;
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 9,
-          height: 9,
-          decoration: BoxDecoration(
-            color: color,
-            borderRadius: BorderRadius.circular(3),
-          ),
-        ),
-        const SizedBox(width: 5),
-        Text(
-          text,
-          style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-        ),
-      ],
-    );
-  }
-}
-
 /// 环形图 + 可交互图例列表。
 class _DonutChartWithLegend extends StatelessWidget {
   const _DonutChartWithLegend({
@@ -1336,368 +1092,6 @@ class _DonutChartPainter extends CustomPainter {
     return oldDelegate.slices != slices ||
         oldDelegate.selectedIndex != selectedIndex ||
         oldDelegate.trackColor != trackColor;
-  }
-}
-
-class _VerticalBarDatum {
-  const _VerticalBarDatum({
-    required this.id,
-    required this.shortLabel,
-    required this.topValueText,
-    required this.ratio,
-    required this.primaryShare,
-    required this.primaryColor,
-    required this.secondaryColor,
-    this.badge,
-  });
-
-  final String id;
-  final String shortLabel;
-  final String topValueText;
-  final double ratio;
-  final double primaryShare;
-  final Color primaryColor;
-  final Color secondaryColor;
-  final String? badge;
-}
-
-/// 竖向柱状图组件（支持堆叠双色与点击选中）。
-class _VerticalColumnChart extends StatelessWidget {
-  const _VerticalColumnChart({
-    required this.items,
-    required this.selectedIndex,
-    required this.onSelect,
-    required this.trackColor,
-    required this.gridColor,
-  });
-
-  final List<_VerticalBarDatum> items;
-  final int? selectedIndex;
-  final ValueChanged<int> onSelect;
-  final Color trackColor;
-  final Color gridColor;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final activeIdx =
-        (selectedIndex ?? 0).clamp(0, math.max(0, items.length - 1));
-    const barAreaHeight = 124.0;
-
-    Widget buildColumnItem(int index, _VerticalBarDatum item) {
-      final isSelected = index == activeIdx;
-      return InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: () => onSelect(index),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-          decoration: BoxDecoration(
-            color: isSelected
-                ? scheme.primary.withValues(alpha: 0.08)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                item.topValueText,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-                  color: isSelected ? scheme.primary : scheme.onSurface,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-              const SizedBox(height: 6),
-              SizedBox(
-                width: 28,
-                height: barAreaHeight,
-                child: CustomPaint(
-                  painter: _SingleVerticalBarPainter(
-                    ratio: item.ratio,
-                    primaryShare: item.primaryShare,
-                    primaryColor: item.primaryColor,
-                    secondaryColor: item.secondaryColor,
-                    trackColor: trackColor,
-                    highlighted: isSelected,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                item.shortLabel,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                  color:
-                      isSelected ? scheme.onSurface : scheme.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: 2),
-              SizedBox(
-                height: 15,
-                child: item.badge != null
-                    ? _RoleBadge(
-                        label: item.badge!,
-                        color: item.badge == '主力'
-                            ? _ChartPalette.promptBlue
-                            : _ChartPalette.secondaryPurple,
-                      )
-                    : const SizedBox.shrink(),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    final barRow = items.length <= 5
-        ? Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              for (var i = 0; i < items.length; i++)
-                Expanded(child: buildColumnItem(i, items[i])),
-            ],
-          )
-        : SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                for (var i = 0; i < items.length; i++)
-                  SizedBox(width: 68, child: buildColumnItem(i, items[i])),
-              ],
-            ),
-          );
-
-    return Stack(
-      children: [
-        Positioned.fill(
-          top: 24,
-          bottom: 44,
-          child: IgnorePointer(
-            child: CustomPaint(
-              painter: _HorizontalGridLinesPainter(gridColor: gridColor),
-            ),
-          ),
-        ),
-        barRow,
-      ],
-    );
-  }
-}
-
-class _HorizontalGridLinesPainter extends CustomPainter {
-  const _HorizontalGridLinesPainter({required this.gridColor});
-
-  final Color gridColor;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = gridColor
-      ..strokeWidth = 0.8;
-    for (final frac in const [0.0, 0.5, 1.0]) {
-      final y = size.height * frac;
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _HorizontalGridLinesPainter oldDelegate) =>
-      oldDelegate.gridColor != gridColor;
-}
-
-class _SingleVerticalBarPainter extends CustomPainter {
-  const _SingleVerticalBarPainter({
-    required this.ratio,
-    required this.primaryShare,
-    required this.primaryColor,
-    required this.secondaryColor,
-    required this.trackColor,
-    required this.highlighted,
-  });
-
-  final double ratio;
-  final double primaryShare;
-  final Color primaryColor;
-  final Color secondaryColor;
-  final Color trackColor;
-  final bool highlighted;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    const r = Radius.circular(8);
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(Offset.zero & size, r),
-      Paint()..color = trackColor,
-    );
-
-    final clampedRatio = ratio.clamp(0.0, 1.0);
-    if (clampedRatio <= 0) return;
-
-    final filledH = (size.height * clampedRatio).clamp(10.0, size.height);
-    final top = size.height - filledH;
-    final filledRRect = RRect.fromRectAndCorners(
-      Rect.fromLTWH(0, top, size.width, filledH),
-      topLeft: r,
-      topRight: r,
-      bottomLeft: r,
-      bottomRight: r,
-    );
-
-    canvas.save();
-    canvas.clipRRect(filledRRect);
-    final clampedPrimary = primaryShare.clamp(0.0, 1.0);
-    final primaryH = filledH * clampedPrimary;
-    final secondaryH = filledH - primaryH;
-
-    // 底部为输入（主色），顶部为输出（副色），直观体现堆叠构成。
-    if (primaryH > 0) {
-      canvas.drawRect(
-        Rect.fromLTWH(0, size.height - primaryH, size.width, primaryH),
-        Paint()..color = primaryColor,
-      );
-    }
-    if (secondaryH > 0) {
-      canvas.drawRect(
-        Rect.fromLTWH(0, top, size.width, secondaryH),
-        Paint()..color = secondaryColor,
-      );
-    }
-    canvas.restore();
-
-    if (highlighted) {
-      canvas.drawRRect(
-        filledRRect,
-        Paint()
-          ..color = primaryColor.withValues(alpha: 0.45)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.6,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _SingleVerticalBarPainter oldDelegate) {
-    return oldDelegate.ratio != ratio ||
-        oldDelegate.primaryShare != primaryShare ||
-        oldDelegate.primaryColor != primaryColor ||
-        oldDelegate.secondaryColor != secondaryColor ||
-        oldDelegate.trackColor != trackColor ||
-        oldDelegate.highlighted != highlighted;
-  }
-}
-
-class _ActualModelDetailBox extends StatelessWidget {
-  const _ActualModelDetailBox({required this.item});
-
-  final ActualUsageBarItem item;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest.withValues(alpha: 0.42),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  item.model,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                ),
-              ),
-              Text(
-                '${item.calls} 次 · ¥${item.estimatedCostCny.toStringAsFixed(4)}',
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      color: _ChartPalette.priceAmber,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 3),
-          Text(
-            '输入 ${UsageChartBuilder.formatCompactNumber(item.promptTokens)} (¥${item.promptCostCny.toStringAsFixed(4)}) · '
-            '输出 ${UsageChartBuilder.formatCompactNumber(item.completionTokens)} (¥${item.completionCostCny.toStringAsFixed(4)})',
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _PricingDetailBox extends StatelessWidget {
-  const _PricingDetailBox({required this.item});
-
-  final PricingComparisonBarItem item;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest.withValues(alpha: 0.42),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  item.model,
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '输入 ¥${item.inputPerMillionCny.toStringAsFixed(1)} · 输出 ¥${item.outputPerMillionCny.toStringAsFixed(1)}（元/百万Tokens）',
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          Text(
-            '¥${item.costPer1kImagesCny.toStringAsFixed(2)}/千张',
-            style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  color: _ChartPalette.priceAmber,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-          ),
-        ],
-      ),
-    );
   }
 }
 
@@ -2077,31 +1471,5 @@ class _LineTrendPainter extends CustomPainter {
         oldDelegate.lineColor != lineColor ||
         oldDelegate.gridColor != gridColor ||
         oldDelegate.showPoints != showPoints;
-  }
-}
-
-class _RoleBadge extends StatelessWidget {
-  const _RoleBadge({required this.label, required this.color});
-
-  final String label;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(5),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 9.5,
-          fontWeight: FontWeight.w700,
-          color: color,
-        ),
-      ),
-    );
   }
 }
