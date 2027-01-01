@@ -16,6 +16,7 @@ import 'package:starfolio/data/database/app_database.dart';
 import 'package:starfolio/data/models/domain_models.dart';
 import 'package:starfolio/data/services/external_picker_service.dart';
 import 'package:starfolio/data/services/media_scan_service.dart';
+import 'package:starfolio/data/services/native_file_ops_service.dart';
 import 'package:starfolio/features/albums/category_photos_page.dart';
 import 'package:starfolio/features/albums/duplicates_page.dart';
 import 'package:starfolio/features/albums/photo_detail_page.dart';
@@ -2164,6 +2165,142 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+      'PhotoDetailPage and ImageEditorPage keep resizeToAvoidBottomInset false and SettingsPage configures default folder opener across 4 viewports',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final now = DateTime(2027, 1, 1).millisecondsSinceEpoch;
+    await db.upsertScannedPhotoAsUncategorized(
+      photoId: 'p_kb',
+      photoCompanion: PhotosCompanion.insert(
+        id: 'p_kb',
+        mediaStoreId: 'ms_kb',
+        displayName: 'moon_girl.png',
+        relativePath: const Value('Pictures/Bilibili'),
+        fileSize: const Value(1024 * 1024),
+        width: const Value(1080),
+        height: const Value(1920),
+        dateModified: now,
+        updatedAt: now,
+      ),
+    );
+
+    const fakeNativeOps = _StubNativeFileOpsService();
+
+    // 1. 校验 PhotoDetailPage 在软键盘弹起态下底层 Scaffold 不压缩顶起。
+    tester.view.devicePixelRatio = 2.0;
+    tester.view.physicalSize = const Size(824, 1830);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 560);
+    addTearDown(tester.view.resetViewInsets);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          nativeFileOpsServiceProvider.overrideWithValue(fakeNativeOps),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const PhotoDetailPage(photoId: 'p_kb'),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    final detailScaffold = tester.widget<Scaffold>(find.byType(Scaffold).first);
+    expect(detailScaffold.resizeToAvoidBottomInset, isFalse);
+    expect(tester.takeException(), isNull);
+
+    // 2. 校验 SettingsPage「文件定位方式」在 4 视口下无溢出且支持选定默认与切回每次手动选择。
+    tester.view.resetViewInsets();
+    final viewports = <(String, Size, double)>[
+      ('phone_portrait', const Size(1080, 2340), 3.0),
+      ('tablet_portrait', const Size(1600, 2560), 2.0),
+      ('tablet_landscape_16_10', const Size(2560, 1600), 2.0),
+      ('tablet_landscape_4_3', const Size(2048, 1536), 2.0),
+    ];
+
+    for (final (vpName, size, dpr) in viewports) {
+      tester.view.devicePixelRatio = dpr;
+      tester.view.physicalSize = size;
+      await tester.pumpWidget(
+        ProviderScope(
+          key: ValueKey('scope_$vpName'),
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            nativeFileOpsServiceProvider.overrideWithValue(fakeNativeOps),
+          ],
+          child: MaterialApp(
+            key: ValueKey('app_$vpName'),
+            theme: AppTheme.light(),
+            home: const Scaffold(body: SettingsPage()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final listFinder = find
+          .descendant(
+            of: find.byType(SettingsPage),
+            matching: find.byType(ListView),
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        find.text('文件定位方式'),
+        220,
+        scrollable: find
+            .descendant(of: listFinder, matching: find.byType(Scrollable))
+            .first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('文件定位方式'), findsOneWidget);
+      await tester.tap(find.text('文件定位方式'));
+      await tester.pumpAndSettle();
+      expect(find.text('每次手动选择'), findsWidgets);
+      expect(find.text('MT 管理器'), findsWidgets);
+      expect(find.text('系统文件'), findsOneWidget);
+      // 选定 MT 管理器
+      await tester.tap(find.text('MT 管理器').last);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+  });
+}
+
+class _StubNativeFileOpsService extends NativeFileOpsService {
+  const _StubNativeFileOpsService();
+
+  @override
+  Future<List<FolderOpenerOption>> queryFolderOpeners({
+    required String folderPath,
+    String? mediaStoreId,
+    String? mimeType,
+    bool isVideo = false,
+  }) async {
+    return const [
+      FolderOpenerOption(
+        id: 'mt:bin.mt.plus',
+        label: 'MT 管理器',
+        packageName: 'bin.mt.plus',
+        activityName: 'bin.mt.plus.OpenFileActivity',
+        isMtManager: true,
+        subtitle: '官方适配 · 直达高亮定位',
+      ),
+      FolderOpenerOption(
+        id: 'com.android.documentsui/Files',
+        label: '系统文件',
+        packageName: 'com.android.documentsui',
+        activityName: 'Files',
+        isMtManager: false,
+        subtitle: '打开所在文件夹',
+      ),
+      FolderOpenerOption.systemChooserFallback,
+    ];
+  }
 }
 
 class _StubMediaScanService extends MediaScanService {

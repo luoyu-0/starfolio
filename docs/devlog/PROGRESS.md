@@ -23,21 +23,21 @@
 - **第 16 轮：外部选图能力（`ACTION_PICK`/`GET_CONTENT`）、多图批量分享与 SAF `DocumentsProvider` 挂载**：已完成。
 - **第 17 轮：图片编辑（裁切旋转 + 6 项标记）、收藏功能、1.5s 统一提示、后台扫描解耦三档整理与视频性能优化**：已完成。
 - **第 18 轮：编辑器恒定画布与双指缩放重构、首页「全部照片」通栏 3×2 布局及状态横幅 4 情景精简**：已完成。
-- **第 19 轮：照片详情页底栏收口（「更多」悬浮磨砂菜单）、精简详情抽屉与「物理移动到」选文件夹**：**已完成代码、测试与真机安装拉起**。
+- **第 19 轮：照片详情页底栏收口（「更多」悬浮磨砂菜单）、精简详情抽屉与「物理移动到」选文件夹**：已完成。
+- **第 20 轮：编辑器液态玻璃选项菜单、文件定位真实应用图标与默认切换、非表单页防键盘顶起**：**已完成代码、测试与打包**。
 
 ## 本轮完成清单
 
-- [x] `PhotoDetailPage` 顶栏与底栏重构：移除顶栏右上角重复的「重命名」「详情」图标；照片底栏 5 键按序调整为 **分享、编辑、收藏、删除、更多**（视频底栏同步收口「更多」），`_ViewerActionButton` 支持选中态柔和胶囊底色
-- [x] 仿原生右下角悬浮磨砂「更多」菜单：使用 `showGeneralDialog` + `FadeTransition`/`ScaleTransition(bottomRight)` 弹出（深浅色高透磨砂圆角卡片），收口照片操作 `详情 / 改分类 / 重新 AI 分类 / 记入角色词典 | 重命名 / 物理移动到 / 定位文件所在位置`（视频收口 `详情 / 重命名 / 移至视频目录 / 定位文件所在位置`），小屏/横屏可滚动不溢出
-- [x] 精简 `_PhotoMetaSheet` 详情抽屉：照片抽屉移除 5 个重复操作按钮（视频抽屉仅保留「播放视频」），保留分类/把握度/反馈/隐私原因/元数据/可点击所在文件夹/归类说明/标签/OCR 折叠区与上滑打开手势
-- [x] 「物理移动到」选文件夹能力：`PhysicalOrganizerService` 新增 `sanitizeTargetRelativeFolder` 与 `movePhotoToFolder`（含权限、缓存路径拦截、同目录跳过与 `move_ledger` 可撤销记录）；详情页新增 `_MoveTargetFolderSheet` 与 `_NewFolderDialog`，合并系统相册与分类目标目录、标记「当前所在」并支持新建文件夹（默认位于 `Pictures/` 下）
+- [x] `ImageEditorPage` 右上角保存选项菜单液态玻璃化：移除默认 Material `PopupMenuButton`，改为右上角锚定 `showGeneralDialog` + 20px 圆角 `BackdropFilter(18)` 悬浮磨砂气泡（晴空浅/深空暗双色适配），紧凑展示「保存方式」分组（另存为新图 / 覆盖原图）与「重置全部编辑」
+- [x] 文件定位弹窗真实 App 图标与默认选择闭环（方案 A）：`FileOpsHandler.kt` 将 `queryFolderOpeners` 迁至后台 `ioExecutor`，提取并缓存各文件管理器 96×96 PNG 图标（`iconBytes`）；`FolderOpenerOption` 解析并用圆角 `Image.memory` 展示真实图标，修复 MT 管理器标题被胶囊挤断的问题；支持在弹窗内勾选「设为默认，下次直接打开」或「改为每次询问」，在「设置 → 文件定位方式」集中切换，以及长按「定位文件所在位置」/详情「所在文件夹」原地重选；默认应用失效时自动清除并回退弹窗
+- [x] 根治弹窗输入时软键盘顶起背后图片与底栏：`PhotoDetailPage`、`ImageEditorPage`、`CategoryPhotosPage`、`DuplicatesPage` 主 `Scaffold` 统一设置 `resizeToAvoidBottomInset: false`，并顺手修复 `SettingsPage` 在 360dp 窄屏下底部概览行 33px 溢出与 `SegmentedButton` 紧凑布局
 
 ## 最新验证基线
 
-- `flutter analyze --no-pub`：`No issues found!`（4.0s）
-- `flutter test --no-pub`：133/133 全部通过（含 `physical_move_to_folder_test.dart` 及 `PhotoDetailPage` 4 视口「更多」菜单与文件夹选择器回归测试）
-- APK 构建：`build/app/outputs/flutter-apk/app-debug.apk` 成功（33.5s，增量构建）
-- 真机安装：`2710407a` 覆盖安装成功并已冷启拉起 `com.starfolio.album`
+- `flutter analyze`：`No issues found!`（3.8s）
+- `flutter test --no-pub`：136/136 全部通过（含默认定位持久化、`iconBytes` 解析、`PhotoDetailPage` 软键盘不压缩验证及 4 视口 `SettingsPage` 文件定位弹窗校验）
+- APK 构建：`build/app/outputs/flutter-apk/app-debug.apk` 成功（46.1s，增量构建）
+- 真机安装：`2710407a`（`24129PN74C`）覆盖安装成功并已冷启拉起 `com.starfolio.album`
 
 ## 下一步建议
 

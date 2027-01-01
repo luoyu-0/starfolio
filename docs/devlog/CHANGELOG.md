@@ -2,6 +2,19 @@
 
 > 按日期倒序记录每轮迭代的核心变更、验证结果与 Commit 索引。
 
+## 2027-01-01（第二十轮）— 编辑器液态玻璃菜单、文件定位真实图标/默认管理与防键盘顶起
+
+- **编辑器右上角选项菜单液态玻璃化**：
+  - `ImageEditorPage` 移除默认 `PopupMenuButton`，改为右上角圆形按钮触发的液态玻璃悬浮气泡菜单（`showGeneralDialog` + `BackdropFilter(18)` + `ScaleTransition(topRight)`，双色模式自适应），分组展示「另存为新图」「覆盖原图」与「重置全部编辑」。
+- **文件定位真实应用图标与默认应用管理（方案 A）**：
+  - `FileOpsHandler.kt` 将 `queryFolderOpeners` 迁至后台 `ioExecutor`，通过 `PackageManager` 提取各应用 96×96 PNG 图标并内存缓存，经 `iconBytes` 回传 Flutter。
+  - `FolderOpenerOption` 新增 `iconBytes`；`_FolderOpenerPickerSheet` 展示真实圆角 App 图标、修复 MT 管理器标题被胶囊挤断成省略号的问题，并新增「设为默认，下次直接打开」勾选与「改为每次询问」快捷操作。
+  - `SettingsRepository` 持久化 `defaultFolderOpenerId` / `defaultFolderOpenerLabel`；`SettingsPage` 新增「文件定位方式」入口与 `_DefaultFolderOpenerSheet`；`PhotoDetailPage` 的「定位文件所在位置」与详情抽屉「所在文件夹」均支持短按直达默认、长按原地重选，默认应用失效时自动清除并回退选择弹窗。
+- **根治弹窗输入时键盘顶起背景图片与底栏**：
+  - 为 `PhotoDetailPage`、`ImageEditorPage`、`CategoryPhotosPage`、`DuplicatesPage` 主 `Scaffold` 统一设置 `resizeToAvoidBottomInset: false`，确保软键盘升起时仅顶层输入框弹窗避让，背后图片与底栏保持静止。
+  - 顺手修复 `SettingsPage` 在 360dp 窄屏下底部概览卡片 33px 溢出及 `SegmentedButton` 紧凑内边距。
+- **测试**：新增默认定位持久化与 `iconBytes` 解析单测（`bailian_models_test.dart`），新增 `PhotoDetailPage` 软键盘防顶起与 4 视口 `SettingsPage` 文件定位方式配置测试（`responsive_layout_test.dart`，136/136 全绿）。
+
 ## 2027-01-01（第十九轮）— 详情页「更多」悬浮菜单、精简抽屉与「物理移动到」选文件夹
 
 - **详情页操作收口（ADR-022）**：

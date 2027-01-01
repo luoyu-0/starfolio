@@ -9,6 +9,7 @@ import 'package:starfolio/core/constants/system_categories.dart';
 import 'package:starfolio/data/models/domain_models.dart';
 import 'package:starfolio/data/repositories/settings_repository.dart';
 import 'package:starfolio/data/services/bailian_api_client.dart';
+import 'package:starfolio/data/services/native_file_ops_service.dart';
 
 typedef _Handler = Future<ResponseBody> Function(
   RequestOptions options,
@@ -371,6 +372,50 @@ void main() {
     expect(content.last['text'].toString(), contains('3 张'));
     expect(res.name, 'Gemini猫娘');
     expect(res.work, '未知');
+  });
+  test('SettingsRepository persists defaultFolderOpenerId and label', () async {
+    SharedPreferences.setMockInitialValues({});
+    final repo = SettingsRepository(secureStorage: _MemorySecureStorage());
+    final initial = await repo.load();
+    expect(initial.hasDefaultFolderOpener, isFalse);
+    expect(initial.defaultFolderOpenerId, isEmpty);
+
+    await repo.save(
+      initial.copyWith(
+        defaultFolderOpenerId: 'mt:bin.mt.plus',
+        defaultFolderOpenerLabel: 'MT 管理器',
+      ),
+    );
+    final reloaded = await repo.load();
+    expect(reloaded.hasDefaultFolderOpener, isTrue);
+    expect(reloaded.defaultFolderOpenerId, 'mt:bin.mt.plus');
+    expect(reloaded.defaultFolderOpenerLabel, 'MT 管理器');
+
+    await repo.save(
+      reloaded.copyWith(
+        defaultFolderOpenerId: '',
+        defaultFolderOpenerLabel: '',
+      ),
+    );
+    final cleared = await repo.load();
+    expect(cleared.hasDefaultFolderOpener, isFalse);
+  });
+
+  test('FolderOpenerOption.fromMap parses iconBytes cleanly', () {
+    final option = FolderOpenerOption.fromMap({
+      'id': 'mt:bin.mt.plus',
+      'label': 'MT 管理器',
+      'packageName': 'bin.mt.plus',
+      'activityName': 'bin.mt.plus.OpenFileActivity',
+      'isMtManager': true,
+      'subtitle': '官方适配 · 直达高亮定位',
+      'iconBytes': Uint8List.fromList([137, 80, 78, 71]),
+    });
+    expect(option.id, 'mt:bin.mt.plus');
+    expect(option.label, 'MT 管理器');
+    expect(option.isMtManager, isTrue);
+    expect(option.iconBytes, isNotNull);
+    expect(option.iconBytes!.length, 4);
   });
 }
 
