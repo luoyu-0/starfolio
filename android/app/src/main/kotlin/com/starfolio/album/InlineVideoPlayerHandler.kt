@@ -14,20 +14,25 @@ import io.flutter.plugin.common.MethodChannel
 import io.flutter.view.TextureRegistry
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 零第三方依赖的 Android 原生应用内视频播放器桥接。
- * 基于 Flutter [TextureRegistry] + [Surface] + [MediaPlayer]。
+ * - 使用单线程后台准备 MediaMetadataRetriever 与 setDataSource，消除起播主线程 I/O 卡顿；
+ * - 优先使用 SurfaceProducer（Impeller HardwareBuffer 零拷贝），不支持时回退 SurfaceTextureEntry；
+ * - 通过 MethodChannel 主动回调 onCompleted 事件，降低 Dart 轮询开销。
  */
 class InlineVideoPlayerHandler(
     private val activity: Activity,
     private val textureRegistry: TextureRegistry,
+    private val channel: MethodChannel? = null,
 ) : MethodChannel.MethodCallHandler {
 
     private class PlayerEntry(
-        val textureEntry: TextureRegistry.SurfaceTextureEntry,
-        val surface: Surface,
+        val surfaceProducer: TextureRegistry.SurfaceProducer?,
+        val textureEntry: TextureRegistry.SurfaceTextureEntry?,
+        var surface: Surface?,
         val mediaPlayer: MediaPlayer,
         var width: Int = 0,
         var height: Int = 0,
@@ -36,12 +41,15 @@ class InlineVideoPlayerHandler(
         var muted: Boolean = false,
         var prepared: Boolean = false,
         var completed: Boolean = false,
-        var disposed: Boolean = false,
+        @Volatile var disposed: Boolean = false,
     ) {
-        val textureId: Long get() = textureEntry.id()
+        val lock = Any()
+        val textureId: Long
+            get() = surfaceProducer?.id() ?: textureEntry!!.id()
     }
 
     private val players = ConcurrentHashMap<Long, PlayerEntry>()
+    private val prepExecutor = Executors.newSingleThreadExecutor()
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
@@ -168,15 +176,60 @@ class InlineVideoPlayerHandler(
             return
         }
 
-        val textureEntry = textureRegistry.createSurfaceTexture()
-        val surface = Surface(textureEntry.surfaceTexture())
+        val producer = try {
+            textureRegistry.createSurfaceProducer()
+        } catch (_: Throwable) {
+            null
+        }
+        val legacyTextureEntry = if (producer == null) {
+            textureRegistry.createSurfaceTexture()
+        } else {
+            null
+        }
+        val initialSurface = if (producer != null) {
+            producer.surface
+        } else {
+            Surface(legacyTextureEntry!!.surfaceTexture())
+        }
         val mediaPlayer = MediaPlayer()
         val entry = PlayerEntry(
-            textureEntry = textureEntry,
-            surface = surface,
+            surfaceProducer = producer,
+            textureEntry = legacyTextureEntry,
+            surface = initialSurface,
             mediaPlayer = mediaPlayer,
         )
         players[entry.textureId] = entry
+
+        if (producer != null) {
+            try {
+                producer.setCallback(
+                    object : TextureRegistry.SurfaceProducer.Callback {
+                        override fun onSurfaceAvailable() {
+                            synchronized(entry.lock) {
+                                if (entry.disposed) return
+                                try {
+                                    val newSurface = producer.surface
+                                    entry.surface = newSurface
+                                    entry.mediaPlayer.setSurface(newSurface)
+                                } catch (_: Exception) {
+                                }
+                            }
+                        }
+
+                        override fun onSurfaceCleanup() {
+                            synchronized(entry.lock) {
+                                if (entry.disposed) return
+                                try {
+                                    entry.mediaPlayer.setSurface(null)
+                                } catch (_: Exception) {
+                                }
+                            }
+                        }
+                    },
+                )
+            } catch (_: Throwable) {
+            }
+        }
 
         val replied = AtomicBoolean(false)
         fun replyError(code: String, message: String) {
@@ -190,103 +243,138 @@ class InlineVideoPlayerHandler(
             }
         }
 
-        try {
-            mediaPlayer.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
-                    .build(),
-            )
-            mediaPlayer.setSurface(surface)
-
-            val contentUri = mediaStoreId.toLongOrNull()?.let { id ->
-                ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id)
+        prepExecutor.execute {
+            if (entry.disposed) {
+                replyError("DISPOSED", "视频已关闭")
+                return@execute
             }
-            val sourceBound = bindDataSource(mediaPlayer, entry, contentUri, filePath)
-            if (!sourceBound) {
-                replyError("OPEN_FAILED", "无法打开视频文件，请确认原视频仍存在")
-                return
-            }
-
-            mediaPlayer.setOnVideoSizeChangedListener { _, w, h ->
-                if (w > 0 && h > 0 && !entry.disposed) {
-                    applyDisplaySize(entry, w, h)
-                }
-            }
-
-            mediaPlayer.setOnCompletionListener {
-                if (!entry.disposed) {
-                    entry.completed = true
-                }
-            }
-
-            mediaPlayer.setOnErrorListener { _, what, extra ->
-                if (!entry.prepared) {
-                    replyError("DECODE_ERROR", "视频解码失败（$what/$extra），可尝试使用外部播放器打开")
-                }
-                true
-            }
-
-            mediaPlayer.setOnPreparedListener { mp ->
-                if (entry.disposed) return@setOnPreparedListener
-                entry.prepared = true
-                val rawDur = try {
-                    mp.duration
-                } catch (_: Exception) {
-                    0
-                }
-                if (rawDur > 0) entry.durationMs = rawDur
-
-                val mpW = try {
-                    mp.videoWidth
-                } catch (_: Exception) {
-                    0
-                }
-                val mpH = try {
-                    mp.videoHeight
-                } catch (_: Exception) {
-                    0
-                }
-                if (entry.width <= 0 || entry.height <= 0) {
-                    if (mpW > 0 && mpH > 0) {
-                        applyDisplaySize(entry, mpW, mpH)
-                    }
-                }
-                try {
-                    if (entry.width > 0 && entry.height > 0) {
-                        textureEntry.surfaceTexture().setDefaultBufferSize(entry.width, entry.height)
-                    }
-                } catch (_: Exception) {
+            try {
+                val contentUri = mediaStoreId.toLongOrNull()?.let { id ->
+                    ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id)
                 }
 
-                if (autoPlay) {
-                    try {
-                        mp.start()
-                    } catch (_: Exception) {
+                // 在后台线程提前读取旋转角与宽高，避免 UI 线程阻塞。
+                if (contentUri != null) {
+                    readMetadata(entry, uri = contentUri, path = null)
+                } else if (filePath.isNotEmpty()) {
+                    val file = File(filePath)
+                    if (file.exists() && file.canRead()) {
+                        readMetadata(entry, uri = null, path = file.absolutePath)
                     }
                 }
 
-                if (replied.compareAndSet(false, true)) {
-                    activity.runOnUiThread {
-                        if (!activity.isFinishing && !activity.isDestroyed) {
-                            result.success(
-                                mapOf(
-                                    "textureId" to entry.textureId,
-                                    "width" to entry.width,
-                                    "height" to entry.height,
-                                    "durationMs" to entry.durationMs,
-                                    "isPlaying" to safeIsPlaying(mp),
-                                    "isMuted" to entry.muted,
-                                ),
-                            )
+                synchronized(entry.lock) {
+                    if (entry.disposed) {
+                        replyError("DISPOSED", "视频已关闭")
+                        return@execute
+                    }
+                    mediaPlayer.setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                            .build(),
+                    )
+                    entry.surface?.let { mediaPlayer.setSurface(it) }
+
+                    val sourceBound = bindDataSource(mediaPlayer, entry, contentUri, filePath)
+                    if (!sourceBound) {
+                        replyError("OPEN_FAILED", "无法打开视频文件，请确认原视频仍存在")
+                        return@execute
+                    }
+
+                    mediaPlayer.setOnVideoSizeChangedListener { _, w, h ->
+                        if (w > 0 && h > 0 && !entry.disposed) {
+                            applyDisplaySize(entry, w, h)
+                            applyBufferSize(entry)
                         }
                     }
-                }
-            }
 
-            mediaPlayer.prepareAsync()
-        } catch (e: Exception) {
-            replyError("CREATE_FAILED", e.message ?: "初始化视频播放器失败")
+                    mediaPlayer.setOnCompletionListener {
+                        if (!entry.disposed) {
+                            entry.completed = true
+                            activity.runOnUiThread {
+                                if (!entry.disposed && !activity.isFinishing && !activity.isDestroyed) {
+                                    try {
+                                        channel?.invokeMethod(
+                                            "onCompleted",
+                                            mapOf(
+                                                "textureId" to entry.textureId,
+                                                "durationMs" to entry.durationMs,
+                                            ),
+                                        )
+                                    } catch (_: Exception) {
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    mediaPlayer.setOnErrorListener { _, what, extra ->
+                        if (!entry.prepared) {
+                            replyError("DECODE_ERROR", "视频解码失败（$what/$extra），可尝试使用外部播放器打开")
+                        }
+                        true
+                    }
+
+                    mediaPlayer.setOnPreparedListener { mp ->
+                        synchronized(entry.lock) {
+                            if (entry.disposed) return@setOnPreparedListener
+                            entry.prepared = true
+                            val rawDur = try {
+                                mp.duration
+                            } catch (_: Exception) {
+                                0
+                            }
+                            if (rawDur > 0) entry.durationMs = rawDur
+
+                            val mpW = try {
+                                mp.videoWidth
+                            } catch (_: Exception) {
+                                0
+                            }
+                            val mpH = try {
+                                mp.videoHeight
+                            } catch (_: Exception) {
+                                0
+                            }
+                            if (entry.width <= 0 || entry.height <= 0) {
+                                if (mpW > 0 && mpH > 0) {
+                                    applyDisplaySize(entry, mpW, mpH)
+                                }
+                            }
+                            applyBufferSize(entry)
+
+                            if (autoPlay) {
+                                try {
+                                    mp.start()
+                                } catch (_: Exception) {
+                                }
+                            }
+                        }
+
+                        if (replied.compareAndSet(false, true)) {
+                            activity.runOnUiThread {
+                                if (!activity.isFinishing && !activity.isDestroyed) {
+                                    result.success(
+                                        mapOf(
+                                            "textureId" to entry.textureId,
+                                            "width" to entry.width,
+                                            "height" to entry.height,
+                                            "durationMs" to entry.durationMs,
+                                            "isPlaying" to safeIsPlaying(mp),
+                                            "isMuted" to entry.muted,
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    mediaPlayer.prepareAsync()
+                }
+            } catch (e: Exception) {
+                replyError("CREATE_FAILED", e.message ?: "初始化视频播放器失败")
+            }
         }
     }
 
@@ -298,13 +386,12 @@ class InlineVideoPlayerHandler(
     ): Boolean {
         if (contentUri != null) {
             try {
-                readMetadata(entry, uri = contentUri, path = null)
                 mediaPlayer.setDataSource(activity, contentUri)
                 return true
             } catch (_: Exception) {
                 try {
                     mediaPlayer.reset()
-                    mediaPlayer.setSurface(entry.surface)
+                    entry.surface?.let { mediaPlayer.setSurface(it) }
                 } catch (_: Exception) {
                 }
             }
@@ -314,7 +401,6 @@ class InlineVideoPlayerHandler(
             val file = File(filePath)
             if (file.exists() && file.canRead()) {
                 try {
-                    readMetadata(entry, uri = null, path = file.absolutePath)
                     mediaPlayer.setDataSource(file.absolutePath)
                     return true
                 } catch (_: Exception) {
@@ -322,6 +408,18 @@ class InlineVideoPlayerHandler(
             }
         }
         return false
+    }
+
+    private fun applyBufferSize(entry: PlayerEntry) {
+        if (entry.width <= 0 || entry.height <= 0) return
+        try {
+            if (entry.surfaceProducer != null) {
+                entry.surfaceProducer.setSize(entry.width, entry.height)
+            } else {
+                entry.textureEntry?.surfaceTexture()?.setDefaultBufferSize(entry.width, entry.height)
+            }
+        } catch (_: Exception) {
+        }
     }
 
     private fun readMetadata(entry: PlayerEntry, uri: Uri?, path: String?) {
@@ -403,25 +501,39 @@ class InlineVideoPlayerHandler(
 
     private fun disposeEntry(textureId: Long) {
         val entry = players.remove(textureId) ?: return
-        entry.disposed = true
-        try {
-            if (entry.prepared && entry.mediaPlayer.isPlaying) {
-                entry.mediaPlayer.stop()
+        synchronized(entry.lock) {
+            entry.disposed = true
+            try {
+                if (entry.prepared && entry.mediaPlayer.isPlaying) {
+                    entry.mediaPlayer.stop()
+                }
+            } catch (_: Exception) {
             }
-        } catch (_: Exception) {
-        }
-        try {
-            entry.mediaPlayer.setSurface(null)
-            entry.mediaPlayer.release()
-        } catch (_: Exception) {
-        }
-        try {
-            entry.surface.release()
-        } catch (_: Exception) {
-        }
-        try {
-            entry.textureEntry.release()
-        } catch (_: Exception) {
+            try {
+                entry.mediaPlayer.setSurface(null)
+                entry.mediaPlayer.release()
+            } catch (_: Exception) {
+            }
+            if (entry.surfaceProducer != null) {
+                try {
+                    entry.surfaceProducer.setCallback(null)
+                } catch (_: Exception) {
+                }
+                try {
+                    entry.surfaceProducer.release()
+                } catch (_: Exception) {
+                }
+            } else {
+                try {
+                    entry.surface?.release()
+                } catch (_: Exception) {
+                }
+                try {
+                    entry.textureEntry?.release()
+                } catch (_: Exception) {
+                }
+            }
+            entry.surface = null
         }
     }
 

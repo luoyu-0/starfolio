@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ComponentName
 import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
@@ -172,6 +173,24 @@ class FileOpsHandler(
             "openFolder" -> {
                 val folderPath = call.argument<String>("folderPath") ?: ""
                 result.success(openWithSystemChooser(folderPath))
+            }
+            "saveEditedImage" -> {
+                val bytes = call.argument<ByteArray>("bytes")
+                val originalPath = call.argument<String>("originalPath")?.trim().orEmpty()
+                val fileName = call.argument<String>("fileName")?.trim().orEmpty()
+                val overwrite = call.argument<Boolean>("overwrite") ?: false
+                if (bytes == null || bytes.isEmpty()) {
+                    result.success(mapOf("ok" to false, "error" to "编辑后的图片数据为空"))
+                    return
+                }
+                ioExecutor.execute {
+                    val outcome = saveEditedImage(bytes, originalPath, fileName, overwrite)
+                    activity.runOnUiThread {
+                        if (!activity.isFinishing && !activity.isDestroyed) {
+                            result.success(outcome)
+                        }
+                    }
+                }
             }
             else -> result.notImplemented()
         }
@@ -1129,6 +1148,169 @@ class FileOpsHandler(
             pm.resolveActivity(intent, PackageManager.ResolveInfoFlags.of(flags.toLong()))
         } else {
             pm.resolveActivity(intent, flags)
+        }
+    }
+
+    private fun saveEditedImage(
+        bytes: ByteArray,
+        originalPath: String,
+        requestedFileName: String,
+        overwrite: Boolean,
+    ): Map<String, Any?> {
+        val safeName = requestedFileName
+            .replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_")
+            .trim()
+            .ifEmpty { "edited_${System.currentTimeMillis()}.jpg" }
+        val finalName = if (safeName.endsWith(".jpg", ignoreCase = true) ||
+            safeName.endsWith(".jpeg", ignoreCase = true)
+        ) {
+            safeName
+        } else {
+            "$safeName.jpg"
+        }
+
+        return try {
+            if (overwrite && originalPath.isNotEmpty()) {
+                val target = File(originalPath)
+                if (!target.exists() || !target.isFile) {
+                    return mapOf("ok" to false, "error" to "原文件不存在，无法覆盖")
+                }
+                val parent = target.parentFile
+                    ?: return mapOf("ok" to false, "error" to "无法定位原图目录")
+                val storageCanonical = Environment.getExternalStorageDirectory().canonicalFile
+                val parentCanonical = parent.canonicalPath
+                if (parentCanonical != storageCanonical.path &&
+                    !parentCanonical.startsWith("${storageCanonical.path}${File.separator}")
+                ) {
+                    return mapOf("ok" to false, "error" to "目标目录越界，已安全拦截")
+                }
+                val temp = File(parent, ".starfolio_edit_${System.nanoTime()}_${target.name}")
+                temp.outputStream().use { it.write(bytes) }
+                if (!temp.exists() || temp.length() != bytes.size.toLong()) {
+                    temp.delete()
+                    return mapOf("ok" to false, "error" to "写入临时文件校验失败")
+                }
+                val origMtime = target.lastModified()
+                if (!temp.renameTo(target)) {
+                    try {
+                        temp.inputStream().use { input ->
+                            target.outputStream().use { output -> input.copyTo(output) }
+                        }
+                        temp.delete()
+                    } catch (e: Exception) {
+                        temp.delete()
+                        return mapOf("ok" to false, "error" to "覆盖原图失败：${e.message}")
+                    }
+                }
+                if (origMtime > 0L) target.setLastModified(origMtime)
+                val newId = scanAndResolveMediaId(target.absolutePath, target.absolutePath, "image/jpeg")
+                val relPath = parent.absolutePath
+                    .removePrefix(storageCanonical.path)
+                    .trim('/')
+                return mapOf(
+                    "ok" to true,
+                    "mediaStoreId" to newId,
+                    "savedPath" to target.absolutePath,
+                    "relativePath" to relPath,
+                    "displayName" to target.name,
+                    "overwritten" to true,
+                    "error" to null,
+                )
+            }
+
+            // 默认另存新图：Android 10+ 优先走 MediaStore IS_PENDING，无需额外文件管理权限。
+            val storageRoot = Environment.getExternalStorageDirectory().absolutePath
+            var relativeDir = "Pictures/StarfolioEdited"
+            if (originalPath.isNotEmpty()) {
+                val origFile = File(originalPath)
+                val parentPath = origFile.parentFile?.absolutePath.orEmpty()
+                if (parentPath.startsWith(storageRoot)) {
+                    val candidate = parentPath.removePrefix(storageRoot).trim('/')
+                    if (candidate.startsWith("DCIM", ignoreCase = true) ||
+                        candidate.startsWith("Pictures", ignoreCase = true) ||
+                        candidate.startsWith("Download", ignoreCase = true)
+                    ) {
+                        relativeDir = candidate
+                    }
+                }
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = activity.applicationContext.contentResolver
+                val normalizedRel = if (relativeDir.endsWith('/')) relativeDir else "$relativeDir/"
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, finalName)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, normalizedRel)
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: return mapOf("ok" to false, "error" to "创建相册条目失败")
+                try {
+                    resolver.openOutputStream(uri)?.use { it.write(bytes) }
+                        ?: throw IllegalStateException("无法打开写入流")
+                    values.clear()
+                    values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                } catch (e: Exception) {
+                    try {
+                        resolver.delete(uri, null, null)
+                    } catch (_: Exception) {
+                    }
+                    return mapOf("ok" to false, "error" to "写入相册失败：${e.message}")
+                }
+                val mediaId = try {
+                    ContentUris.parseId(uri).takeIf { it > 0L }?.toString()
+                } catch (_: Exception) {
+                    null
+                }
+                val savedPath = queryPathByUri(uri) ?: "$storageRoot/$relativeDir/$finalName"
+                return mapOf(
+                    "ok" to true,
+                    "mediaStoreId" to mediaId,
+                    "savedPath" to savedPath,
+                    "relativePath" to relativeDir,
+                    "displayName" to finalName,
+                    "overwritten" to false,
+                    "error" to null,
+                )
+            }
+
+            val outDir = File(storageRoot, relativeDir)
+            if (!outDir.exists() && !outDir.mkdirs()) {
+                return mapOf("ok" to false, "error" to "无法创建保存目录")
+            }
+            val dst = reserveUniqueFile(outDir, finalName)
+            dst.outputStream().use { it.write(bytes) }
+            val newId = scanAndResolveMediaId(dst.absolutePath, dst.absolutePath, "image/jpeg")
+            mapOf(
+                "ok" to true,
+                "mediaStoreId" to newId,
+                "savedPath" to dst.absolutePath,
+                "relativePath" to relativeDir,
+                "displayName" to dst.name,
+                "overwritten" to false,
+                "error" to null,
+            )
+        } catch (e: Exception) {
+            mapOf("ok" to false, "error" to (e.message ?: "保存编辑图片失败"))
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun queryPathByUri(uri: Uri): String? {
+        return try {
+            activity.applicationContext.contentResolver.query(
+                uri,
+                arrayOf(MediaStore.MediaColumns.DATA),
+                null,
+                null,
+                null,
+            )?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        } catch (_: Exception) {
+            null
         }
     }
 

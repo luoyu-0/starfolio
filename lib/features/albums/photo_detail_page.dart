@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,9 +11,11 @@ import '../../core/utils/naming_formatter.dart';
 import '../../data/models/domain_models.dart';
 import '../../data/services/inline_video_controller.dart';
 import '../../data/services/native_file_ops_service.dart';
+import '../../shared/widgets/app_toast.dart';
 import '../../shared/widgets/asset_thumbnail.dart';
 import '../../shared/widgets/liquid_glass.dart';
 import '../../shared/widgets/section_card.dart';
+import '../editor/image_editor_page.dart';
 import '../pipeline/classification_pipeline.dart';
 import '../settings/character_glossary_sheet.dart';
 
@@ -46,7 +50,9 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
   bool _chromeVisible = true;
   bool _isZoomed = false;
   bool _isVideoScrubbing = false;
+  bool _isCurrentVideoPlaying = false;
   int _videoAutoPlaySignal = 0;
+  Timer? _chromeAutoHideTimer;
   int _pointerCount = 0;
   final Set<int> _activePointers = <int>{};
   bool _reclassifying = false;
@@ -121,6 +127,8 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
 
   @override
   void dispose() {
+    _chromeAutoHideTimer?.cancel();
+    _chromeAutoHideTimer = null;
     _activePointers.clear();
     _pointerCount = 0;
     _refreshDetailsSheet = null;
@@ -165,15 +173,65 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
           isVideo: photo.isVideo,
         );
     if (!mounted || ok) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          photo.isVideo
+    showAppSnackBar(context, photo.isVideo
               ? '暂时无法调起系统分享，请确认原视频仍存在'
-              : '暂时无法调起系统分享，请确认原图仍存在',
-        ),
+              : '暂时无法调起系统分享，请确认原图仍存在');
+  }
+
+  Future<void> _toggleFavoriteCurrent() async {
+    final photo = _currentPhoto;
+    if (photo == null) return;
+    final nextFav = !photo.isFavorite;
+    setState(() {
+      _photos[_currentIndex] = photo.copyWithFavorite(nextFav);
+    });
+    await ref
+        .read(appDatabaseProvider)
+        .setPhotoFavorite(photo.photoId, nextFav);
+    ref.read(dataRevisionProvider.notifier).state++;
+    if (!mounted) return;
+    showAppSnackBar(context, nextFav ? '已收藏' : '已取消收藏');
+  }
+
+  Future<void> _editCurrentPhoto() async {
+    final photo = _currentPhoto;
+    if (photo == null || photo.isVideo || photo.isTrashed) return;
+    final result = await Navigator.of(context).push<ImageEditSaveResult>(
+      MaterialPageRoute(
+        builder: (_) => ImageEditorPage(photo: photo),
       ),
     );
+    if (result == null || !mounted) return;
+    // 刷新相册索引与缩略图缓存，覆盖原图时强制重新拉取。
+    if (result.overwritten) {
+      PaintingBinding.instance.imageCache.clear();
+    } else {
+      unawaited(
+        ref.read(classificationPipelineProvider.notifier).scanOnly(),
+      );
+    }
+    ref.read(dataRevisionProvider.notifier).state++;
+    final updated =
+        await ref.read(appDatabaseProvider).getPhotoDetail(photo.photoId);
+    if (updated != null && mounted && _currentIndex < _photos.length) {
+      setState(() {
+        _photos[_currentIndex] = updated;
+      });
+    }
+    if (!mounted) return;
+    showAppSnackBar(
+      context,
+      result.overwritten ? '已覆盖保存编辑结果' : '已另存编辑副本到相册',
+    );
+  }
+
+  void _scheduleAutoHideChromeForVideo() {
+    _chromeAutoHideTimer?.cancel();
+    if (!_isCurrentVideoPlaying || _isVideoScrubbing || !_chromeVisible) return;
+    _chromeAutoHideTimer = Timer(const Duration(seconds: 3), () {
+      if (!mounted || !_isCurrentVideoPlaying || _isVideoScrubbing) return;
+      setState(() => _chromeVisible = false);
+    });
   }
 
   Future<void> _openVideoExternally() async {
@@ -201,9 +259,7 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
             mimeType: photo.mimeType,
           );
       if (!mounted || ok) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('未找到可用的视频播放器，请确认原视频仍存在')),
-      );
+      showAppSnackBar(context, '未找到可用的视频播放器，请确认原视频仍存在');
     } finally {
       if (mounted) setState(() => _openingExternalVideo = false);
     }
@@ -284,9 +340,7 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
     ref.read(dataRevisionProvider.notifier).state++;
     await _refreshCurrentPhoto();
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('已归入「${picked.name}」')),
-    );
+    showAppSnackBar(context, '已归入「${picked.name}」');
   }
 
   Future<void> _physicalOrganizeCurrent() async {
@@ -380,19 +434,13 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
       ref.read(dataRevisionProvider.notifier).state++;
       await _refreshCurrentPhoto();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            summary.succeeded > 0
+      showAppSnackBar(context, summary.succeeded > 0
                 ? '已完成物理整理（可在设置 → 整理记录中撤销）'
                 : (summary.skippedCamera > 0
                     ? '已受相机目录保护跳过（可在设置中关闭保护）'
                     : (summary.errors.isNotEmpty
                         ? summary.errors.first
-                        : '物理整理未执行')),
-          ),
-        ),
-      );
+                        : '物理整理未执行')));
     } finally {
       if (mounted) setState(() => _organizing = false);
     }
@@ -420,21 +468,9 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
         ref.read(dataRevisionProvider.notifier).state++;
         await _refreshCurrentPhoto();
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              '已移至 ${AppDefaults.defaultVideoFolder}（可在设置 → 整理记录中撤销）',
-            ),
-          ),
-        );
+        showAppSnackBar(context, '已移至 ${AppDefaults.defaultVideoFolder}（可在设置 → 整理记录中撤销）');
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              summary.errors.isNotEmpty ? summary.errors.first : '视频移动未执行',
-            ),
-          ),
-        );
+        showAppSnackBar(context, summary.errors.isNotEmpty ? summary.errors.first : '视频移动未执行');
       }
     } finally {
       if (mounted) setState(() => _organizing = false);
@@ -520,17 +556,9 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
           }
         });
         ref.read(dataRevisionProvider.notifier).state++;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('已重命名为「$updatedName」')),
-        );
+        showAppSnackBar(context, '已重命名为「$updatedName」');
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              summary.errors.isNotEmpty ? summary.errors.first : '重命名失败',
-            ),
-          ),
-        );
+        showAppSnackBar(context, summary.errors.isNotEmpty ? summary.errors.first : '重命名失败');
       }
     } finally {
       if (mounted) setState(() => _organizing = false);
@@ -570,11 +598,7 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
       revisionNotifier.state++;
       if (!mounted) return;
       _removeItemAtAndSync(removedIndex);
-      messenger.hideCurrentSnackBar();
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(photo.isVideo ? '已将视频移入回收站' : '已移入回收站'),
-          action: SnackBarAction(
+      showAppSnackBarWithMessenger(messenger, photo.isVideo ? '已将视频移入回收站' : '已移入回收站', action: SnackBarAction(
             label: '撤销',
             onPressed: () async {
               await db.restorePhotosFromTrash([photo.photoId]);
@@ -593,14 +617,10 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                 _pageController.jumpToPage(_currentIndex);
               }
             },
-          ),
-        ),
-      );
+          ));
     } catch (e) {
       if (!mounted) return;
-      messenger.showSnackBar(
-        SnackBar(content: Text('移入回收站失败：$e')),
-      );
+      showAppSnackBarWithMessenger(messenger, '移入回收站失败：$e');
     }
   }
 
@@ -616,14 +636,10 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
       ref.read(dataRevisionProvider.notifier).state++;
       if (!mounted) return;
       _removeItemAtAndSync(removedIndex);
-      messenger.showSnackBar(
-        SnackBar(content: Text(photo.isVideo ? '已恢复视频' : '已从回收站恢复')),
-      );
+      showAppSnackBarWithMessenger(messenger, photo.isVideo ? '已恢复视频' : '已从回收站恢复');
     } catch (e) {
       if (!mounted) return;
-      messenger.showSnackBar(
-        SnackBar(content: Text('恢复失败：$e')),
-      );
+      showAppSnackBarWithMessenger(messenger, '恢复失败：$e');
     }
   }
 
@@ -668,14 +684,10 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
       ref.read(dataRevisionProvider.notifier).state++;
       if (!mounted) return;
       _removeItemAtAndSync(removedIndex);
-      messenger.showSnackBar(
-        SnackBar(content: Text(photo.isVideo ? '已彻底删除视频' : '已彻底删除照片')),
-      );
+      showAppSnackBarWithMessenger(messenger, photo.isVideo ? '已彻底删除视频' : '已彻底删除照片');
     } catch (e) {
       if (!mounted) return;
-      messenger.showSnackBar(
-        SnackBar(content: Text('彻底删除失败：$e')),
-      );
+      showAppSnackBarWithMessenger(messenger, '彻底删除失败：$e');
     }
   }
 
@@ -708,17 +720,13 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
       }
       _lastReclassifyMessage = result.message;
       _lastReclassifyOk = result.ok;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(result.message)),
-      );
+      showAppSnackBar(context, result.message);
     } catch (e) {
       if (!mounted) return;
       final msg = '重新识别失败：$e';
       _lastReclassifyMessage = msg;
       _lastReclassifyOk = false;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(msg)),
-      );
+      showAppSnackBar(context, msg);
     } finally {
       if (mounted) {
         setState(() => _reclassifying = false);
@@ -733,9 +741,7 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
     final asset = await AssetEntity.fromId(photo.mediaStoreId);
     if (!mounted) return;
     if (asset == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('原图不可访问，无法提取角色特征')),
-      );
+      showAppSnackBar(context, '原图不可访问，无法提取角色特征');
       return;
     }
     await showCharacterProfileEditorDialog(
@@ -773,9 +779,7 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
             if (!ctx.mounted) return;
             Navigator.of(ctx).pop();
             if (!mounted) return;
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('已复制文件夹路径')),
-            );
+            showAppSnackBar(context, '已复制文件夹路径');
           },
         ),
       );
@@ -791,9 +795,7 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
       if (!mounted || ok) return;
       await Clipboard.setData(ClipboardData(text: trimmed));
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('无法启动「${picked.label}」，已复制文件夹路径')),
-      );
+      showAppSnackBar(context, '无法启动「${picked.label}」，已复制文件夹路径');
     } finally {
       if (mounted) setState(() => _openingFolder = false);
     }
@@ -849,6 +851,12 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
               Navigator.of(ctx).pop();
               _openFolder(latestPhoto);
             },
+            onPhysicalOrganize: latestPhoto.isVideo || latestPhoto.isTrashed
+                ? null
+                : () {
+                    Navigator.of(ctx).pop();
+                    _physicalOrganizeCurrent();
+                  },
           );
         },
       ),
@@ -995,10 +1003,13 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                                     : const PageScrollPhysics(),
                                 itemCount: _photos.length,
                                 onPageChanged: (idx) {
+                                  _chromeAutoHideTimer?.cancel();
                                   setState(() {
                                     _currentIndex = idx;
                                     _isZoomed = false;
                                     _isVideoScrubbing = false;
+                                    _isCurrentVideoPlaying = false;
+                                    _chromeVisible = true;
                                     _dragOffsetY = 0.0;
                                   });
                                 },
@@ -1016,15 +1027,41 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                                       autoPlaySignal: idx == _currentIndex
                                           ? _videoAutoPlaySignal
                                           : 0,
-                                      onToggleChrome: () => setState(
-                                        () => _chromeVisible = !_chromeVisible,
-                                      ),
+                                      onToggleChrome: () {
+                                        setState(
+                                          () => _chromeVisible = !_chromeVisible,
+                                        );
+                                        if (_chromeVisible) {
+                                          _scheduleAutoHideChromeForVideo();
+                                        } else {
+                                          _chromeAutoHideTimer?.cancel();
+                                        }
+                                      },
+                                      onPlayingChanged: (playing) {
+                                        if (idx != _currentIndex) return;
+                                        if (_isCurrentVideoPlaying != playing) {
+                                          setState(
+                                            () => _isCurrentVideoPlaying =
+                                                playing,
+                                          );
+                                        }
+                                        if (playing) {
+                                          _scheduleAutoHideChromeForVideo();
+                                        } else {
+                                          _chromeAutoHideTimer?.cancel();
+                                        }
+                                      },
                                       onScrubbingChanged: (scrubbing) {
                                         if (idx == _currentIndex &&
                                             _isVideoScrubbing != scrubbing) {
                                           setState(
                                             () => _isVideoScrubbing = scrubbing,
                                           );
+                                          if (scrubbing) {
+                                            _chromeAutoHideTimer?.cancel();
+                                          } else {
+                                            _scheduleAutoHideChromeForVideo();
+                                          }
                                         }
                                       },
                                       onOpenExternalFallback:
@@ -1144,7 +1181,7 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                                         ],
                                       ),
                                     ),
-                                  if (!photo.isTrashed)
+                                  if (!photo.isTrashed) ...[
                                     IconButton(
                                       tooltip: '重命名',
                                       onPressed:
@@ -1154,6 +1191,16 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                                         color: Colors.white,
                                       ),
                                     ),
+                                    if (!photo.isVideo)
+                                      IconButton(
+                                        tooltip: '详情',
+                                        onPressed: _showDetailsSheet,
+                                        icon: const Icon(
+                                          Icons.info_outline_rounded,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                  ],
                                 ],
                               ),
                             ),
@@ -1186,19 +1233,42 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                                 child: ConstrainedBox(
                                   constraints:
                                       const BoxConstraints(maxWidth: 520),
-                                  child: LiquidGlassSurface(
-                                    borderRadius: BorderRadius.circular(28),
-                                    blurSigma: 14,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 6,
-                                    ),
-                                    child: Row(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.spaceAround,
-                                      children: _buildBottomActions(photo),
-                                    ),
-                                  ),
+                                  child: (photo.isVideo && _isCurrentVideoPlaying)
+                                      ? Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 6,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xBA101522),
+                                            borderRadius:
+                                                BorderRadius.circular(28),
+                                            border: Border.all(
+                                              color: const Color(0x2EFFFFFF),
+                                            ),
+                                          ),
+                                          child: Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.spaceAround,
+                                            children:
+                                                _buildBottomActions(photo),
+                                          ),
+                                        )
+                                      : LiquidGlassSurface(
+                                          borderRadius:
+                                              BorderRadius.circular(28),
+                                          blurSigma: 14,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 6,
+                                          ),
+                                          child: Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.spaceAround,
+                                            children:
+                                                _buildBottomActions(photo),
+                                          ),
+                                        ),
                                 ),
                               ),
                             ),
@@ -1257,9 +1327,12 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
           onTap: _shareCurrent,
         ),
         _ViewerActionButton(
-          icon: Icons.drive_file_rename_outline_rounded,
-          label: '重命名',
-          onTap: _organizing ? null : _renameCurrent,
+          icon: photo.isFavorite
+              ? Icons.favorite_rounded
+              : Icons.favorite_border_rounded,
+          label: photo.isFavorite ? '已收藏' : '收藏',
+          onTap: _toggleFavoriteCurrent,
+          destructive: photo.isFavorite,
         ),
         _ViewerActionButton(
           icon: Icons.drive_file_move_outline,
@@ -1287,19 +1360,22 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
         onTap: _shareCurrent,
       ),
       _ViewerActionButton(
+        icon: photo.isFavorite
+            ? Icons.favorite_rounded
+            : Icons.favorite_border_rounded,
+        label: photo.isFavorite ? '已收藏' : '收藏',
+        onTap: _toggleFavoriteCurrent,
+        destructive: photo.isFavorite,
+      ),
+      _ViewerActionButton(
+        icon: Icons.edit_outlined,
+        label: '编辑',
+        onTap: _organizing ? null : _editCurrentPhoto,
+      ),
+      _ViewerActionButton(
         icon: Icons.drive_file_move_outline,
         label: '改分类',
         onTap: _changeCategory,
-      ),
-      _ViewerActionButton(
-        icon: Icons.folder_copy_outlined,
-        label: _organizing ? '整理中' : '物理整理',
-        onTap: _organizing ? null : _physicalOrganizeCurrent,
-      ),
-      _ViewerActionButton(
-        icon: Icons.info_outline_rounded,
-        label: '详情',
-        onTap: _showDetailsSheet,
       ),
       _ViewerActionButton(
         icon: Icons.delete_outline_rounded,
@@ -1328,6 +1404,7 @@ class _InlineVideoSlide extends StatefulWidget {
     required this.chromeVisible,
     required this.autoPlaySignal,
     required this.onToggleChrome,
+    required this.onPlayingChanged,
     required this.onScrubbingChanged,
     required this.onOpenExternalFallback,
   });
@@ -1338,6 +1415,7 @@ class _InlineVideoSlide extends StatefulWidget {
   final bool chromeVisible;
   final int autoPlaySignal;
   final VoidCallback onToggleChrome;
+  final ValueChanged<bool> onPlayingChanged;
   final ValueChanged<bool> onScrubbingChanged;
   final VoidCallback onOpenExternalFallback;
 
@@ -1362,6 +1440,9 @@ class _InlineVideoSlideState extends State<_InlineVideoSlide>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.isActive && !widget.isActive) {
       _releasePlayer();
+    }
+    if (oldWidget.chromeVisible != widget.chromeVisible) {
+      _controller?.setProgressPollingEnabled(widget.chromeVisible);
     }
     if (widget.isActive && widget.autoPlaySignal != oldWidget.autoPlaySignal) {
       _startOrTogglePlay();
@@ -1399,7 +1480,9 @@ class _InlineVideoSlideState extends State<_InlineVideoSlide>
   }
 
   void _onControllerChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    widget.onPlayingChanged(_controller?.isPlaying ?? false);
+    setState(() {});
   }
 
   Future<void> _startOrTogglePlay() async {
@@ -1412,7 +1495,9 @@ class _InlineVideoSlideState extends State<_InlineVideoSlide>
       return;
     }
     _releasePlayer();
-    final ctrl = InlineVideoController()..addListener(_onControllerChanged);
+    final ctrl = InlineVideoController()
+      ..setProgressPollingEnabled(widget.chromeVisible)
+      ..addListener(_onControllerChanged);
     setState(() {
       _controller = ctrl;
       _hasStarted = true;
@@ -1460,9 +1545,7 @@ class _InlineVideoSlideState extends State<_InlineVideoSlide>
     final durationMs = (ctrl != null && ctrl.durationMs > 0)
         ? ctrl.durationMs
         : widget.photo.durationMs;
-    final posMs = _scrubValueMs?.round() ?? (ctrl?.positionMs ?? 0);
     final safeMaxMs = durationMs > 0 ? durationMs.toDouble() : 1.0;
-    final sliderValue = posMs.toDouble().clamp(0.0, safeMaxMs);
 
     return Stack(
       fit: StackFit.expand,
@@ -1475,7 +1558,9 @@ class _InlineVideoSlideState extends State<_InlineVideoSlide>
             child: isReady
                 ? AspectRatio(
                     aspectRatio: ctrl.aspectRatio > 0 ? ctrl.aspectRatio : 16 / 9,
-                    child: Texture(textureId: ctrl.textureId!),
+                    child: RepaintBoundary(
+                      child: Texture(textureId: ctrl.textureId!),
+                    ),
                   )
                 : Hero(
                     tag: 'photo_${widget.photo.photoId}',
@@ -1555,10 +1640,16 @@ class _InlineVideoSlideState extends State<_InlineVideoSlide>
                       child: InkWell(
                         customBorder: const CircleBorder(),
                         onTap: isInitializing ? null : _startOrTogglePlay,
-                        child: LiquidGlassSurface(
-                          borderRadius: BorderRadius.circular(999),
-                          blurSigma: 14,
+                        child: Container(
                           padding: const EdgeInsets.all(18),
+                          decoration: BoxDecoration(
+                            color: const Color(0x9E101522),
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: const Color(0x38FFFFFF),
+                              width: 1.0,
+                            ),
+                          ),
                           child: isInitializing
                               ? const SizedBox(
                                   width: 34,
@@ -1636,103 +1727,118 @@ class _InlineVideoSlideState extends State<_InlineVideoSlide>
               child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 520),
-                  child: LiquidGlassSurface(
-                    borderRadius: BorderRadius.circular(20),
-                    blurSigma: 14,
+                  child: Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 10,
                       vertical: 4,
                     ),
-                    child: Row(
-                      children: [
-                        IconButton(
-                          tooltip: isCompleted
-                              ? '重播'
-                              : (isPlaying ? '暂停' : '播放'),
-                          visualDensity: VisualDensity.compact,
-                          onPressed: _startOrTogglePlay,
-                          icon: Icon(
-                            isCompleted
-                                ? Icons.replay_rounded
-                                : (isPlaying
-                                    ? Icons.pause_rounded
-                                    : Icons.play_arrow_rounded),
-                            color: Colors.white,
-                            size: 22,
-                          ),
-                        ),
-                        Text(
-                          _PhotoDetailPageState._formatDuration(posMs),
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 11,
-                            fontFeatures: [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                        Expanded(
-                          child: SliderTheme(
-                            data: SliderTheme.of(context).copyWith(
-                              trackHeight: 2.5,
-                              thumbShape: const RoundSliderThumbShape(
-                                enabledThumbRadius: 6,
+                    decoration: BoxDecoration(
+                      color: const Color(0xBA101522),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: const Color(0x2EFFFFFF),
+                      ),
+                    ),
+                    child: ValueListenableBuilder<int>(
+                      valueListenable: ctrl.positionMsNotifier,
+                      builder: (context, livePosMs, _) {
+                        final curPos = _scrubValueMs?.round() ?? livePosMs;
+                        final curSlider =
+                            curPos.toDouble().clamp(0.0, safeMaxMs);
+                        return Row(
+                          children: [
+                            IconButton(
+                              tooltip: isCompleted
+                                  ? '重播'
+                                  : (isPlaying ? '暂停' : '播放'),
+                              visualDensity: VisualDensity.compact,
+                              onPressed: _startOrTogglePlay,
+                              icon: Icon(
+                                isCompleted
+                                    ? Icons.replay_rounded
+                                    : (isPlaying
+                                        ? Icons.pause_rounded
+                                        : Icons.play_arrow_rounded),
+                                color: Colors.white,
+                                size: 22,
                               ),
-                              overlayShape: const RoundSliderOverlayShape(
-                                overlayRadius: 12,
+                            ),
+                            Text(
+                              _PhotoDetailPageState._formatDuration(curPos),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontFeatures: [FontFeature.tabularFigures()],
                               ),
-                              activeTrackColor: Colors.white,
-                              inactiveTrackColor:
-                                  Colors.white.withValues(alpha: 0.30),
-                              thumbColor: Colors.white,
                             ),
-                            child: Slider(
-                              value: sliderValue,
-                              min: 0.0,
-                              max: safeMaxMs,
-                              onChangeStart: (_) {
-                                widget.onScrubbingChanged(true);
-                              },
-                              onChanged: (v) {
-                                setState(() => _scrubValueMs = v);
-                              },
-                              onChangeEnd: (v) {
-                                widget.onScrubbingChanged(false);
-                                setState(() => _scrubValueMs = null);
-                                ctrl.seekTo(v.round());
-                              },
+                            Expanded(
+                              child: SliderTheme(
+                                data: SliderTheme.of(context).copyWith(
+                                  trackHeight: 2.5,
+                                  thumbShape: const RoundSliderThumbShape(
+                                    enabledThumbRadius: 6,
+                                  ),
+                                  overlayShape: const RoundSliderOverlayShape(
+                                    overlayRadius: 12,
+                                  ),
+                                  activeTrackColor: Colors.white,
+                                  inactiveTrackColor:
+                                      Colors.white.withValues(alpha: 0.30),
+                                  thumbColor: Colors.white,
+                                ),
+                                child: Slider(
+                                  value: curSlider,
+                                  min: 0.0,
+                                  max: safeMaxMs,
+                                  onChangeStart: (_) {
+                                    widget.onScrubbingChanged(true);
+                                  },
+                                  onChanged: (v) {
+                                    setState(() => _scrubValueMs = v);
+                                  },
+                                  onChangeEnd: (v) {
+                                    widget.onScrubbingChanged(false);
+                                    setState(() => _scrubValueMs = null);
+                                    ctrl.seekTo(v.round());
+                                  },
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
-                        Text(
-                          _PhotoDetailPageState._formatDuration(durationMs),
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.8),
-                            fontSize: 11,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: isMuted ? '取消静音' : '静音',
-                          visualDensity: VisualDensity.compact,
-                          onPressed: ctrl.toggleMute,
-                          icon: Icon(
-                            isMuted
-                                ? Icons.volume_off_rounded
-                                : Icons.volume_up_rounded,
-                            color: Colors.white,
-                            size: 19,
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: '使用外部播放器打开',
-                          visualDensity: VisualDensity.compact,
-                          onPressed: widget.onOpenExternalFallback,
-                          icon: Icon(
-                            Icons.open_in_new_rounded,
-                            color: Colors.white.withValues(alpha: 0.88),
-                            size: 17,
-                          ),
-                        ),
-                      ],
+                            Text(
+                              _PhotoDetailPageState._formatDuration(durationMs),
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.8),
+                                fontSize: 11,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: isMuted ? '取消静音' : '静音',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: ctrl.toggleMute,
+                              icon: Icon(
+                                isMuted
+                                    ? Icons.volume_off_rounded
+                                    : Icons.volume_up_rounded,
+                                color: Colors.white,
+                                size: 19,
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: '使用外部播放器打开',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: widget.onOpenExternalFallback,
+                              icon: Icon(
+                                Icons.open_in_new_rounded,
+                                color: Colors.white.withValues(alpha: 0.88),
+                                size: 17,
+                              ),
+                            ),
+                          ],
+                        );
+                      },
                     ),
                   ),
                 ),
@@ -1942,6 +2048,7 @@ class _PhotoMetaSheet extends StatelessWidget {
     required this.onPlayVideo,
     required this.onMoveVideoToFolder,
     required this.onOpenFolder,
+    this.onPhysicalOrganize,
   });
 
   final PhotoWithClassification photo;
@@ -1955,6 +2062,7 @@ class _PhotoMetaSheet extends StatelessWidget {
   final VoidCallback onPlayVideo;
   final VoidCallback onMoveVideoToFolder;
   final VoidCallback onOpenFolder;
+  final VoidCallback? onPhysicalOrganize;
 
   @override
   Widget build(BuildContext context) {
@@ -2269,6 +2377,21 @@ class _PhotoMetaSheet extends StatelessWidget {
                   ],
                 ],
               ),
+              if (onPhysicalOrganize != null) ...[
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                  ),
+                  onPressed: onPhysicalOrganize,
+                  icon: const Icon(Icons.folder_copy_outlined, size: 16),
+                  label: const Text('物理整理'),
+                ),
+              ],
             ],
             if (reclassifyFeedback != null &&
                 reclassifyFeedback!.trim().isNotEmpty) ...[
@@ -2648,9 +2771,7 @@ class _CollapsibleOcrSectionState extends State<_CollapsibleOcrSection> {
                 visualDensity: VisualDensity.compact,
                 onPressed: () {
                   Clipboard.setData(ClipboardData(text: widget.ocrText));
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('已复制文字')),
-                  );
+                  showAppSnackBar(context, '已复制文字');
                 },
                 icon: const Icon(Icons.copy_rounded, size: 18),
               ),

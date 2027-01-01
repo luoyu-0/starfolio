@@ -1,5 +1,25 @@
 import 'package:flutter/services.dart';
 
+class SaveEditedImageResult {
+  const SaveEditedImageResult({
+    required this.ok,
+    this.mediaStoreId,
+    this.savedPath,
+    this.relativePath,
+    this.displayName,
+    this.overwritten = false,
+    this.error,
+  });
+
+  final bool ok;
+  final String? mediaStoreId;
+  final String? savedPath;
+  final String? relativePath;
+  final String? displayName;
+  final bool overwritten;
+  final String? error;
+}
+
 class FileOpRequest {
   const FileOpRequest({
     required this.photoId,
@@ -420,6 +440,43 @@ class NativeFileOpsService {
       isMtManager: option.isMtManager,
       targetId: option.id,
     );
+  }
+
+  /// 保存编辑后的 JPEG 字节（默认通过 MediaStore 另存新图，免除全盘文件管理权限）。
+  Future<SaveEditedImageResult> saveEditedImage({
+    required Uint8List bytes,
+    required String originalPath,
+    required String fileName,
+    bool overwrite = false,
+  }) async {
+    try {
+      final raw = await _channel.invokeMapMethod<dynamic, dynamic>(
+        'saveEditedImage',
+        {
+          'bytes': bytes,
+          'originalPath': originalPath.trim(),
+          'fileName': fileName.trim(),
+          'overwrite': overwrite,
+        },
+      );
+      if (raw == null) {
+        return const SaveEditedImageResult(
+          ok: false,
+          error: '未收到保存结果',
+        );
+      }
+      return SaveEditedImageResult(
+        ok: raw['ok'] == true,
+        mediaStoreId: raw['mediaStoreId']?.toString(),
+        savedPath: raw['savedPath']?.toString(),
+        relativePath: raw['relativePath']?.toString(),
+        displayName: raw['displayName']?.toString(),
+        overwritten: raw['overwritten'] == true,
+        error: raw['error']?.toString(),
+      );
+    } catch (e) {
+      return SaveEditedImageResult(ok: false, error: '$e');
+    }
   }
 
   /// 兼容旧入口：弹出系统文件选择器或标准目录 Intent 打开指定文件夹（不再静默强跳 MT 管理器）。

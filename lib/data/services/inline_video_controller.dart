@@ -10,11 +10,32 @@ class InlineVideoController extends ChangeNotifier {
 
   static const MethodChannel _defaultChannel =
       MethodChannel('com.starfolio.album/video_player');
+  static final Map<int, InlineVideoController> _instances = {};
+  static bool _nativeHandlerAttached = false;
+
+  static void _ensureNativeHandler() {
+    if (_nativeHandlerAttached) return;
+    _nativeHandlerAttached = true;
+    _defaultChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onCompleted') {
+        final args = call.arguments;
+        if (args is Map) {
+          final tid = (args['textureId'] as num?)?.toInt();
+          final dur = (args['durationMs'] as num?)?.toInt();
+          if (tid != null) {
+            _instances[tid]?._handleNativeCompleted(dur);
+          }
+        }
+      }
+    });
+  }
 
   final MethodChannel _channel;
+  final ValueNotifier<int> positionMsNotifier = ValueNotifier<int>(0);
   Timer? _pollTimer;
   bool _disposed = false;
   bool _polling = false;
+  bool _pollingEnabled = true;
 
   int? _textureId;
   bool _isInitializing = false;
@@ -90,6 +111,10 @@ class InlineVideoController extends ChangeNotifier {
         return;
       }
       _textureId = tid;
+      if (identical(_channel, _defaultChannel)) {
+        _ensureNativeHandler();
+        _instances[tid] = this;
+      }
       final w = (raw['width'] as num?)?.toDouble() ?? 0;
       final h = (raw['height'] as num?)?.toDouble() ?? 0;
       if (w > 0 && h > 0) {
@@ -102,7 +127,7 @@ class InlineVideoController extends ChangeNotifier {
       _isPlaying = raw['isPlaying'] == true;
       _isMuted = raw['isMuted'] == true;
       _isCompleted = false;
-      _positionMs = 0;
+      _setPositionMs(0);
       _isReady = true;
       _isInitializing = false;
       _syncPollTimer();
@@ -160,8 +185,7 @@ class InlineVideoController extends ChangeNotifier {
     if (_disposed || !_isReady || tid == null) return;
     final clamped =
         _durationMs > 0 ? positionMs.clamp(0, _durationMs) : positionMs.clamp(0, 1 << 30);
-    _positionMs = clamped;
-    _safeNotify();
+    _setPositionMs(clamped);
     try {
       final raw = await _channel.invokeMapMethod<dynamic, dynamic>(
         'seekTo',
@@ -188,44 +212,103 @@ class InlineVideoController extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// 控制条显隐切换时按需启停进度轮询，避免无 UI 展示时浪费主线程与 IPC。
+  void setProgressPollingEnabled(bool enabled) {
+    if (_pollingEnabled == enabled) return;
+    _pollingEnabled = enabled;
+    _syncPollTimer();
+    if (enabled && _isReady && _isPlaying && !_disposed) {
+      unawaited(_pollState());
+    }
+  }
+
+  void _setPositionMs(int value) {
+    _positionMs = value;
+    if (!_disposed && positionMsNotifier.value != value) {
+      positionMsNotifier.value = value;
+    }
+  }
+
+  void _handleNativeCompleted(int? nativeDurationMs) {
+    if (_disposed) return;
+    var stateChanged = !_isCompleted || _isPlaying;
+    if (nativeDurationMs != null &&
+        nativeDurationMs > 0 &&
+        nativeDurationMs != _durationMs) {
+      _durationMs = nativeDurationMs;
+      stateChanged = true;
+    }
+    _isCompleted = true;
+    _isPlaying = false;
+    if (_durationMs > 0) {
+      _setPositionMs(_durationMs);
+    }
+    _syncPollTimer();
+    if (stateChanged) {
+      _safeNotify();
+    }
+  }
+
   void _applyStateMap(Map<dynamic, dynamic>? raw, {bool? fallbackPlaying}) {
     if (raw == null) {
-      if (fallbackPlaying != null) {
+      if (fallbackPlaying != null && _isPlaying != fallbackPlaying) {
         _isPlaying = fallbackPlaying;
         _syncPollTimer();
         _safeNotify();
       }
       return;
     }
+    var majorChanged = false;
     final pos = (raw['positionMs'] as num?)?.toInt();
     final dur = (raw['durationMs'] as num?)?.toInt();
-    if (dur != null && dur > 0) _durationMs = dur;
+    if (dur != null && dur > 0 && dur != _durationMs) {
+      _durationMs = dur;
+      majorChanged = true;
+    }
     if (pos != null) {
-      _positionMs = _durationMs > 0 ? pos.clamp(0, _durationMs) : pos;
+      _setPositionMs(_durationMs > 0 ? pos.clamp(0, _durationMs) : pos);
     }
     if (raw.containsKey('isPlaying')) {
-      _isPlaying = raw['isPlaying'] == true;
-    } else if (fallbackPlaying != null) {
+      final nextPlaying = raw['isPlaying'] == true;
+      if (nextPlaying != _isPlaying) {
+        _isPlaying = nextPlaying;
+        majorChanged = true;
+      }
+    } else if (fallbackPlaying != null && fallbackPlaying != _isPlaying) {
       _isPlaying = fallbackPlaying;
+      majorChanged = true;
     }
     if (raw.containsKey('isCompleted')) {
-      _isCompleted = raw['isCompleted'] == true;
+      final nextCompleted = raw['isCompleted'] == true;
+      if (nextCompleted != _isCompleted) {
+        _isCompleted = nextCompleted;
+        majorChanged = true;
+      }
     }
     if (raw.containsKey('isMuted')) {
-      _isMuted = raw['isMuted'] == true;
+      final nextMuted = raw['isMuted'] == true;
+      if (nextMuted != _isMuted) {
+        _isMuted = nextMuted;
+        majorChanged = true;
+      }
     }
     if (_isCompleted) {
-      _isPlaying = false;
-      if (_durationMs > 0) _positionMs = _durationMs;
+      if (_isPlaying) {
+        _isPlaying = false;
+        majorChanged = true;
+      }
+      if (_durationMs > 0) _setPositionMs(_durationMs);
     }
     _syncPollTimer();
-    _safeNotify();
+    if (majorChanged) {
+      _safeNotify();
+    }
   }
 
   void _syncPollTimer() {
-    if (_isPlaying && !_disposed) {
+    if (_isPlaying && _pollingEnabled && !_disposed) {
       _pollTimer ??= Timer.periodic(
-        const Duration(milliseconds: 250),
+        const Duration(milliseconds: 400),
         (_) => _pollState(),
       );
     } else {
@@ -272,8 +355,10 @@ class InlineVideoController extends ChangeNotifier {
     final tid = _textureId;
     _textureId = null;
     if (tid != null) {
+      _instances.remove(tid);
       unawaited(_invokeDispose(tid));
     }
+    positionMsNotifier.dispose();
     super.dispose();
   }
 }

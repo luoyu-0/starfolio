@@ -14,12 +14,17 @@ open class MainActivity : FlutterActivity() {
             "com.starfolio.album/file_ops",
         ).setMethodCallHandler(FileOpsHandler(this))
 
-        val handler = InlineVideoPlayerHandler(this, flutterEngine.renderer)
-        videoPlayerHandler = handler
-        MethodChannel(
+        val videoChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "com.starfolio.album/video_player",
-        ).setMethodCallHandler(handler)
+        )
+        val handler = InlineVideoPlayerHandler(
+            activity = this,
+            textureRegistry = flutterEngine.renderer,
+            channel = videoChannel,
+        )
+        videoPlayerHandler = handler
+        videoChannel.setMethodCallHandler(handler)
 
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
