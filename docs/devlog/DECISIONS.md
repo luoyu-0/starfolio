@@ -181,3 +181,12 @@
   - **视频播放三级优化**：原生层使用后台单线程 `prepExecutor` 消除起播主线程 I/O，优先 `SurfaceProducer` 零拷贝通道并主动回调 `onCompleted`；Dart 控制器通过 `positionMsNotifier` 局部刷新进度且隐藏控制栏时停轮询；Flutter UI 层对 `Texture` 包裹 `RepaintBoundary` 并在播放期禁用叠层实时 `BackdropFilter`。
   - **零依赖图片编辑与免权限另存**：基于 `CustomPainter` + `Canvas.saveLayer`（马赛克 `BlendMode.srcIn`、橡皮 `BlendMode.clear` 不伤底图）与 `PictureRecorder` 离屏合成导出 JPEG，手写签名矢量化存 `SharedPreferences`；默认通过 Android 10+ `MediaStore` `IS_PENDING` 另存新图，免除 `MANAGE_EXTERNAL_STORAGE`。
 - **状态**：已采纳并由 `image_editor_models_test.dart`、`background_sync_test.dart`、`database_fts_test.dart`、`responsive_layout_test.dart`（125/125）守护。
+
+## ADR-021：编辑器恒定画布悬浮叠层与双指缩放、首页 1+6 对称卡片及状态横幅全情景精简
+
+- **背景**：第十七轮真机实测暴露 6 项体验问题：① 编辑器切换裁切/标记或展开参数区时挤压主画布导致图片忽大忽小；② 浮板展开时点击图片区直接落笔误画；③ 自定义色盘入口冗余且选中色不够醒目；④ 标记细节时缺少双指缩放与平移；⑤ 首页「其他相簿」7 项双列出现孤立半行卡片；⑥ 搜索条下方 `_PipelineBanner` 在无操作按钮时底部出现大片留白且扫描/整理状态文案冗余。
+- **决策**：
+  - **编辑器固定基座 + `Positioned` 悬浮面板 + 防误画门控**：固定顶栏高度（`52.0`）与裁切/标记等高的底部工具基座，将标记参数卡与裁切比例条置于画布 `Stack` 的 `Positioned` 悬浮层，从布局结构上保证画布展示尺寸恒定；浮板展开态首次触摸画布由手势拦截状态（`_MarkupGestureMode.suppressedByPanel` / `_cropSuppressGesture`）消费并仅收起浮板，避免误落笔或误拖裁切框。
+  - **10 色 2×5 强选中色板与 `EditorViewportTransform` 双指缩放**：去除彩虹色盘与自定义色弹窗，采用精选 10 色 2 行 × 5 列等距对齐 + 双环高亮描边与自适应对比度勾选图标；以纯数学 `EditorViewportTransform`（1.0x~4.0x + 偏移限幅 + 逆变换映射到 `0..1` 归一化坐标）驱动标记画布双指捏合缩放与平移，确保缩放态绘制与离屏导出像素精确对齐，单指落笔后若第二指立即按下则撤销草稿无缝转入缩放。
+  - **首页 1 通栏 + 3×2 对称网格与零冗余状态横幅**：将最高频的「全部照片」提升为通栏横排卡片 `_AllPhotosCard`，其余 6 个系统相簿按 3 行 × 2 列对称排布；重构 `_PipelineBanner` 按 `running` / `paused` / `completed` / `error` 四种状态分治渲染，剔除无按钮时的空 `Wrap` 与多余间距，并精简 `ClassificationPipelineNotifier` 状态文案与隐藏全零指标。
+- **状态**：已采纳并由 `image_editor_models_test.dart` 与 `responsive_layout_test.dart`（130/130）守护。

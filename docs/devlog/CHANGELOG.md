@@ -2,6 +2,18 @@
 
 > 按日期倒序记录每轮迭代的核心变更、验证结果与 Commit 索引。
 
+## 2027-01-01（第十八轮）— 编辑器恒定画布与双指缩放重构、首页 3×2 对称布局及状态横幅精修
+
+- **图片编辑器重构（ADR-021）**：
+  - `ImageEditorPage` 固定顶栏高度（`52.0`）与裁切/标记等高的底部操作基座（`_buildFixedBottomDock`）；将标记参数面板与裁切比例条改为画布 `Stack` 内 `Positioned` 悬浮叠层（`_buildFloatingPanel`），切换模式或展开/收起浮板不再挤压主画布展示尺寸。
+  - 浮板展开态（`_paramsPanelVisible == true`）下，首次触摸画布仅收起浮板并消费整次手势，防止误画笔触或误拖裁切框。
+  - 移除彩虹自定义色盘与 `_CustomColorDialog`，收敛为精选 10 色 2 行 × 5 列等距对齐网格；选中色点展示双环高光边框与按亮度自适应深/浅色的居中 `Icons.check_rounded`。
+  - `image_editor_models.dart` 新增不可变 `EditorViewportTransform`（1.0x~4.0x 缩放、偏移限幅、列主序 `toMatrix4`、`screenToImageLocal`/`screenToNormalized` 逆变换与 `fromPinch` 双指锚定）；标记画布基于 `Listener` 仲裁单指绘制与双指缩放平移（单指落笔后立即按第二指自动取消草稿/恢复对象预态并切入缩放），放大时在右上角展示「100% 复位」胶囊，切回裁切态或重置全部编辑时自动复位。
+- **首页「其他相簿」与 `_PipelineBanner` 精修**：
+  - `AlbumsPage` 新增 `_AllPhotosCard`，将「全部照片」改为独占整行的通栏横排卡片；下方 6 项系统相簿按 3 行 × 2 列对称排布（我的收藏|视频、待归类|重复与相似、隐私与排除|回收站），消除孤立半行卡片。
+  - 重构 `_PipelineBanner`（配套 `_BannerActionButton` / `_BannerCloseButton`，无实时 Blur）并精简 `ClassificationPipelineNotifier` 文案：移除无底部按钮时的固定 `SizedBox(height: 10)` 与空 `Wrap` 留白；`completed` 改为紧凑单行（`扫描完成，新增 N 项` / `扫描完成，已是最新` / `整理完成，已处理 N 张` 仅非零追加拦截/跳过）；`running` / `paused` 合并进度与行内紧凑按钮并隐藏全零指标；`error` 提供简短原因与按需引导按钮。
+- **测试与验证**：扩展 `image_editor_models_test.dart` 与 `responsive_layout_test.dart`，`flutter analyze --no-pub` 0 issues，`flutter test --no-pub` 130/130 全部通过。
+
 ## 2027-01-01（第十七轮）— 图片编辑、收藏功能、1.5s 统一提示、后台三档整理与视频性能优化
 
 - **全局 1.5s 提示统一（ADR-020）**：

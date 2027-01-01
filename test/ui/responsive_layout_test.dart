@@ -27,11 +27,16 @@ import 'package:starfolio/features/settings/character_glossary_sheet.dart';
 import 'package:starfolio/features/settings/move_ledger_page.dart';
 import 'package:starfolio/features/settings/settings_page.dart';
 import 'package:starfolio/features/settings/usage_stats_page.dart';
+import 'package:starfolio/shared/widgets/liquid_glass.dart';
 import 'package:starfolio/shared/widgets/photo_selection_badge.dart';
 
 class _FakeScanningPipeline extends ClassificationPipelineNotifier {
-  _FakeScanningPipeline(super.ref) {
-    state = const PipelineState(phase: PipelinePhase.scanning);
+  _FakeScanningPipeline(super.ref, [PipelineState? initial]) {
+    state = initial ?? const PipelineState(phase: PipelinePhase.scanning);
+  }
+
+  void setTestState(PipelineState next) {
+    state = next;
   }
 }
 
@@ -1590,6 +1595,40 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.text(SystemCategories.favoritesName), findsOneWidget);
+    // 核验「全部照片」通栏横排卡片 + 下方 6 项 3×2 完全对称排布
+    await tester.scrollUntilVisible(
+      find.text(SystemCategories.trashName),
+      260,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+
+    Finder cardContaining(String label) => find
+        .ancestor(
+          of: find.text(label),
+          matching: find.byType(InkWell),
+        )
+        .first;
+
+    final allPhotosRect = tester.getRect(cardContaining(SystemCategories.allPhotosName));
+    final favRect = tester.getRect(cardContaining(SystemCategories.favoritesName));
+    final videosRect = tester.getRect(cardContaining(SystemCategories.videosName));
+    final uncatRect = tester.getRect(cardContaining(SystemCategories.uncategorizedName));
+    final dupRect = tester.getRect(cardContaining(SystemCategories.duplicatesName));
+    final exclRect = tester.getRect(cardContaining(SystemCategories.excludedName));
+    final trashRect = tester.getRect(cardContaining(SystemCategories.trashName));
+
+    // 「全部照片」独占整行，宽度明显大于单列系统相簿卡片
+    expect(allPhotosRect.width, greaterThan(favRect.width * 1.8));
+    // 第 1 行：我的收藏 | 视频
+    expect((favRect.top - videosRect.top).abs(), lessThan(2.0));
+    expect((favRect.width - videosRect.width).abs(), lessThan(2.0));
+    // 第 2 行：待归类 | 重复与相似
+    expect((uncatRect.top - dupRect.top).abs(), lessThan(2.0));
+    expect((uncatRect.width - dupRect.width).abs(), lessThan(2.0));
+    // 第 3 行：隐私与排除 | 回收站
+    expect((exclRect.top - trashRect.top).abs(), lessThan(2.0));
+    expect((exclRect.width - trashRect.width).abs(), lessThan(2.0));
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(
@@ -1696,15 +1735,318 @@ void main() {
         expect(find.text(toolLabel), findsOneWidget);
       }
       expect(find.text('贴纸'), findsNothing);
+      // 10 色 2×5 预设齐备且无自定义色盘
+      for (var i = 0; i < 10; i++) {
+        expect(find.byKey(ValueKey('editor_color_swatch_$i')), findsOneWidget);
+      }
+      expect(find.byKey(const ValueKey('editor_color_swatch_10')), findsNothing);
+      expect(find.text('自定义颜色'), findsNothing);
+      expect(find.byIcon(Icons.check_rounded), findsOneWidget);
       expect(tester.takeException(), isNull);
 
-      // 切换至裁切旋转态
+      // 记录浮板展开时的画布视口与底部基座尺寸
+      final viewportKey = find.byKey(const ValueKey('editor_canvas_viewport'));
+      final surfaceKey = find.byKey(const ValueKey('editor_canvas_surface'));
+      final dockKey = find.byKey(const ValueKey('editor_bottom_dock'));
+      final floatingPanelKey = find.byKey(const ValueKey('editor_floating_panel'));
+
+      expect(floatingPanelKey, findsOneWidget);
+      final viewportSizeWithPanel = tester.getSize(viewportKey);
+      final surfaceSizeWithPanel = tester.getSize(surfaceKey);
+      final dockSizeMarkup = tester.getSize(dockKey);
+
+      // 浮板展开时滑动画布：仅收起浮板，严禁落笔（撤销按钮仍不可用）
+      final canvasCenter = tester.getCenter(surfaceKey);
+      await tester.dragFrom(
+        canvasCenter - const Offset(20, 0),
+        const Offset(40, 0),
+      );
+      await tester.pumpAndSettle();
+      expect(floatingPanelKey, findsNothing);
+      // 收起浮板后画布尺寸与底栏高度保持恒定
+      expect(
+        (tester.getSize(viewportKey).height - viewportSizeWithPanel.height).abs(),
+        lessThan(0.5),
+      );
+      expect(
+        (tester.getSize(surfaceKey).height - surfaceSizeWithPanel.height).abs(),
+        lessThan(0.5),
+      );
+      // 未产生笔触，撤销按钮仍禁用
+      final undoInkWell = tester.widget<InkWell>(
+        find
+            .descendant(
+              of: find.byTooltip('撤销'),
+              matching: find.byType(InkWell),
+            )
+            .first,
+      );
+      expect(undoInkWell.onTap, isNull);
+
+      // 浮板收起后的下一次拖动正常落笔，撤销按钮启用
+      await tester.dragFrom(
+        canvasCenter - const Offset(20, 0),
+        const Offset(40, 0),
+      );
+      await tester.pumpAndSettle();
+      final undoInkWellAfterDraw = tester.widget<InkWell>(
+        find
+            .descendant(
+              of: find.byTooltip('撤销'),
+              matching: find.byType(InkWell),
+            )
+            .first,
+      );
+      expect(undoInkWellAfterDraw.onTap, isNotNull);
+
+      // 切换至裁切旋转态：底部基座高度与画布视口高度保持完全一致
       await tester.tap(find.text('裁切'));
       await tester.pumpAndSettle();
+      expect(
+        (tester.getSize(dockKey).height - dockSizeMarkup.height).abs(),
+        lessThan(0.5),
+      );
+      expect(
+        (tester.getSize(viewportKey).height - viewportSizeWithPanel.height).abs(),
+        lessThan(0.5),
+      );
       expect(find.text('1:1'), findsOneWidget);
       expect(find.text('左旋90°'), findsOneWidget);
       expect(find.text('右旋90°'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('ImageEditorPage supports pinch zoom/pan, reset pill, and color swatch selection',
+      (tester) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    final img = await tester.runAsync(() async {
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      canvas.drawRect(
+        const Rect.fromLTWH(0, 0, 200, 120),
+        Paint()..color = const Color(0xFF3B82F6),
+      );
+      final pic = recorder.endRecording();
+      final out = await pic.toImage(200, 120);
+      pic.dispose();
+      return out;
+    });
+    addTearDown(() => img?.dispose());
+
+    tester.view.devicePixelRatio = 2.75;
+    tester.view.physicalSize = const Size(1080, 2340);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final now = DateTime(2027, 1, 1);
+    final photo = PhotoWithClassification(
+      photoId: 'ed_zoom',
+      mediaStoreId: '998',
+      contentUri: '',
+      relativePath: 'DCIM/Camera',
+      displayName: 'zoom.jpg',
+      fileSize: 1024,
+      dateModified: now,
+      width: 200,
+      height: 120,
+      mimeType: 'image/jpeg',
+      ocrText: '',
+      privacyFlag: false,
+      privacyHitReason: '',
+      status: PhotoStatus.classified,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: ImageEditorPage(
+            photo: photo,
+            debugInitialImage: img,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 切换颜色圆点，校验勾选图标跟随选中色
+    await tester.tap(find.byKey(const ValueKey('editor_color_swatch_0')));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('editor_color_swatch_0')),
+        matching: find.byIcon(Icons.check_rounded),
+      ),
+      findsOneWidget,
+    );
+
+    // 点击画布先收起浮板
+    final surfaceKey = find.byKey(const ValueKey('editor_canvas_surface'));
+    final center = tester.getCenter(surfaceKey);
+    await tester.tapAt(center);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('editor_floating_panel')), findsNothing);
+    expect(find.byKey(const ValueKey('editor_zoom_reset_btn')), findsNothing);
+
+    // 双指捏合放大：第一指落下后第二指立即落下，应取消草稿并进入双指缩放
+    final g1 = await tester.startGesture(center - const Offset(20, 0));
+    final g2 = await tester.startGesture(center + const Offset(20, 0));
+    await tester.pump();
+    await g1.moveBy(const Offset(-40, 0));
+    await g2.moveBy(const Offset(40, 0));
+    await tester.pump();
+    await g1.up();
+    await g2.up();
+    await tester.pumpAndSettle();
+
+    // 出现「100% 复位」胶囊，且双指操作未误画笔触
+    expect(find.byKey(const ValueKey('editor_zoom_reset_btn')), findsOneWidget);
+    expect(find.text('100% 复位'), findsOneWidget);
+    final undoInkWell = tester.widget<InkWell>(
+      find
+          .descendant(
+            of: find.byTooltip('撤销'),
+            matching: find.byType(InkWell),
+          )
+          .first,
+    );
+    expect(undoInkWell.onTap, isNull);
+
+    // 点击「100% 复位」恢复 1.0x
+    await tester.tap(find.byKey(const ValueKey('editor_zoom_reset_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('editor_zoom_reset_btn')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Pipeline banner renders compact layouts across all 4 states without extra bottom gap',
+      (tester) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    late _FakeScanningPipeline fakePipeline;
+
+    tester.view.devicePixelRatio = 2.75;
+    tester.view.physicalSize = const Size(1080, 2340);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          classificationPipelineProvider.overrideWith((ref) {
+            fakePipeline = _FakeScanningPipeline(
+              ref,
+              const PipelineState(
+                phase: PipelinePhase.completed,
+                statusMessage: '扫描完成，新增 3 项',
+              ),
+            );
+            return fakePipeline;
+          }),
+        ],
+        child: const StarfolioApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 1. completed：紧凑单行无冗余文案与底部空隙
+    expect(find.text('扫描完成，新增 3 项'), findsOneWidget);
+    expect(find.textContaining('点击「AI整理」'), findsNothing);
+    final completedCard = tester.getRect(
+      find
+          .ancestor(
+            of: find.text('扫描完成，新增 3 项'),
+            matching: find.byType(GlassSurfaceCard),
+          )
+          .first,
+    );
+    expect(completedCard.height, lessThan(60.0));
+
+    // 2. running：全零指标不占底行，有非零指标才展示
+    fakePipeline.setTestState(
+      const PipelineState(
+        phase: PipelinePhase.running,
+        processedCount: 2,
+        totalPending: 10,
+        statusMessage: '正在整理照片',
+      ),
+    );
+    await tester.pump();
+    expect(find.text('正在整理照片'), findsOneWidget);
+    expect(find.text('2/10'), findsOneWidget);
+    expect(find.text('暂停'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    expect(find.textContaining('复用 0'), findsNothing);
+
+    fakePipeline.setTestState(
+      const PipelineState(
+        phase: PipelinePhase.running,
+        processedCount: 3,
+        totalPending: 10,
+        reusedCount: 2,
+        sessionEstimatedCostCny: 0.0012,
+        statusMessage: '正在整理照片',
+      ),
+    );
+    await tester.pump();
+    expect(find.text('复用 2 · 约 ¥0.0012'), findsOneWidget);
+
+    // 3. paused：展示「继续」与关闭按钮
+    fakePipeline.setTestState(
+      const PipelineState(
+        phase: PipelinePhase.paused,
+        processedCount: 3,
+        totalPending: 10,
+        statusMessage: '整理已暂停',
+      ),
+    );
+    await tester.pump();
+    expect(find.text('整理已暂停'), findsOneWidget);
+    expect(find.text('继续'), findsOneWidget);
+
+    // 4. error：按需提供紧凑引导按钮
+    fakePipeline.setTestState(
+      const PipelineState(
+        phase: PipelinePhase.error,
+        statusMessage: '未连接 AI 服务，请先填入 API Key',
+      ),
+    );
+    await tester.pump();
+    final apiErrorCard = find
+        .ancestor(
+          of: find.text('未连接 AI 服务，请先填入 API Key'),
+          matching: find.byType(GlassSurfaceCard),
+        )
+        .first;
+    expect(apiErrorCard, findsOneWidget);
+    expect(
+      find.descendant(of: apiErrorCard, matching: find.text('去连接')),
+      findsOneWidget,
+    );
+
+    fakePipeline.setTestState(
+      const PipelineState(
+        phase: PipelinePhase.error,
+        statusMessage: '暂无启用的分类规则，请先新建',
+      ),
+    );
+    await tester.pump();
+    final rulesErrorCard = find
+        .ancestor(
+          of: find.text('暂无启用的分类规则，请先新建'),
+          matching: find.byType(GlassSurfaceCard),
+        )
+        .first;
+    expect(rulesErrorCard, findsOneWidget);
+    expect(
+      find.descendant(of: rulesErrorCard, matching: find.text('去新建')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
 }

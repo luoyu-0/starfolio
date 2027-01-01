@@ -158,4 +158,98 @@ void main() {
       expect(list.length, 6);
     });
   });
+
+  group('EditorViewportTransform', () {
+    test('clamps scale and pan offset within viewport bounds', () {
+      const viewport = Size(400, 600);
+      const content = Size(300, 400);
+
+      expect(EditorViewportTransform.identity.isZoomed, isFalse);
+
+      final under = const EditorViewportTransform(
+        scale: 0.5,
+        offset: Offset(100, -100),
+      ).clamped(viewportSize: viewport, contentSize: content);
+      expect(under.scale, 1.0);
+      expect(under.offset, Offset.zero);
+      expect(under.isZoomed, isFalse);
+
+      final over = const EditorViewportTransform(
+        scale: 9.0,
+        offset: Offset(9999, -9999),
+      ).clamped(viewportSize: viewport, contentSize: content);
+      expect(over.scale, EditorViewportTransform.maxScale);
+      expect(over.isZoomed, isTrue);
+      // maxDx = (300*4 - (400-24)) / 2 = 412, maxDy = (400*4 - (600-24)) / 2 = 512
+      expect(over.offset.dx, closeTo(412.0, 1e-6));
+      expect(over.offset.dy, closeTo(-512.0, 1e-6));
+    });
+
+    test('maps screen coordinates back to exact image local and normalized coords', () {
+      const viewport = Size(400, 600);
+      const baseRect = Rect.fromLTWH(50, 100, 300, 400);
+      const transform = EditorViewportTransform(
+        scale: 2.5,
+        offset: Offset(40, -30),
+      );
+      final matrix = transform.toMatrix4(viewport);
+
+      // 已知原图归一化坐标 (0.25, 0.75) -> 视口内未缩放坐标 (125, 400)
+      const normExpected = Offset(0.25, 0.75);
+      final rawInViewport = Offset(
+        baseRect.left + normExpected.dx * baseRect.width,
+        baseRect.top + normExpected.dy * baseRect.height,
+      );
+      final transformed = MatrixUtils.transformPoint(matrix, rawInViewport);
+
+      final recoveredLocal = transform.screenToImageLocal(
+        screenPoint: transformed,
+        viewportSize: viewport,
+        baseRect: baseRect,
+      );
+      expect(recoveredLocal.dx, closeTo(75.0, 1e-4));
+      expect(recoveredLocal.dy, closeTo(300.0, 1e-4));
+
+      final recoveredNorm = transform.screenToNormalized(
+        screenPoint: transformed,
+        viewportSize: viewport,
+        baseRect: baseRect,
+      );
+      expect(recoveredNorm.dx, closeTo(normExpected.dx, 1e-5));
+      expect(recoveredNorm.dy, closeTo(normExpected.dy, 1e-5));
+    });
+
+    test('fromPinch anchors focal content point under moving fingers', () {
+      const viewport = Size(400, 600);
+      const content = Size(300, 400);
+      const baseRect = Rect.fromLTWH(50, 100, 300, 400);
+      const start = EditorViewportTransform.identity;
+      const startFocal = Offset(170, 260);
+      const currentFocal = Offset(210, 290);
+
+      final beforeLocal = start.screenToImageLocal(
+        screenPoint: startFocal,
+        viewportSize: viewport,
+        baseRect: baseRect,
+      );
+
+      final next = EditorViewportTransform.fromPinch(
+        start: start,
+        startFocal: startFocal,
+        currentFocal: currentFocal,
+        scaleFactor: 2.0,
+        viewportSize: viewport,
+        contentSize: content,
+      );
+      expect(next.scale, closeTo(2.0, 1e-6));
+
+      final afterLocal = next.screenToImageLocal(
+        screenPoint: currentFocal,
+        viewportSize: viewport,
+        baseRect: baseRect,
+      );
+      expect(afterLocal.dx, closeTo(beforeLocal.dx, 1e-4));
+      expect(afterLocal.dy, closeTo(beforeLocal.dy, 1e-4));
+    });
+  });
 }

@@ -21,20 +21,22 @@
 - **第 14 轮：UI 精简、非标准目录免误排、角色词典 3 图提取/绑定分类、排他置信度校准与极简新图标**：已完成。
 - **第 15 轮：「用量与模型对比」多图型可折叠重构与零依赖应用内视频播放器**：已完成。
 - **第 16 轮：外部选图能力（`ACTION_PICK`/`GET_CONTENT`）、多图批量分享与 SAF `DocumentsProvider` 挂载**：已完成。
-- **第 17 轮：图片编辑（裁切旋转 + 6 项标记）、收藏功能、1.5s 统一提示、后台扫描解耦三档整理与视频性能优化**：**已完成代码与测试，准备构建安装到真机 `2710407a`**。
+- **第 17 轮：图片编辑（裁切旋转 + 6 项标记）、收藏功能、1.5s 统一提示、后台扫描解耦三档整理与视频性能优化**：已完成。
+- **第 18 轮：编辑器恒定画布与双指缩放重构、首页「全部照片」通栏 3×2 布局及状态横幅 4 情景精简**：**已完成代码、测试与真机交付验证**。
 
 ## 本轮完成清单
 
-- [x] 全局 1.5s 统一 SnackBar：新增 `lib/shared/widgets/app_toast.dart` 与 `AppDefaults.snackBarDuration`，统一迁移全仓 12 个功能文件共 70 处提示
-- [x] 后台扫描解耦与三档自动整理：拆分 `starfolio_periodic_incremental_scan`（无充电/Wi-Fi 约束，支持 `15 分钟 / 1 小时 / 6 小时`）与 `starfolio_periodic_auto_classify`（三档 `SegmentedButton`：`关闭` / `充电+Wi-Fi` / `实时`），实时模式支持前台 `PhotoManager` 监听与恢复防抖
-- [x] Drift v5 收藏功能全链路：`photos.is_favorite` 幂等迁移、单张/批量收藏接口、首页「我的收藏」卡片、相册「已收藏」筛选与左下角小红心角标、多选栏与大图页收藏切换、外部选图器虚拟收藏相簿
-- [x] 视频播放性能优化：`InlineVideoPlayerHandler` 后台单线程准备 + `SurfaceProducer` 零拷贝优先 + 原生 `onCompleted` 回调；`InlineVideoController` 拆分 `positionMsNotifier` 局部刷新与按需轮询；播放态禁用实时 `BackdropFilter`、3s 自动收起控制栏
-- [x] 图片编辑功能（零新增依赖）：支持比例锁定裁切（含 1:1 方形）、旋转/镜像，以及画笔/马赛克/橡皮/规则图形/文字/签名 6 项标记（不含贴纸），支持手写签名模板持久化与 Android 10+ `MediaStore` 免权限另存副本
+- [x] 图片编辑器画布恒定尺寸与悬浮浮板重构：顶栏固定高度 + 底部操作基座裁切/标记态等高；参数面板与裁切比例条改为 `Stack` 内 `Positioned` 悬浮层，展开/收起及切换功能不挤压主画布
+- [x] 浮板展开防误画：标记态与裁切态在悬浮参数面板展开时，首次点击/触摸画布仅收起浮板并消费手势，严禁落笔或拖拽
+- [x] 精简 10 色 2×5 预设与强选中态：移除彩虹自定义色盘与 `_CustomColorDialog`，改为 10 个精选常用色 2 行 × 5 列等距对齐，选中态呈现双环高光边框 + 居中高对比度勾选图标
+- [x] 标记画布双指缩放与平移：新增 `EditorViewportTransform`（1.0x~4.0x 缩放、限幅平移与 `0..1` 逆变换坐标映射），单指绘制与双指缩放无缝仲裁（落笔后按第二指自动取消草稿切入缩放），放大时显示「100% 复位」胶囊，切回裁切态自动复位
+- [x] 首页「其他相簿」对称布局调整：「全部照片」升级为独占整行的通栏横排卡片（`_AllPhotosCard`），下方 6 项系统相簿严格 3 行 × 2 列对称排布（我的收藏|视频、待归类|重复与相似、隐私与排除|回收站）
+- [x] `_PipelineBanner` 与流水线状态文案全情景精修：彻底消除无底部按钮时的多余留白，精简 `running` / `paused` / `completed` / `error` 全部 4 种情景布局与文案，隐藏全零冗余指标
 
 ## 最新验证基线
 
-- `flutter analyze --no-pub`：`No issues found!`（4.6s）
-- `flutter test --no-pub`：125/125 全部通过（含 `image_editor_models_test.dart`、`background_sync_test.dart`、Drift v5 收藏测试、`AlbumsPage`/`SettingsPage` 三档后台整理及 `ImageEditorPage` 4 视口零溢出测试）
+- `flutter analyze --no-pub`：`No issues found!`
+- `flutter test --no-pub`：130/130 全部通过（含 `EditorViewportTransform` 逆变换/双指锚定单测、`AlbumsPage` 通栏 + 3×2 对称布局测试、`_PipelineBanner` 4 情景紧凑布局测试及 `ImageEditorPage` 4 视口固定画布/浮板拦截/10 色勾选/双指缩放回归测试）
 
 ## 下一步建议
 
