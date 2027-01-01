@@ -14,9 +14,13 @@ import '../../shared/widgets/section_card.dart';
 import '../pipeline/classification_pipeline.dart';
 import '../settings/character_glossary_sheet.dart';
 
-/// 原生级全屏沉浸式大图浏览器：
-/// - 支持整相簿左右滑切图、双击/双指缩放、下拉跟手关闭、上滑打开 AI 详情抽屉；
-/// - 底部悬浮液态玻璃操作栏：分享（原生 Intent）、改分类、物理整理、详情、删除。
+/// 原生级全屏沉浸式媒体浏览器（支持照片、GIF 动图、视频与回收站）：
+/// - 支持整相簿左右滑切图、双击/双指缩放、下拉跟手关闭、上滑打开详情抽屉；
+/// - 动图原字节多帧流畅播放，视频展示高清封面与一键唤起原生播放器；
+/// - 底部悬浮液态玻璃操作栏按媒体类型与回收站状态自适应：
+///   - 照片：分享、改分类、物理整理、详情、删除（移入回收站）+ 顶栏/详情重命名；
+///   - 视频：分享、重命名、移至视频目录、详情、删除（移入回收站）；
+///   - 回收站：恢复、详情、彻底删除。
 class PhotoDetailPage extends ConsumerStatefulWidget {
   const PhotoDetailPage({
     super.key,
@@ -41,12 +45,53 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
   bool _chromeVisible = true;
   bool _isZoomed = false;
   bool _organizing = false;
+  bool _openingFolder = false;
+  bool _playingVideo = false;
   double _dragOffsetY = 0.0;
 
   PhotoWithClassification? get _currentPhoto =>
       (_photos.isNotEmpty && _currentIndex >= 0 && _currentIndex < _photos.length)
           ? _photos[_currentIndex]
           : null;
+
+  static bool _isGifPhoto(PhotoWithClassification photo) {
+    if (photo.isVideo) return false;
+    final lowerMime = photo.mimeType.toLowerCase();
+    final lowerName = photo.displayName.toLowerCase();
+    return lowerMime.contains('gif') || lowerName.endsWith('.gif');
+  }
+
+  static String _formatDuration(int durationMs) {
+    if (durationMs <= 0) return '00:00';
+    final totalSeconds = (durationMs / 1000).round();
+    final hours = totalSeconds ~/ 3600;
+    final minutes = (totalSeconds % 3600) ~/ 60;
+    final seconds = totalSeconds % 60;
+    final mm = minutes.toString().padLeft(2, '0');
+    final ss = seconds.toString().padLeft(2, '0');
+    if (hours > 0) return '$hours:$mm:$ss';
+    return '$mm:$ss';
+  }
+
+  static ({String stem, String extension}) _splitFileName(String displayName) {
+    final trimmed = displayName.trim();
+    final dotIndex = trimmed.lastIndexOf('.');
+    if (dotIndex <= 0 || dotIndex >= trimmed.length - 1) {
+      return (stem: trimmed, extension: '');
+    }
+    final rawExt = trimmed.substring(dotIndex);
+    if (rawExt.length > 10) {
+      return (stem: trimmed, extension: '');
+    }
+    final cleaned = rawExt.replaceAll(RegExp(r'[^.A-Za-z0-9]'), '');
+    if (!cleaned.startsWith('.') || cleaned.length < 2) {
+      return (stem: trimmed, extension: '');
+    }
+    return (
+      stem: trimmed.substring(0, dotIndex),
+      extension: cleaned,
+    );
+  }
 
   @override
   void initState() {
@@ -101,15 +146,80 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
   Future<void> _shareCurrent() async {
     final photo = _currentPhoto;
     if (photo == null) return;
-    final ok = await ref.read(nativeFileOpsServiceProvider).sharePhoto(
+    final ok = await ref.read(nativeFileOpsServiceProvider).shareMedia(
           mediaStoreId: photo.mediaStoreId,
           mimeType: photo.mimeType,
           title: '分享「${photo.displayTitle}」',
+          isVideo: photo.isVideo,
         );
     if (!mounted || ok) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('暂时无法调起系统分享，请确认原图仍存在')),
+      SnackBar(
+        content: Text(
+          photo.isVideo
+              ? '暂时无法调起系统分享，请确认原视频仍存在'
+              : '暂时无法调起系统分享，请确认原图仍存在',
+        ),
+      ),
     );
+  }
+
+  Future<void> _playCurrentVideo() async {
+    final photo = _currentPhoto;
+    if (photo == null || !photo.isVideo || _playingVideo) return;
+    setState(() => _playingVideo = true);
+    try {
+      String? filePath;
+      try {
+        final asset = await AssetEntity.fromId(photo.mediaStoreId);
+        final file = await asset?.file;
+        if (file != null && file.path.trim().isNotEmpty) {
+          filePath = file.path.trim();
+        }
+      } catch (_) {}
+      if ((filePath == null || filePath.isEmpty) &&
+          photo.contentUri.trim().isNotEmpty &&
+          !photo.contentUri.trim().startsWith('content://')) {
+        filePath = photo.contentUri.trim();
+      }
+      if (!mounted) return;
+      final ok = await ref.read(nativeFileOpsServiceProvider).openVideo(
+            mediaStoreId: photo.mediaStoreId,
+            filePath: filePath,
+            mimeType: photo.mimeType,
+          );
+      if (!mounted || ok) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('未找到可用的视频播放器，请确认原视频仍存在')),
+      );
+    } finally {
+      if (mounted) setState(() => _playingVideo = false);
+    }
+  }
+
+  Future<bool> _promptAllFilesAccessDialog({required String reason}) async {
+    final goGrant = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('需要文件管理权限'),
+        content: Text(reason),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('暂不'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('去开启'),
+          ),
+        ],
+      ),
+    );
+    if (goGrant == true) {
+      await ref.read(nativeFileOpsServiceProvider).requestAllFilesAccess();
+      return true;
+    }
+    return false;
   }
 
   Future<void> _changeCategory() async {
@@ -169,32 +279,17 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
 
   Future<void> _physicalOrganizeCurrent() async {
     final photo = _currentPhoto;
-    if (photo == null) return;
+    if (photo == null || photo.isVideo || photo.isTrashed || _organizing) {
+      return;
+    }
 
     final nativeOps = ref.read(nativeFileOpsServiceProvider);
     final hasAccess = await nativeOps.hasAllFilesAccess();
     if (!mounted) return;
     if (!hasAccess) {
-      final goGrant = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('需要文件管理权限'),
-          content: const Text(
-            '物理移动或重命名原文件需要开启“所有文件访问权限”。操作全程记录账本，可随时一键撤销。',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('暂不'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('去开启'),
-            ),
-          ],
-        ),
+      await _promptAllFilesAccessDialog(
+        reason: '物理移动或重命名原文件需要开启“所有文件访问权限”。操作全程记录账本，可随时一键撤销。',
       );
-      if (goGrant == true) await nativeOps.requestAllFilesAccess();
       return;
     }
 
@@ -291,22 +386,258 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
     }
   }
 
-  Future<void> _deleteCurrent() async {
+  Future<void> _moveVideoToAppFolder() async {
     final photo = _currentPhoto;
-    if (photo == null) return;
+    if (photo == null || !photo.isVideo || photo.isTrashed || _organizing) {
+      return;
+    }
+    setState(() => _organizing = true);
+    try {
+      final summary = await ref
+          .read(physicalOrganizerServiceProvider)
+          .moveVideosToAppFolder(videos: [photo]);
+      if (!mounted) return;
+      if (summary.needsAllFilesPermission) {
+        await _promptAllFilesAccessDialog(
+          reason:
+              '将视频移至 ${AppDefaults.defaultVideoFolder} 需要开启“所有文件访问权限”。操作全程记录账本，可随时一键撤销。',
+        );
+        return;
+      }
+      if (summary.succeeded > 0) {
+        ref.read(dataRevisionProvider.notifier).state++;
+        await _refreshCurrentPhoto();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              '已移至 ${AppDefaults.defaultVideoFolder}（可在设置 → 整理记录中撤销）',
+            ),
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              summary.errors.isNotEmpty ? summary.errors.first : '视频移动未执行',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _organizing = false);
+    }
+  }
+
+  Future<void> _renameCurrent() async {
+    final photo = _currentPhoto;
+    if (photo == null || photo.isTrashed || _organizing) return;
+    final parts = _splitFileName(photo.displayName);
+    final newStem = await showDialog<String>(
+      context: context,
+      builder: (ctx) => _RenameMediaDialog(
+        initialStem: parts.stem,
+        preservedExtension: parts.extension,
+        isVideo: photo.isVideo,
+      ),
+    );
+    if (newStem == null || newStem.trim().isEmpty || !mounted) return;
+
+    setState(() => _organizing = true);
+    try {
+      final summary = await ref
+          .read(physicalOrganizerServiceProvider)
+          .renamePhotoOrVideo(
+            item: photo,
+            newStemName: newStem.trim(),
+          );
+      if (!mounted) return;
+      if (summary.needsAllFilesPermission) {
+        await _promptAllFilesAccessDialog(
+          reason: '重命名原文件需要开启“所有文件访问权限”。操作全程记录账本，可随时一键撤销。',
+        );
+        return;
+      }
+      if (summary.succeeded > 0) {
+        final refreshed = await ref
+            .read(appDatabaseProvider)
+            .getPhotoDetail(photo.photoId);
+        if (!mounted) return;
+        final updatedName =
+            refreshed?.displayName ?? summary.updatedDisplayName ?? photo.displayName;
+        final updatedItem = refreshed ??
+            PhotoWithClassification(
+              photoId: photo.photoId,
+              mediaStoreId: photo.mediaStoreId,
+              contentUri: summary.updatedPath ?? photo.contentUri,
+              relativePath: photo.relativePath,
+              displayName: updatedName,
+              fileSize: photo.fileSize,
+              dateTaken: photo.dateTaken,
+              dateModified: photo.dateModified,
+              width: photo.width,
+              height: photo.height,
+              mimeType: photo.mimeType,
+              mediaType: photo.mediaType,
+              durationMs: photo.durationMs,
+              deletedAt: photo.deletedAt,
+              ocrText: photo.ocrText,
+              privacyFlag: photo.privacyFlag,
+              privacyHitReason: photo.privacyHitReason,
+              status: photo.status,
+              errorMessage: photo.errorMessage,
+              perceptualHash: photo.perceptualHash,
+              duplicateGroupId: photo.duplicateGroupId,
+              duplicateKind: photo.duplicateKind,
+              categoryId: photo.categoryId,
+              categoryName: photo.categoryName,
+              categoryColorValue: photo.categoryColorValue,
+              confidence: photo.confidence,
+              secondaryCategoryId: photo.secondaryCategoryId,
+              suggestedName: photo.suggestedName,
+              reason: photo.reason,
+              tags: photo.tags,
+              isManualOverride: photo.isManualOverride,
+              modelName: photo.modelName,
+            );
+        setState(() {
+          final copy = List<PhotoWithClassification>.from(_photos);
+          if (_currentIndex >= 0 && _currentIndex < copy.length) {
+            copy[_currentIndex] = updatedItem;
+            _photos = copy;
+          }
+        });
+        ref.read(dataRevisionProvider.notifier).state++;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('已重命名为「$updatedName」')),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              summary.errors.isNotEmpty ? summary.errors.first : '重命名失败',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _organizing = false);
+    }
+  }
+
+  void _removeItemAtAndSync(int index) {
+    final remaining = List<PhotoWithClassification>.from(_photos)
+      ..removeAt(index);
+    if (remaining.isEmpty) {
+      Navigator.of(context).pop();
+      return;
+    }
+    setState(() {
+      _photos = remaining;
+      if (_currentIndex >= remaining.length) {
+        _currentIndex = remaining.length - 1;
+      }
+    });
+    if (_pageController.hasClients) {
+      _pageController.jumpToPage(_currentIndex);
+    }
+  }
+
+  Future<void> _moveCurrentToTrash() async {
+    final photo = _currentPhoto;
+    if (photo == null || photo.isTrashed) return;
+    final removedIndex = _currentIndex;
+    final db = ref.read(appDatabaseProvider);
+    final revisionNotifier = ref.read(dataRevisionProvider.notifier);
+    final messenger = ScaffoldMessenger.of(context);
+
+    try {
+      await db.movePhotosToTrash([photo.photoId]);
+      revisionNotifier.state++;
+      if (!mounted) return;
+      _removeItemAtAndSync(removedIndex);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(photo.isVideo ? '已将视频移入回收站' : '已移入回收站'),
+          action: SnackBarAction(
+            label: '撤销',
+            onPressed: () async {
+              await db.restorePhotosFromTrash([photo.photoId]);
+              revisionNotifier.state++;
+              if (!mounted) return;
+              final restored = await db.getPhotoDetail(photo.photoId);
+              if (!mounted || restored == null) return;
+              setState(() {
+                final copy = List<PhotoWithClassification>.from(_photos);
+                final insertAt = removedIndex.clamp(0, copy.length);
+                copy.insert(insertAt, restored);
+                _photos = copy;
+                _currentIndex = insertAt;
+              });
+              if (_pageController.hasClients) {
+                _pageController.jumpToPage(_currentIndex);
+              }
+            },
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(content: Text('移入回收站失败：$e')),
+      );
+    }
+  }
+
+  Future<void> _restoreCurrentFromTrash() async {
+    final photo = _currentPhoto;
+    if (photo == null || !photo.isTrashed) return;
+    final removedIndex = _currentIndex;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await ref
+          .read(appDatabaseProvider)
+          .restorePhotosFromTrash([photo.photoId]);
+      ref.read(dataRevisionProvider.notifier).state++;
+      if (!mounted) return;
+      _removeItemAtAndSync(removedIndex);
+      messenger.showSnackBar(
+        SnackBar(content: Text(photo.isVideo ? '已恢复视频' : '已从回收站恢复')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(content: Text('恢复失败：$e')),
+      );
+    }
+  }
+
+  Future<void> _permanentlyDeleteCurrent() async {
+    final photo = _currentPhoto;
+    if (photo == null || !photo.isTrashed) return;
+    final removedIndex = _currentIndex;
+    final messenger = ScaffoldMessenger.of(context);
+
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('删除这张照片？'),
-        content: const Text('将调用系统相册确认删除原图，此操作不可撤销。'),
+        title: Text(photo.isVideo ? '彻底删除这个视频？' : '彻底删除这张照片？'),
+        content: const Text(
+          '将调用系统相册永久删除原文件并清空本地记录，此操作不可撤销。',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
             child: const Text('取消'),
           ),
           FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('确认删除'),
+            child: const Text('彻底删除'),
           ),
         ],
       ),
@@ -317,32 +648,19 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
       final deleted =
           await PhotoManager.editor.deleteWithIds([photo.mediaStoreId]);
       if (deleted.isEmpty || !mounted) return;
-      await ref.read(appDatabaseProvider).deletePhotoRecords([photo.photoId]);
+      await ref
+          .read(appDatabaseProvider)
+          .permanentlyDeletePhotos([photo.photoId]);
       ref.read(dataRevisionProvider.notifier).state++;
       if (!mounted) return;
-
-      final remaining = List<PhotoWithClassification>.from(_photos)
-        ..removeAt(_currentIndex);
-      if (remaining.isEmpty) {
-        Navigator.of(context).pop();
-        return;
-      }
-      setState(() {
-        _photos = remaining;
-        if (_currentIndex >= remaining.length) {
-          _currentIndex = remaining.length - 1;
-        }
-      });
-      if (_pageController.hasClients) {
-        _pageController.jumpToPage(_currentIndex);
-      }
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('已删除照片')),
+      _removeItemAtAndSync(removedIndex);
+      messenger.showSnackBar(
+        SnackBar(content: Text(photo.isVideo ? '已彻底删除视频' : '已彻底删除照片')),
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('删除失败：$e')),
+      messenger.showSnackBar(
+        SnackBar(content: Text('彻底删除失败：$e')),
       );
     }
   }
@@ -380,24 +698,56 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
     );
   }
 
-  Future<void> _openFolder(
-    String folderPath, {
-    String? mediaStoreId,
-    String? mimeType,
-  }) async {
-    final trimmed = folderPath.trim();
-    if (trimmed.isEmpty) return;
-    final ok = await ref.read(nativeFileOpsServiceProvider).openFolder(
-          trimmed,
-          mediaStoreId: mediaStoreId,
-          mimeType: mimeType,
-        );
-    if (!mounted || ok) return;
-    await Clipboard.setData(ClipboardData(text: trimmed));
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('未找到可用的文件管理器，已复制文件夹路径')),
-    );
+  Future<void> _openFolder(PhotoWithClassification photo) async {
+    final trimmed = photo.relativePath.trim();
+    if (trimmed.isEmpty || _openingFolder) return;
+    setState(() => _openingFolder = true);
+    try {
+      final nativeOps = ref.read(nativeFileOpsServiceProvider);
+      final options = await nativeOps.queryFolderOpeners(
+        folderPath: trimmed,
+        mediaStoreId: photo.mediaStoreId,
+        mimeType: photo.mimeType,
+        isVideo: photo.isVideo,
+      );
+      if (!mounted) return;
+
+      final picked = await showModalBottomSheet<FolderOpenerOption>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (ctx) => _FolderOpenerPickerSheet(
+          folderPath: trimmed,
+          options: options,
+          onCopyPath: () async {
+            await Clipboard.setData(ClipboardData(text: trimmed));
+            if (!ctx.mounted) return;
+            Navigator.of(ctx).pop();
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('已复制文件夹路径')),
+            );
+          },
+        ),
+      );
+      if (picked == null || !mounted) return;
+
+      final ok = await nativeOps.openFolderWithOption(
+        option: picked,
+        folderPath: trimmed,
+        mediaStoreId: photo.mediaStoreId,
+        mimeType: photo.mimeType,
+        isVideo: photo.isVideo,
+      );
+      if (!mounted || ok) return;
+      await Clipboard.setData(ClipboardData(text: trimmed));
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('无法启动「${picked.label}」，已复制文件夹路径')),
+      );
+    } finally {
+      if (mounted) setState(() => _openingFolder = false);
+    }
   }
 
   Future<void> _showDetailsSheet() async {
@@ -419,11 +769,22 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
           Navigator.of(ctx).pop();
           _addCurrentToCharacterGlossary();
         },
-        onOpenFolder: () => _openFolder(
-          photo.relativePath,
-          mediaStoreId: photo.mediaStoreId,
-          mimeType: photo.mimeType,
-        ),
+        onRename: () {
+          Navigator.of(ctx).pop();
+          _renameCurrent();
+        },
+        onPlayVideo: () {
+          Navigator.of(ctx).pop();
+          _playCurrentVideo();
+        },
+        onMoveVideoToFolder: () {
+          Navigator.of(ctx).pop();
+          _moveVideoToAppFolder();
+        },
+        onOpenFolder: () {
+          Navigator.of(ctx).pop();
+          _openFolder(photo);
+        },
       ),
     );
   }
@@ -521,9 +882,22 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                               },
                               itemBuilder: (context, idx) {
                                 final item = _photos[idx];
+                                if (item.isVideo) {
+                                  return _VideoPreviewSlide(
+                                    key: ValueKey(item.photoId),
+                                    photo: item,
+                                    durationLabel: _formatDuration(
+                                      item.durationMs,
+                                    ),
+                                    playing: _playingVideo &&
+                                        idx == _currentIndex,
+                                    onPlayTap: _playCurrentVideo,
+                                  );
+                                }
                                 return _ZoomablePhotoSlide(
                                   key: ValueKey(item.photoId),
                                   photo: item,
+                                  isGif: _isGifPhoto(item),
                                   onZoomChanged: (zoomed) {
                                     if (idx == _currentIndex &&
                                         _isZoomed != zoomed) {
@@ -586,8 +960,7 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                                           ),
                                         ),
                                         Text(
-                                          '${_formatDateTime(photo.dateTaken ?? photo.dateModified)}'
-                                          '${_photos.length > 1 ? ' · ${_currentIndex + 1}/${_photos.length}' : ''}',
+                                          _buildTopSubtitle(photo),
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
@@ -599,6 +972,16 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                                       ],
                                     ),
                                   ),
+                                  if (!photo.isTrashed)
+                                    IconButton(
+                                      tooltip: '重命名',
+                                      onPressed:
+                                          _organizing ? null : _renameCurrent,
+                                      icon: const Icon(
+                                        Icons.drive_file_rename_outline_rounded,
+                                        color: Colors.white,
+                                      ),
+                                    ),
                                 ],
                               ),
                             ),
@@ -641,36 +1024,7 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                                     child: Row(
                                       mainAxisAlignment:
                                           MainAxisAlignment.spaceAround,
-                                      children: [
-                                        _ViewerActionButton(
-                                          icon: Icons.share_outlined,
-                                          label: '分享',
-                                          onTap: _shareCurrent,
-                                        ),
-                                        _ViewerActionButton(
-                                          icon: Icons.drive_file_move_outline,
-                                          label: '改分类',
-                                          onTap: _changeCategory,
-                                        ),
-                                        _ViewerActionButton(
-                                          icon: Icons.folder_copy_outlined,
-                                          label: _organizing ? '整理中' : '物理整理',
-                                          onTap: _organizing
-                                              ? null
-                                              : _physicalOrganizeCurrent,
-                                        ),
-                                        _ViewerActionButton(
-                                          icon: Icons.info_outline_rounded,
-                                          label: '详情',
-                                          onTap: _showDetailsSheet,
-                                        ),
-                                        _ViewerActionButton(
-                                          icon: Icons.delete_outline_rounded,
-                                          label: '删除',
-                                          onTap: _deleteCurrent,
-                                          destructive: true,
-                                        ),
-                                      ],
+                                      children: _buildBottomActions(photo),
                                     ),
                                   ),
                                 ),
@@ -685,6 +1039,104 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
     );
   }
 
+  String _buildTopSubtitle(PhotoWithClassification photo) {
+    final parts = <String>[
+      if (photo.isTrashed) '回收站',
+      if (photo.isVideo)
+        photo.durationMs > 0
+            ? '视频 ${_formatDuration(photo.durationMs)}'
+            : '视频'
+      else if (_isGifPhoto(photo))
+        'GIF 动图',
+      _formatDateTime(photo.dateTaken ?? photo.dateModified),
+      if (_photos.length > 1) '${_currentIndex + 1}/${_photos.length}',
+    ];
+    return parts.join(' · ');
+  }
+
+  List<Widget> _buildBottomActions(PhotoWithClassification photo) {
+    if (photo.isTrashed) {
+      return [
+        _ViewerActionButton(
+          icon: Icons.restore_from_trash_rounded,
+          label: '恢复',
+          onTap: _restoreCurrentFromTrash,
+        ),
+        _ViewerActionButton(
+          icon: Icons.info_outline_rounded,
+          label: '详情',
+          onTap: _showDetailsSheet,
+        ),
+        _ViewerActionButton(
+          icon: Icons.delete_forever_rounded,
+          label: '彻底删除',
+          onTap: _permanentlyDeleteCurrent,
+          destructive: true,
+        ),
+      ];
+    }
+
+    if (photo.isVideo) {
+      return [
+        _ViewerActionButton(
+          icon: Icons.share_outlined,
+          label: '分享',
+          onTap: _shareCurrent,
+        ),
+        _ViewerActionButton(
+          icon: Icons.drive_file_rename_outline_rounded,
+          label: '重命名',
+          onTap: _organizing ? null : _renameCurrent,
+        ),
+        _ViewerActionButton(
+          icon: Icons.drive_file_move_outline,
+          label: _organizing ? '移动中' : '移至视频目录',
+          onTap: _organizing ? null : _moveVideoToAppFolder,
+        ),
+        _ViewerActionButton(
+          icon: Icons.info_outline_rounded,
+          label: '详情',
+          onTap: _showDetailsSheet,
+        ),
+        _ViewerActionButton(
+          icon: Icons.delete_outline_rounded,
+          label: '删除',
+          onTap: _moveCurrentToTrash,
+          destructive: true,
+        ),
+      ];
+    }
+
+    return [
+      _ViewerActionButton(
+        icon: Icons.share_outlined,
+        label: '分享',
+        onTap: _shareCurrent,
+      ),
+      _ViewerActionButton(
+        icon: Icons.drive_file_move_outline,
+        label: '改分类',
+        onTap: _changeCategory,
+      ),
+      _ViewerActionButton(
+        icon: Icons.folder_copy_outlined,
+        label: _organizing ? '整理中' : '物理整理',
+        onTap: _organizing ? null : _physicalOrganizeCurrent,
+      ),
+      _ViewerActionButton(
+        icon: Icons.info_outline_rounded,
+        label: '详情',
+        onTap: _showDetailsSheet,
+      ),
+      _ViewerActionButton(
+        icon: Icons.delete_outline_rounded,
+        label: '删除',
+        onTap: _moveCurrentToTrash,
+        destructive: true,
+      ),
+    ];
+  }
+
   static String _formatDateTime(DateTime dt) {
     final m = dt.month.toString().padLeft(2, '0');
     final d = dt.day.toString().padLeft(2, '0');
@@ -694,14 +1146,125 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
   }
 }
 
+class _VideoPreviewSlide extends StatelessWidget {
+  const _VideoPreviewSlide({
+    super.key,
+    required this.photo,
+    required this.durationLabel,
+    required this.playing,
+    required this.onPlayTap,
+  });
+
+  final PhotoWithClassification photo;
+  final String durationLabel;
+  final bool playing;
+  final VoidCallback onPlayTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Center(
+          child: Hero(
+            tag: 'photo_${photo.photoId}',
+            child: AssetThumbnail(
+              mediaStoreId: photo.mediaStoreId,
+              size: 1080,
+              fit: BoxFit.contain,
+              fullResolution: false,
+            ),
+          ),
+        ),
+        Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Semantics(
+                button: true,
+                label: '播放视频',
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: playing ? null : onPlayTap,
+                    child: LiquidGlassSurface(
+                      borderRadius: BorderRadius.circular(999),
+                      blurSigma: 14,
+                      padding: const EdgeInsets.all(18),
+                      child: playing
+                          ? const SizedBox(
+                              width: 34,
+                              height: 34,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.6,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(
+                              Icons.play_arrow_rounded,
+                              size: 40,
+                              color: Colors.white,
+                            ),
+                    ),
+                  ),
+                ),
+              ),
+              if (photo.durationMs > 0) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.56),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.24),
+                      width: 0.8,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.videocam_rounded,
+                        size: 13,
+                        color: Colors.white,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        durationLabel,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _ZoomablePhotoSlide extends StatefulWidget {
   const _ZoomablePhotoSlide({
     super.key,
     required this.photo,
+    required this.isGif,
     required this.onZoomChanged,
   });
 
   final PhotoWithClassification photo;
+  final bool isGif;
   final ValueChanged<bool> onZoomChanged;
 
   @override
@@ -759,7 +1322,9 @@ class _ZoomablePhotoSlideState extends State<_ZoomablePhotoSlide> {
               mediaStoreId: widget.photo.mediaStoreId,
               size: 1440,
               fit: BoxFit.contain,
-              fullResolution: false,
+              fullResolution: true,
+              isGif: widget.isGif,
+              animateGif: widget.isGif,
             ),
           ),
         ),
@@ -799,14 +1364,18 @@ class _ViewerActionButton extends StatelessWidget {
               children: [
                 Icon(icon, size: 20, color: onTap == null ? fg.withValues(alpha: 0.45) : fg),
                 const SizedBox(height: 2),
-                Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w600,
-                    color: onTap == null ? fg.withValues(alpha: 0.45) : fg,
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      color: onTap == null ? fg.withValues(alpha: 0.45) : fg,
+                    ),
                   ),
                 ),
               ],
@@ -824,6 +1393,9 @@ class _PhotoMetaSheet extends StatelessWidget {
     required this.namingTemplate,
     required this.onRequeueAi,
     required this.onAddToGlossary,
+    required this.onRename,
+    required this.onPlayVideo,
+    required this.onMoveVideoToFolder,
     required this.onOpenFolder,
   });
 
@@ -831,20 +1403,30 @@ class _PhotoMetaSheet extends StatelessWidget {
   final String namingTemplate;
   final VoidCallback onRequeueAi;
   final VoidCallback onAddToGlossary;
+  final VoidCallback onRename;
+  final VoidCallback onPlayVideo;
+  final VoidCallback onMoveVideoToFolder;
   final VoidCallback onOpenFolder;
 
   @override
   Widget build(BuildContext context) {
-    final renamedPreview = NamingFormatter.formatFileName(
-      template: namingTemplate,
-      categoryName: photo.categoryName ?? SystemCategories.uncategorizedName,
-      suggestedTitle: photo.suggestedName ?? photo.displayName,
-      originalFileName: photo.displayName,
-      dateTaken: photo.dateTaken,
-      dateModified: photo.dateModified,
-    );
+    final isVideo = photo.isVideo;
+    final isTrashed = photo.isTrashed;
+    final renamedPreview = isVideo
+        ? photo.displayName
+        : NamingFormatter.formatFileName(
+            template: namingTemplate,
+            categoryName:
+                photo.categoryName ?? SystemCategories.uncategorizedName,
+            suggestedTitle: photo.suggestedName ?? photo.displayName,
+            originalFileName: photo.displayName,
+            dateTaken: photo.dateTaken,
+            dateModified: photo.dateModified,
+          );
     final catColor = Color(
-      photo.categoryColorValue ?? SystemCategories.uncategorizedColor,
+      isVideo
+          ? SystemCategories.videosColor
+          : (photo.categoryColorValue ?? SystemCategories.uncategorizedColor),
     );
     final sizeText = photo.fileSize <= 0
         ? '未知'
@@ -865,13 +1447,33 @@ class _PhotoMetaSheet extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    '照片详情与 AI 信息',
+                    isVideo ? '视频详情' : '照片详情与 AI 信息',
                     style: Theme.of(context).textTheme.titleMedium?.copyWith(
                           fontWeight: FontWeight.w700,
                         ),
                   ),
                 ),
-                if (photo.isManualOverride)
+                if (isTrashed)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(SystemCategories.trashColor)
+                          .withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: const Text(
+                      '回收站',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: Color(SystemCategories.trashColor),
+                      ),
+                    ),
+                  )
+                else if (!isVideo && photo.isManualOverride)
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 8,
@@ -889,94 +1491,256 @@ class _PhotoMetaSheet extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: catColor.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    photo.categoryName ?? SystemCategories.uncategorizedName,
-                    style: TextStyle(
-                      color: catColor,
-                      fontWeight: FontWeight.w700,
+            if (isVideo) ...[
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
                     ),
-                  ),
-                ),
-                if (photo.confidence != null && photo.confidence! > 0)
-                  Text(
-                    '把握度 ${(photo.confidence! * 100).toStringAsFixed(0)}%',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 8,
+                    decoration: BoxDecoration(
+                      color: catColor.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      SystemCategories.videosName,
+                      style: TextStyle(
+                        color: catColor,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                    onPressed: onRequeueAi,
-                    icon: const Icon(Icons.auto_awesome_outlined, size: 16),
-                    label: const Text(
-                      '重新 AI 分类',
-                      maxLines: 1,
-                      softWrap: false,
-                      overflow: TextOverflow.ellipsis,
-                    ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 8,
+                  if (photo.durationMs > 0)
+                    Text(
+                      '时长 ${_PhotoDetailPageState._formatDuration(photo.durationMs)}',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                ],
+              ),
+              if (!isTrashed) ...[
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                        ),
+                        onPressed: onPlayVideo,
+                        icon: const Icon(Icons.play_arrow_rounded, size: 17),
+                        label: const Text(
+                          '播放视频',
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ),
-                    onPressed: onAddToGlossary,
-                    icon: const Icon(
-                      Icons.person_add_alt_1_outlined,
-                      size: 16,
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                        ),
+                        onPressed: onMoveVideoToFolder,
+                        icon: const Icon(
+                          Icons.drive_file_move_outline,
+                          size: 16,
+                        ),
+                        label: const Text(
+                          '移至视频目录',
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                     ),
-                    label: const Text(
-                      '记入角色词典',
-                      maxLines: 1,
-                      softWrap: false,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
+                  ],
                 ),
               ],
-            ),
+            ] else ...[
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: catColor.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      photo.categoryName ?? SystemCategories.uncategorizedName,
+                      style: TextStyle(
+                        color: catColor,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  if (photo.confidence != null && photo.confidence! > 0)
+                    Text(
+                      '把握度 ${(photo.confidence! * 100).toStringAsFixed(0)}%',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                ],
+              ),
+              if (!isTrashed) ...[
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                        ),
+                        onPressed: onRequeueAi,
+                        icon: const Icon(Icons.auto_awesome_outlined, size: 16),
+                        label: const Text(
+                          '重新 AI 分类',
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                        ),
+                        onPressed: onAddToGlossary,
+                        icon: const Icon(
+                          Icons.person_add_alt_1_outlined,
+                          size: 16,
+                        ),
+                        label: const Text(
+                          '记入角色词典',
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+            if (!isTrashed) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                      ),
+                      onPressed: onRename,
+                      icon: const Icon(
+                        Icons.drive_file_rename_outline_rounded,
+                        size: 16,
+                      ),
+                      label: const Text(
+                        '重命名',
+                        maxLines: 1,
+                        softWrap: false,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                  if (photo.relativePath.trim().isNotEmpty) ...[
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                        ),
+                        onPressed: onOpenFolder,
+                        icon: const Icon(
+                          Icons.my_location_rounded,
+                          size: 16,
+                        ),
+                        label: const Text(
+                          '定位文件位置',
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
             const SizedBox(height: 14),
-            _InfoRow(label: '原文件名', value: photo.displayName),
-            const SizedBox(height: 6),
-            _InfoRow(label: '智能标题', value: photo.displayTitle),
-            const SizedBox(height: 6),
-            _InfoRow(label: '命名预览', value: renamedPreview),
+            _InfoRow(
+              label: isVideo ? '文件名' : '原文件名',
+              value: photo.displayName,
+            ),
+            if (!isVideo) ...[
+              const SizedBox(height: 6),
+              _InfoRow(label: '智能标题', value: photo.displayTitle),
+              const SizedBox(height: 6),
+              _InfoRow(label: '命名预览', value: renamedPreview),
+            ] else ...[
+              const SizedBox(height: 6),
+              _InfoRow(
+                label: '视频时长',
+                value: photo.durationMs > 0
+                    ? _PhotoDetailPageState._formatDuration(photo.durationMs)
+                    : '未知',
+              ),
+              const SizedBox(height: 6),
+              _InfoRow(
+                label: '媒体类型',
+                value: photo.mimeType.isEmpty ? 'video/*' : photo.mimeType,
+              ),
+            ],
             const SizedBox(height: 6),
             _InfoRow(
               label: '尺寸大小',
               value:
                   '${photo.width > 0 ? '${photo.width}×${photo.height}' : '未知'} · $sizeText',
             ),
+            if (isTrashed && photo.deletedAt != null) ...[
+              const SizedBox(height: 6),
+              _InfoRow(
+                label: '删除时间',
+                value: _PhotoDetailPageState._formatDateTime(photo.deletedAt!),
+              ),
+            ],
             const SizedBox(height: 6),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1036,7 +1800,7 @@ class _PhotoMetaSheet extends StatelessWidget {
                 ),
               ],
             ),
-            if ((photo.reason ?? '').isNotEmpty) ...[
+            if (!isVideo && (photo.reason ?? '').isNotEmpty) ...[
               const SizedBox(height: 10),
               Text(
                 '归类说明',
@@ -1047,7 +1811,7 @@ class _PhotoMetaSheet extends StatelessWidget {
               const SizedBox(height: 4),
               Text(photo.reason!),
             ],
-            if (photo.tags.isNotEmpty) ...[
+            if (!isVideo && photo.tags.isNotEmpty) ...[
               const SizedBox(height: 10),
               Builder(
                 builder: (context) {
@@ -1108,41 +1872,415 @@ class _PhotoMetaSheet extends StatelessWidget {
                 },
               ),
             ],
-            const Divider(height: 24),
+            if (!isVideo) ...[
+              const Divider(height: 24),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '图片文字（离线识别）',
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                    ),
+                  ),
+                  if (photo.ocrText.isNotEmpty)
+                    IconButton(
+                      tooltip: '复制文字',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: photo.ocrText));
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('已复制文字')),
+                        );
+                      },
+                      icon: const Icon(Icons.copy_rounded, size: 18),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              SelectableText(
+                photo.ocrText.isEmpty ? '（未识别到明显文字）' : photo.ocrText,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: photo.ocrText.isEmpty
+                          ? Theme.of(context).colorScheme.onSurfaceVariant
+                          : null,
+                    ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RenameMediaDialog extends StatefulWidget {
+  const _RenameMediaDialog({
+    required this.initialStem,
+    required this.preservedExtension,
+    required this.isVideo,
+  });
+
+  final String initialStem;
+  final String preservedExtension;
+  final bool isVideo;
+
+  @override
+  State<_RenameMediaDialog> createState() => _RenameMediaDialogState();
+}
+
+class _RenameMediaDialogState extends State<_RenameMediaDialog> {
+  late final TextEditingController _controller;
+  String? _errorText;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialStem);
+    _controller.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: widget.initialStem.length,
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final raw = _controller.text.trim();
+    final sanitized = NamingFormatter.sanitizeSegment(raw, fallback: '');
+    if (raw.isEmpty || sanitized.isEmpty) {
+      setState(() => _errorText = '请输入包含有效字符的文件名');
+      return;
+    }
+    Navigator.of(context).pop(raw);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final hasExt = widget.preservedExtension.isNotEmpty;
+
+    return AlertDialog(
+      title: Text(widget.isVideo ? '重命名视频' : '重命名照片'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                  child: Text(
-                    '图片文字（离线识别）',
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
+                  child: TextField(
+                    controller: _controller,
+                    autofocus: true,
+                    textInputAction: TextInputAction.done,
+                    onChanged: (_) {
+                      if (_errorText != null) {
+                        setState(() => _errorText = null);
+                      }
+                    },
+                    onSubmitted: (_) => _submit(),
+                    decoration: InputDecoration(
+                      labelText: '新文件名',
+                      hintText: '输入文件名（不含扩展名）',
+                      errorText: _errorText,
+                      border: const OutlineInputBorder(),
+                      isDense: true,
+                    ),
                   ),
                 ),
-                if (photo.ocrText.isNotEmpty)
-                  IconButton(
-                    tooltip: '复制文字',
-                    visualDensity: VisualDensity.compact,
-                    onPressed: () {
-                      Clipboard.setData(ClipboardData(text: photo.ocrText));
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('已复制文字')),
-                      );
-                    },
-                    icon: const Icon(Icons.copy_rounded, size: 18),
+                if (hasExt) ...[
+                  const SizedBox(width: 8),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: scheme.secondaryContainer,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        widget.preservedExtension,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: scheme.onSecondaryContainer,
+                        ),
+                      ),
+                    ),
                   ),
+                ],
               ],
             ),
-            const SizedBox(height: 6),
-            SelectableText(
-              photo.ocrText.isEmpty ? '（未识别到明显文字）' : photo.ocrText,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: photo.ocrText.isEmpty
-                        ? Theme.of(context).colorScheme.onSurfaceVariant
-                        : null,
+            const SizedBox(height: 10),
+            Text(
+              hasExt
+                  ? '将自动保留原扩展名 ${widget.preservedExtension}，重命名记录可随时在整理账本中撤销。'
+                  : '重命名记录将写入整理账本，可随时一键撤销。',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
                   ),
             ),
           ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: const Text('确认重命名'),
+        ),
+      ],
+    );
+  }
+}
+
+class _FolderOpenerPickerSheet extends StatelessWidget {
+  const _FolderOpenerPickerSheet({
+    required this.folderPath,
+    required this.options,
+    required this.onCopyPath,
+  });
+
+  final String folderPath;
+  final List<FolderOpenerOption> options;
+  final VoidCallback onCopyPath;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final items = options.isEmpty
+        ? const [FolderOpenerOption.systemChooserFallback]
+        : options;
+
+    return SafeArea(
+      child: Center(
+        heightFactor: 1.0,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: 540,
+              maxHeight: MediaQuery.sizeOf(context).height * 0.72,
+            ),
+            child: LiquidGlassSurface(
+              borderRadius: BorderRadius.circular(28),
+              blurSigma: 16,
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 36,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: scheme.onSurfaceVariant.withValues(alpha: 0.32),
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '选择应用定位文件位置',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleMedium
+                                  ?.copyWith(fontWeight: FontWeight.w700),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              folderPath,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(color: scheme.onSurfaceVariant),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: '复制路径',
+                        onPressed: onCopyPath,
+                        icon: const Icon(Icons.copy_rounded, size: 19),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Flexible(
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: items.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 6),
+                      itemBuilder: (ctx, index) {
+                        final opt = items[index];
+                        final isMt = opt.isMtManager;
+                        final isSystem = opt.isSystemChooser;
+                        final badgeText = opt.subtitle.trim().isNotEmpty
+                            ? opt.subtitle.trim()
+                            : '官方适配 · 直达高亮定位';
+
+                        return Material(
+                          type: MaterialType.transparency,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(16),
+                            onTap: () => Navigator.of(ctx).pop(opt),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 10,
+                              ),
+                              decoration: BoxDecoration(
+                                color: isMt
+                                    ? scheme.primary.withValues(alpha: 0.11)
+                                    : scheme.surface.withValues(alpha: 0.36),
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                  color: isMt
+                                      ? scheme.primary.withValues(alpha: 0.34)
+                                      : scheme.outlineVariant
+                                          .withValues(alpha: 0.45),
+                                  width: 0.9,
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 38,
+                                    height: 38,
+                                    decoration: BoxDecoration(
+                                      color: isMt
+                                          ? scheme.primary
+                                              .withValues(alpha: 0.16)
+                                          : scheme.surfaceContainerHighest
+                                              .withValues(alpha: 0.72),
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: Icon(
+                                      isMt
+                                          ? Icons.my_location_rounded
+                                          : (isSystem
+                                              ? Icons.apps_rounded
+                                              : Icons.folder_open_rounded),
+                                      size: 20,
+                                      color: isMt
+                                          ? scheme.primary
+                                          : scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Flexible(
+                                              child: Text(
+                                                opt.label,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: Theme.of(context)
+                                                    .textTheme
+                                                    .bodyMedium
+                                                    ?.copyWith(
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                    ),
+                                              ),
+                                            ),
+                                            if (isMt) ...[
+                                              const SizedBox(width: 6),
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 7,
+                                                  vertical: 2,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: scheme.primary
+                                                      .withValues(alpha: 0.16),
+                                                  borderRadius:
+                                                      BorderRadius.circular(99),
+                                                ),
+                                                child: Text(
+                                                  badgeText,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: scheme.primary,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                        if (!isMt &&
+                                            (opt.subtitle.trim().isNotEmpty ||
+                                                opt.packageName
+                                                    .trim()
+                                                    .isNotEmpty)) ...[
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            opt.subtitle.trim().isNotEmpty
+                                                ? opt.subtitle.trim()
+                                                : opt.packageName.trim(),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .bodySmall
+                                                ?.copyWith(
+                                                  color:
+                                                      scheme.onSurfaceVariant,
+                                                ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                  Icon(
+                                    Icons.chevron_right_rounded,
+                                    size: 20,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );
