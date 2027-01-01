@@ -29,33 +29,35 @@
 - **第 22 轮：顶部搜索框点击热区扩大与用量页精简（移除两项柱状对比卡片）**：已完成。
 - **第 23 轮：多选删除零闪白、带撤销 SnackBar 1.5s 准时关闭与全应用灵动微动效升级**：已完成。
 - **第 24 轮：冷启动性能优化、AOT Release 正式包（含 ML Kit R8 修复）、无感自动增量同步、编辑器悬浮条形变与多选删除 FLIP 补位**：已完成。
-- **第 25 轮：11 项 C 端体验全量优化（上手引导/规则包、分 ABI 瘦身构建、本机来源相册、回收站空间提醒、隐私相册本地锁、配置 JSON 备份恢复、调教入口整合、大批量费用确认、去重新图增量检测、OCR 分段复制/搜索命中高亮、视频截帧存图）**：**已完成三路合入、跨模块集成接线、全量测试、分 ABI Release 构建与真机覆盖冷启实测**。
+- **第 25 轮：11 项 C 端体验全量优化（上手引导/规则包、分 ABI 瘦身构建、本机来源相册、回收站空间提醒、隐私相册本地锁、配置 JSON 备份恢复、调教入口整合、大批量费用确认、去重新图增量检测、OCR 分段复制/搜索命中高亮、视频截帧存图）**：已完成。
+- **第 26 轮：开发者模式与首次使用预览、隐私锁安全区/生物识别优先/忘记 PIN 重置与恢复码、规则更新弹窗与整块 OCR 精修及独立可回滚架构重构**：**已完成三路合入、功能基线固化、独立可回滚重构、全量单测、分 ABI Release 构建与真机冷启实测**。
 
 ## 本轮完成清单
 
-- [x] 上手引导、灵感规则包、调教入口整合、配置 JSON 备份与分 ABI 瘦身脚本（#1/#2/#6/#7-A）：
-  - 新增 `api_key_guide_sheet.dart`（3 步获取百炼 Key 指引与 401/402/403/404/429 报错速查），`BailianApiClient` 翻译高频 HTTP/网络报错为中文排查建议；
-  - 新增 `rule_template_packs.dart`（3 套可选灵感规则包，仅用户主动点击入库，严守零硬编码预置红线），`RulesPage` 顶部直挂「常驻角色词典」入口；
-  - 新增 `config_backup_codec.dart`（`schema_version=1` + 规范键序 SHA-256 校验，100% 禁止读取/导出 API Key 并剥离本机绝对路径，支持合并跳过/合并覆盖/覆盖恢复），`SettingsPage` 接入备份与恢复面板；
-  - 新增 `scripts/build_release_split.ps1` 封装 `--split-per-abi` Release 构建与包体汇总，不改默认 Gradle 配置。
-- [x] 本机来源相册、回收站空间提醒、大批量费用确认与去重新图增量检测（#3/#4/#8/#9）：
-  - `AppDatabase` 新增 `getSourceAlbumSummaries()` 单遍聚合 SQL、`getPhotosBySourceAlbum()`、`getTrashStorageSummary(expireDays: 30)` 及 `countPhotosMissingPerceptualHash()`；
-  - 新增 `source_albums_page.dart` 并由首页直达，复用 `CategoryPhotosPage` 时间轴/筛选/多选/看图；回收站非空顶部展示本地空间占用与 30 天过期提示，提供二次确认后的「清理 30 天前」与「一键清空」；
-  - `ClassificationPipelineNotifier.startOrResumeClassification({int? maxPhotos})` 支持限量分批，`AlbumsPage` 待归类 > 30 张时弹出预估费用区间确认卡（支持「先整理最新 50 张」）；`DuplicatesPage` 顶部新增缺失 dHash 新图轻条与「快速检测」增量聚类（保留已忽略分组）。
-- [x] 隐私相册本地锁、现场纠偏教 AI、OCR 分段复制/搜索命中高亮与视频截帧存图（#5/#7-B/#10/#11）：
-  - 新增 `privacy_lock_service.dart`（16B 随机盐 + 4096 轮 SHA-256 常量时间比对存 `flutter_secure_storage`、5 次起递增持久化冷却、内存会话解锁、异步写 `state` 前 `mounted` 守卫）与 `privacy_lock_gate.dart`；`MainActivity.kt` 桥接原生 `BiometricPrompt`/`KeyguardManager` 回退 PIN，`AndroidManifest.xml` 补齐 `USE_BIOMETRIC`；
-  - 完成 5 处跨模块集成接线：`AlbumsPage` 进入 `excluded` 前门控 + `_buildSearchResults` 文字流内挂入 `SearchHitReasonBadge`；`CategoryPhotosPage` 对 `excluded` 外包 `PrivacyLockGate` 并增顶栏「隐私锁设置」按钮；`SettingsPage` 隐私区增「隐私相册本地锁」状态入口；
-  - `PhotoDetailPage` 改自定义分类/编辑智能标题后提供非阻塞液态玻璃浮条一键加样图/提取角色词典；OCR 区块升级分段 `SelectableText` + 单段复制；`InlineVideoPlayerHandler.kt` 新增后台 `MediaMetadataRetriever` 提帧经 `MediaStore` 存 `Pictures/Starfolio/Frames/`（`finally` 必释资源并回收 `Bitmap`），播放器控制栏新增「截帧存图」。
+- [x] 设置页开发者模式、首次使用预览、后台自动化精简与压缩配置备份升级（`5e53717`）：
+  - `SettingsPage` 底部版本号（`v1.0.0 (1)`）支持 2s 内连点 5 次解锁开发者模式，收拢「首次使用预览」「开发者 AI 诊断日志」与退出入口；`previewFirstLaunchProvider` 采用纯内存视图投影，零删改 API Key、规则与相册数据，顶部提供一键退出轻条；
+  - 移除「后台定时自动扫描」UI 选项与对应死常量，后台自动整理独立于旧 `backgroundScanEnabled` 正常调度并自动取消历史定时扫描任务；自动物理整理移除 `>=85%` 门槛（保留 `DCIM/Camera` 与 `move_ledger` 保护）且三档模式改为单行 `SegmentedButton`；
+  - `ConfigBackupCodec` 升级单行压缩短码 `SFBK1:`（gzip + base64Url，向后兼容明文 JSON），`ConfigBackupSheet` 支持剪贴板完整读取与本机 `backups/*.json` 列表一键加载恢复，严守不导出 API Key 红线。
+- [x] 隐私相册本地锁安全区、生物识别优先与忘记 PIN 重置/恢复码兜底（`74aece6`）：
+  - `PrivacyLockGate`、解锁弹窗与重置面板统一采用 `_computeModalBottomGap` + `SafeArea` 避让系统导航栏与软键盘；开启生物识别且设备可用时直调原生验证，不再提前露出 PIN 卡片，失败/取消平滑降级无死循环；
+  - `MainActivity.kt` 新增 `authenticateWithDeviceCredential` 兼容 API 28/29/30+，`PrivacyLockService` 新增机主认证强制重设/关闭（`resetPinWithDeviceAuth` / `disablePinWithDeviceAuth`）与一次性恢复码 `SF-XXXX-XXXX`（`Random.secure()`，16B 盐 + 4096 轮 SHA-256 常量时间比对 + 防暴力冷却，重设轮换、关闭全清）。
+- [x] 规则更新弹窗、详情页整块 OCR 与统一「修改文件名」文案（`042ae5d`、`a89be7a`）：
+  - `RulesPage` 移除「重跑待确认图」，重构为双色液态玻璃 `RuleRerunPromptDialog`（单层 `LiquidGlassSurface` 符合 Blur 上限）；
+  - `PhotoDetailPage` 恢复整块简洁 `SelectableText` OCR 展示（无逐段卡片），并与 `CategoryPhotosPage` 统一磁盘改名文案为「修改文件名」「确认修改」；同步更新 `responsive_layout_test.dart` 中「高级识别偏好（阈值 / 并发）」折叠文案断言。
+- [x] 独立可回滚架构重构与生命周期加固（`7f4e837`，可一键 `git revert 7f4e837` 不影响功能基线）：
+  - 新增 `lib/core/utils/formatters.dart`（`AppFormatters`）统一 7 处页面中重复的字节体积、存储占用、视频时长与分钟级日期时间格式化，并补齐 `test/core/formatters_test.dart`；
+  - 将 `settings_page.dart`（3418 → 1677 行）中 5 个独立重型弹窗抽至 `lib/features/settings/widgets/`（`settings_page.dart` re-export `ConfigBackupSheet` 保持兼容）；将 `photo_detail_page.dart`（4474 → 2744 行）中 `CollapsibleOcrSection`、`PhotoMetaSheet`、`FolderOpenerPickerSheet` 及详情弹窗/按钮组件抽至 `lib/features/albums/widgets/`；
+  - 系统排查并加固 `SettingsPage`、`AlbumsPage`、`PhotoDetailPage`、`CategoryPhotosPage`、`RulesPage`、`MoveLedgerPage` 中 `await` 后调用 `ref.read`/`setState`/`context` 的 `mounted` 生命周期守卫，清理废弃常量 `backgroundScanIntervalOptionsMinutes`。
 
 ## 最新验证基线
 
-- `flutter analyze --no-pub`：`No issues found!`（5.3s）
-- `flutter test --no-pub`：176/176 全部通过（含 4 视口响应式布局、`config_backup_codec_test`、`album_space_queries_test`、`privacy_lock_and_search_hit_test`）
+- `flutter analyze --no-pub`：`No issues found!`（5.0s）
+- `flutter test --no-pub`：204/204 全部通过（含 4 视口响应式布局、`settings_devmode_test`、`config_backup_codec_test`、`privacy_lock_and_search_hit_test`、`formatters_test`）
 - 分 ABI Release 构建（`scripts/build_release_split.ps1`）：
-  - `app-arm64-v8a-release.apk`：**35.86 MB**（较原全量 ABI 94.6 MB 瘦身 **62.1%**）
-  - `app-armeabi-v7a-release.apk`：**29.55 MB**
-  - `app-x86_64-release.apk`：**37.95 MB**
-- 真机实测（`2710407a`，`arm64-v8a`）：`adb install -r` 覆盖安装 `app-arm64-v8a-release.apk` 成功，冷启动 `Status: ok`、`TotalTime: 568ms`，进程持续存活且 crash 日志零报错
+  - `app-arm64-v8a-release.apk`：**35.92 MB**
+  - `app-armeabi-v7a-release.apk`：**29.63 MB**
+  - `app-x86_64-release.apk`：**38.01 MB**
+- 真机实测（`2710407a`，`arm64-v8a`）：`adb install -r` 覆盖安装 `app-arm64-v8a-release.apk` 成功，冷启动 `Status: ok`、`LaunchState: COLD`、`TotalTime: 226ms`，进程持续存活且 `logcat -b crash` 零报错
 
 ## 下一步建议
 

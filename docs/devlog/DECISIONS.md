@@ -219,3 +219,12 @@
   - **分 ABI 瘦身脚本不污染默认构建配置**：通过独立脚本 `scripts/build_release_split.ps1` 封装 `--split-per-abi` 构建与可选代理注入，保持 `android/app/build.gradle.kts` 默认配置兼容通用打包；实测主流 `arm64-v8a` 包体由 `94.6 MB` 降至 `35.86 MB`（瘦身 62.1%）。
   - **视频截帧免权限落盘与零泄漏**：`InlineVideoPlayerHandler.kt` 在后台单线程通过 `MediaMetadataRetriever` 提帧并经 `MediaStore.Images.Media` 写入 `Pictures/Starfolio/Frames/`（JPEG 92%，Android 10+ 免额外存储权限且自动入库），在 `finally` 块强制释放 `retriever` 与 `Bitmap.recycle()`；回收站清理与大批量 AI 整理均坚持前置二次确认。
 - **状态**：已采纳并由 `flutter analyze`（0 issues）、`flutter test --no-pub`（176/176，含 4 视口与多端回归）、分 ABI Release 构建与 `arm64-v8a` 真机覆盖冷启实测守护。
+
+## ADR-025：开发者模式/压缩备份码、隐私锁机主认证与恢复码、以及独立可回滚的模块化重构策略
+
+- **背景**：第 25 轮上线后实测暴露四类进阶改进点：① 普通设置页暴露开发者诊断日志且缺少无破坏测试「首次使用引导」的途径，同时明文 JSON 备份在部分手机剪贴板易遭截断；② 隐私相册本地锁在开启生物识别时先闪现 PIN 面板、部分三键导航栏下贴底且忘记 PIN 后缺乏安全自救路径；③ 详情页 OCR 逐段卡片化后不利于跨段自由划词，规则更新弹窗的「重跑待确认图」心智冗余；④ `settings_page.dart`（3418 行）与 `photo_detail_page.dart`（4474 行）持续膨胀，且跨页面存在 8 处重复的体积/时长/日期格式化实现及部分 `await` 后未守卫 `mounted` 直接访问 `WidgetRef` 的隐患。
+- **决策**：
+  - **纯内存态首次使用预览与 `SFBK1:` 压缩短码**：开发者模式通过版本号 2s 内连点 5 次解锁；首次使用预览采用 `previewFirstLaunchProvider` 内存投影实现零写盘、零数据删除；配置备份升级 `SFBK1:`（gzip + base64Url）防剪贴板截断并兼容明文 JSON 与本机 `backups/*.json` 列表一键加载，继续严守绝不导出 API Key 红线。
+  - **隐私锁无后门自救链路**：原生层通过 `authenticateWithDeviceCredential` 兼容 API 28/29/30+ 机主锁屏认证作为忘记 PIN 的首要重置/关闭凭据，辅以 `Random.secure()` 生成的 `SF-XXXX-XXXX` 一次性恢复码（仅存 16B 随机盐 + 4096 轮 SHA-256 哈希与防暴力冷却，重设即轮换、关闭全清）；生物识别可用时直接触发原生验证不先露出 PIN 卡片。
+  - **功能基线与架构重构严格分 Commit 隔离**：将 Phase 1 三分支功能合入与测试断言同步固化为干净功能基线（`5e53717` / `74aece6` / `042ae5d` / `a89be7a`），再将纯重构优化（`AppFormatters` 去重、拆分 `settings/widgets/` 与 `albums/widgets/`、`mounted` 生命周期守卫加固）独立打包为单笔 Commit `7f4e837`，确保如需回滚架构调整可直接 `git revert 7f4e837` 而不回退任何功能修复；`settings_page.dart` re-export `ConfigBackupSheet` 保持外部调用零破坏。
+- **状态**：已采纳并由 `flutter analyze --no-pub`（0 issues）、`flutter test --no-pub`（204/204）、分 ABI Release 构建（`arm64-v8a` 35.92 MB）与真机 `2710407a` 冷启 `226ms` 零崩溃实测守护。

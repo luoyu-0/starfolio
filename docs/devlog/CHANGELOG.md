@@ -2,6 +2,23 @@
 
 > 按日期倒序记录每轮迭代的核心变更、验证结果与 Commit 索引。
 
+## 2027-01-01（第二十六轮）— 开发者模式与首次预览、隐私锁 v2 重置与恢复码、规则/OCR 精修及独立可回滚重构
+
+- **开发者模式、首次使用预览、后台自动化精简与压缩配置备份（`5e53717`，ADR-025）**：
+  - `SettingsPage` 底部显示版本 `v1.0.0 (1)`（与 `pubspec.yaml` 同步），2s 内连点 5 次解锁开发者模式；新增纯内存态 `previewFirstLaunchProvider` 预览首次使用空态与引导流程（顶部提供一键退出轻条，100% 不删改用户 API Key、规则或相册数据），并将「开发者 AI 诊断日志」收拢至开发者选项。
+  - 移除「后台定时自动扫描」UI，后台自动整理独立于旧 `backgroundScanEnabled` 调度并在同步时自动取消历史定时扫描任务；自动物理整理取消 `>=85%` 置信度门槛（保留 `DCIM/Camera` 与 `move_ledger` 安全护栏）并将 3 档选项调整为单行 `SegmentedButton`。
+  - `ConfigBackupCodec` 升级单行压缩短码 `SFBK1:`（gzip + base64Url，向后兼容明文 JSON），`ConfigBackupSheet` 支持剪贴板完整读取与枚举本机 `backups/*.json` 一键加载/复制压缩码，严禁导出 API Key。
+- **隐私相册本地锁安全区、生物识别优先与忘记 PIN 兜底（`74aece6`，ADR-025）**：
+  - `privacy_lock_gate.dart` 统一使用 `_computeModalBottomGap` 与 `SafeArea` 避让系统导航栏与软键盘；`guardOpenExcludedAlbum` 与 `PrivacyLockGate` 在生物识别开启且可用时先直调原生验证，避免提前闪烁 PIN 面板，取消/失败平滑回退无死循环。
+  - `MainActivity.kt` 新增 `authenticateWithDeviceCredential` 兼容 API 28/29/30+；`PrivacyLockService` 新增机主系统认证重设/关闭 PIN（`resetPinWithDeviceAuth` / `disablePinWithDeviceAuth`）与一次性恢复码 `SF-XXXX-XXXX`（`Random.secure()`、16B 盐 + 4096 轮 SHA-256 常量时间比对 + 防暴力冷却，重设轮换、关闭全清）。
+- **规则更新弹窗、整块 OCR 与统一改名文案（`042ae5d`、`a89be7a`）**：
+  - `RulesPage` 移除「重跑待确认图」，重构为双色液态玻璃 `RuleRerunPromptDialog`（单层 `LiquidGlassSurface`）；`PhotoDetailPage` 恢复整块简洁 `SelectableText` OCR 展示；`PhotoDetailPage` 与 `CategoryPhotosPage` 磁盘改名文案统一为「修改文件名」「确认修改」；同步 `responsive_layout_test.dart` 折叠标题断言。
+- **独立可回滚架构重构与异步守卫加固（`7f4e837`，单独 1 笔 Commit 可一键 `git revert`）**：
+  - 新增 `lib/core/utils/formatters.dart`（`AppFormatters`）统一 7 处页面的字节体积、存储占用、视频时长与分钟级日期格式化，配套 `test/core/formatters_test.dart`。
+  - 拆解超大页面文件：`settings_page.dart`（3418 → 1677 行）5 个重型弹窗迁至 `lib/features/settings/widgets/` 并 re-export `ConfigBackupSheet`；`photo_detail_page.dart`（4474 → 2744 行）详情抽屉、OCR 区、文件夹打开器与对话框组件迁至 `lib/features/albums/widgets/`。
+  - 加固 `SettingsPage`、`AlbumsPage`、`PhotoDetailPage`、`CategoryPhotosPage`、`RulesPage`、`MoveLedgerPage` 中 `await` 后调用 `ref.read`/`setState`/`context` 的 `mounted` 生命周期守卫，并清理无引用的 `backgroundScanIntervalOptionsMinutes` 常量。
+- **验证**：`flutter analyze --no-pub` 0 issues；`flutter test --no-pub` 204/204 全部通过；分 ABI Release 构建产出 `app-arm64-v8a-release.apk`（35.92 MB）、`app-armeabi-v7a-release.apk`（29.63 MB）、`app-x86_64-release.apk`（38.01 MB）；`arm64-v8a` 正式包覆盖安装真机 `2710407a`，冷启 `Status: ok`、`TotalTime: 226ms`、进程存活且 `logcat -b crash` 零报错。
+
 ## 2027-01-01（第二十五轮）— 11 项 C 端体验全量优化、隐私锁集成与分 ABI 瘦身构建
 
 - **上手引导、灵感规则包、配置 JSON 备份与分 ABI 瘦身脚本（#1/#2/#6/#7-A，ADR-024）**：
