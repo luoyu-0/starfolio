@@ -211,18 +211,9 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
       if (gen != _generation) return;
       _bumpDataRevision(immediate: true);
 
-      final parts = <String>[
-        '共 ${summary.scannedCount} 项',
-        if (summary.newOrModifiedCount > 0)
-          '新增/更新 ${summary.newOrModifiedCount} 项',
-        if (summary.videoCount > 0) '视频 ${summary.videoCount} 个',
-        if (summary.duplicatePhotoCount > 0)
-          '重复/相似 ${summary.duplicatePhotoCount} 张',
-        if (summary.excludedCount > 0) '排除 ${summary.excludedCount} 张',
-      ];
-      final pendingHint = summary.totalPendingCount > 0
-          ? '；「待归类」共 ${summary.totalPendingCount} 张，点击「AI整理」开始分类。'
-          : '，暂无待归类新图。';
+      final statusMessage = summary.newOrModifiedCount > 0
+          ? '扫描完成，新增 ${summary.newOrModifiedCount} 项'
+          : '扫描完成，已是最新';
 
       state = PipelineState(
         phase: PipelinePhase.completed,
@@ -230,7 +221,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
         excludedCount: summary.excludedCount,
         duplicatePhotoCount: summary.duplicatePhotoCount,
         totalPending: summary.totalPendingCount,
-        statusMessage: '扫描完成：${parts.join(' · ')}$pendingHint',
+        statusMessage: statusMessage,
       );
     } catch (e) {
       if (gen != _generation) return;
@@ -274,9 +265,9 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
       if (gen != _generation) return;
       _bumpDataRevision(immediate: true);
 
-      final dupText = summary.duplicatePhotoCount > 0
-          ? '，检出 ${summary.duplicatePhotoCount} 张重复或相似图'
-          : '';
+      final scanMessage = summary.newOrModifiedCount > 0
+          ? '扫描完成，新增 ${summary.newOrModifiedCount} 项'
+          : '扫描完成，已是最新';
 
       if (summary.totalPendingCount == 0) {
         state = PipelineState(
@@ -284,7 +275,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
           scannedCount: summary.scannedCount,
           excludedCount: summary.excludedCount,
           duplicatePhotoCount: summary.duplicatePhotoCount,
-          statusMessage: '扫描完成：共 ${summary.scannedCount} 张$dupText，暂无待归类新图。',
+          statusMessage: scanMessage,
         );
         return;
       }
@@ -311,8 +302,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
         excludedCount: summary.excludedCount,
         duplicatePhotoCount: summary.duplicatePhotoCount,
         totalPending: summary.totalPendingCount,
-        statusMessage: '已将 ${summary.totalPendingCount} 张照片放入「待归类」$dupText。'
-            '${!_settings.hasApiKey ? '连接 AI 服务后即可自动分类。' : '新建分类规则后即可自动分类。'}',
+        statusMessage: scanMessage,
       );
     } catch (e) {
       if (gen != _generation) return;
@@ -513,7 +503,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
     if (!settings.hasApiKey) {
       state = state.copyWith(
         phase: PipelinePhase.error,
-        statusMessage: '尚未连接 AI 服务，请先前往「设置」填入 API Key。',
+        statusMessage: '未连接 AI 服务，请先填入 API Key',
       );
       return;
     }
@@ -522,7 +512,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
     if (enabledRules.isEmpty) {
       state = state.copyWith(
         phase: PipelinePhase.error,
-        statusMessage: '请先在「规则」页创建并启用至少 1 条自定义分类。',
+        statusMessage: '暂无启用的分类规则，请先新建',
       );
       return;
     }
@@ -532,7 +522,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
       state = state.copyWith(
         phase: PipelinePhase.completed,
         totalPending: 0,
-        statusMessage: '「待归类」中没有需要 AI 处理的照片。',
+        statusMessage: '暂无待归类照片',
       );
       return;
     }
@@ -571,7 +561,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
       sessionPromptTokens: 0,
       sessionCompletionTokens: 0,
       sessionEstimatedCostCny: 0.0,
-      statusMessage: '正在从「待归类」整理照片…',
+      statusMessage: '正在整理照片',
     );
 
     final workerCount = settings.concurrency
@@ -832,21 +822,18 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
       state = state.copyWith(
         phase: PipelinePhase.paused,
         currentFileName: '',
-        statusMessage: '已暂停：完成 ${state.processedCount}/${state.totalPending} 张，可随时继续。',
+        statusMessage: '整理已暂停',
       );
     } else {
-      final extra = <String>[
-        if (state.reusedCount > 0) '复用 ${state.reusedCount}',
-        if (state.verifiedCount > 0) '复判 ${state.verifiedCount}',
+      final alerts = <String>[
         if (state.sensitiveCount > 0) '拦截 ${state.sensitiveCount}',
-        if (state.autoMovedCount > 0) '整理 ${state.autoMovedCount}',
         if (state.skippedErrorCount > 0) '跳过 ${state.skippedErrorCount}',
       ];
+      final suffix = alerts.isNotEmpty ? ' · ${alerts.join(' · ')}' : '';
       state = state.copyWith(
         phase: PipelinePhase.completed,
         currentFileName: '',
-        statusMessage: '整理完成：共 ${state.processedCount} 张'
-            '${extra.isNotEmpty ? '（${extra.join(' · ')}）' : ''}。',
+        statusMessage: '整理完成，已处理 ${state.processedCount} 张$suffix',
       );
     }
   }
@@ -1164,7 +1151,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
     _cancelToken?.cancel('用户暂停');
     state = state.copyWith(
       phase: PipelinePhase.paused,
-      statusMessage: '正在暂停并保存当前进度…',
+      statusMessage: '整理已暂停',
     );
   }
 

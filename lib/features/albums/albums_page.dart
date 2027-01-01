@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:ui' show ImageFilter;
+import 'dart:ui' show FontFeature, ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -18,8 +18,8 @@ import '../rules/rule_editor_page.dart';
 import 'category_photos_page.dart';
 import 'duplicates_page.dart';
 import 'photo_detail_page.dart';
-
 import '../../shared/widgets/app_toast.dart';
+
 class AlbumsPage extends ConsumerStatefulWidget {
   const AlbumsPage({
     super.key,
@@ -628,7 +628,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
         ? 112.0 + MediaQuery.viewPaddingOf(context).bottom
         : 32.0;
 
-    // 图1需求：扫描阶段不显示中部“正在扫描新照片…”提示横幅，仅保留右上角处理动画。
+    // 扫描阶段不显示中部状态横幅，仅保留右上角动作胶囊的处理动画。
     final showBanner = pipeline.phase == PipelinePhase.running ||
         pipeline.phase == PipelinePhase.paused ||
         pipeline.phase == PipelinePhase.error ||
@@ -1373,21 +1373,20 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
             ],
           ),
           const SizedBox(height: 10),
-          // 第 1 行：全部照片 | 我的收藏
+          // 通栏横排卡片：全部照片
+          _AllPhotosCard(
+            title: SystemCategories.allPhotosName,
+            count: totalPhotos,
+            color: scheme.primary,
+            icon: Icons.photo_library_outlined,
+            onTap: _openAllPhotos,
+          ),
+          const SizedBox(height: 10),
+          // 第 1 行：我的收藏 | 视频
           IntrinsicHeight(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Expanded(
-                  child: _SystemAlbumCard(
-                    title: SystemCategories.allPhotosName,
-                    count: totalPhotos,
-                    color: scheme.primary,
-                    icon: Icons.photo_library_outlined,
-                    onTap: _openAllPhotos,
-                  ),
-                ),
-                const SizedBox(width: 10),
                 Expanded(
                   child: _SystemAlbumCard(
                     title: SystemCategories.favoritesName,
@@ -1397,15 +1396,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                     onTap: _openFavorites,
                   ),
                 ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 10),
-          // 第 2 行：视频 | 回收站
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
+                const SizedBox(width: 10),
                 Expanded(
                   child: _SystemAlbumCard(
                     title: SystemCategories.videosName,
@@ -1415,21 +1406,11 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                     onTap: _openVideos,
                   ),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _SystemAlbumCard(
-                    title: SystemCategories.trashName,
-                    count: trashCount,
-                    color: const Color(SystemCategories.trashColor),
-                    icon: Icons.delete_outline_rounded,
-                    onTap: _openTrash,
-                  ),
-                ),
               ],
             ),
           ),
           const SizedBox(height: 10),
-          // 第 3 行：待归类 | 重复与相似
+          // 第 2 行：待归类 | 重复与相似
           IntrinsicHeight(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1485,7 +1466,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
             ),
           ),
           const SizedBox(height: 10),
-          // 第 4 行：隐私与排除（保持 2 列统一卡片尺度）
+          // 第 3 行：隐私与排除 | 回收站
           IntrinsicHeight(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1516,7 +1497,15 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                   ),
                 ),
                 const SizedBox(width: 10),
-                const Spacer(),
+                Expanded(
+                  child: _SystemAlbumCard(
+                    title: SystemCategories.trashName,
+                    count: trashCount,
+                    color: const Color(SystemCategories.trashColor),
+                    icon: Icons.delete_outline_rounded,
+                    onTap: _openTrash,
+                  ),
+                ),
               ],
             ),
           ),
@@ -1898,6 +1887,69 @@ class _GalleryCategoryCard extends StatelessWidget {
   }
 }
 
+class _AllPhotosCard extends StatelessWidget {
+  const _AllPhotosCard({
+    required this.title,
+    required this.count,
+    required this.color,
+    required this.icon,
+    required this.onTap,
+  });
+
+  final String title;
+  final int count;
+  final Color color;
+  final IconData icon;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return GlassSurfaceCard(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+      onTap: onTap,
+      child: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(11),
+            ),
+            child: Icon(icon, size: 19, color: color),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            '$count',
+            style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+          ),
+          const SizedBox(width: 4),
+          Icon(
+            Icons.chevron_right_rounded,
+            size: 20,
+            color: scheme.onSurfaceVariant.withValues(alpha: 0.72),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _SystemAlbumCard extends StatelessWidget {
   const _SystemAlbumCard({
     required this.title,
@@ -1938,6 +1990,7 @@ class _SystemAlbumCard extends StatelessWidget {
                 '$count',
                 style: Theme.of(context).textTheme.titleLarge?.copyWith(
                       fontWeight: FontWeight.w700,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
               ),
             ],
@@ -1976,97 +2029,322 @@ class _PipelineBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final g = StarfolioGlassTheme.of(context);
     final scheme = Theme.of(context).colorScheme;
-    final isError = state.phase == PipelinePhase.error;
-    final accent = isError ? scheme.error : scheme.primary;
+
+    switch (state.phase) {
+      case PipelinePhase.running:
+      case PipelinePhase.paused:
+        return _buildProgressBanner(context, g, scheme);
+      case PipelinePhase.error:
+        return _buildErrorBanner(context, scheme);
+      case PipelinePhase.completed:
+      case PipelinePhase.idle:
+      case PipelinePhase.scanning:
+      case PipelinePhase.readyToConfirm:
+        return _buildCompletedBanner(context, g);
+    }
+  }
+
+  Widget _buildCompletedBanner(
+    BuildContext context,
+    StarfolioGlassTheme g,
+  ) {
+    final okColor = g.isDark ? const Color(0xFF34D399) : const Color(0xFF169963);
+    return GlassSurfaceCard(
+      borderRadius: BorderRadius.circular(16),
+      padding: const EdgeInsets.fromLTRB(13, 9, 9, 9),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Icon(
+            Icons.check_circle_outline_rounded,
+            size: 17,
+            color: okColor,
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              state.statusMessage,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    height: 1.3,
+                  ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          _BannerCloseButton(onTap: onDismiss),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildProgressBanner(
+    BuildContext context,
+    StarfolioGlassTheme g,
+    ColorScheme scheme,
+  ) {
+    final isPaused = state.phase == PipelinePhase.paused;
+    final headline = isPaused ? '整理已暂停' : '正在整理照片';
+    final metrics = <String>[
+      if (state.reusedCount > 0) '复用 ${state.reusedCount}',
+      if (state.verifiedCount > 0) '复判 ${state.verifiedCount}',
+      if (state.sensitiveCount > 0) '拦截 ${state.sensitiveCount}',
+      if (state.sessionEstimatedCostCny > 0)
+        '约 ¥${state.sessionEstimatedCostCny.toStringAsFixed(4)}',
+    ];
 
     return GlassSurfaceCard(
-      padding: const EdgeInsets.all(14),
+      borderRadius: BorderRadius.circular(16),
+      padding: const EdgeInsets.fromLTRB(13, 10, 10, 11),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Icon(
-                isError
-                    ? Icons.warning_amber_rounded
+                isPaused
+                    ? Icons.pause_circle_outline_rounded
                     : Icons.auto_awesome_rounded,
-                size: 18,
-                color: accent,
+                size: 17,
+                color: isPaused ? scheme.onSurfaceVariant : g.accent,
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  state.statusMessage,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        fontWeight: FontWeight.w600,
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        headline,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
                       ),
+                    ),
+                    if (state.totalPending > 0) ...[
+                      const SizedBox(width: 6),
+                      Text(
+                        '${state.processedCount}/${state.totalPending}',
+                        maxLines: 1,
+                        softWrap: false,
+                        style:
+                            Theme.of(context).textTheme.labelMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  color: isPaused
+                                      ? scheme.onSurfaceVariant
+                                      : g.accent,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
-              if (!state.isBusy)
-                IconButton(
-                  visualDensity: VisualDensity.compact,
-                  onPressed: onDismiss,
-                  icon: const Icon(Icons.close_rounded, size: 18),
+              const SizedBox(width: 8),
+              if (isPaused) ...[
+                _BannerActionButton(
+                  icon: Icons.play_arrow_rounded,
+                  label: '继续',
+                  filled: true,
+                  onTap: onStartOrResume,
+                ),
+                const SizedBox(width: 4),
+                _BannerCloseButton(onTap: onDismiss),
+              ] else
+                _BannerActionButton(
+                  icon: Icons.pause_rounded,
+                  label: '暂停',
+                  onTap: onPause,
                 ),
             ],
           ),
-          if (state.phase == PipelinePhase.running ||
-              state.phase == PipelinePhase.paused) ...[
-            const SizedBox(height: 8),
+          if (state.totalPending > 0 || !isPaused) ...[
+            const SizedBox(height: 9),
             ClipRRect(
               borderRadius: BorderRadius.circular(99),
               child: LinearProgressIndicator(
-                value: state.progress,
-                minHeight: 6,
+                value: state.totalPending > 0 ? state.progress : null,
+                minHeight: 5,
+                backgroundColor: g.subtleFill,
+                color: isPaused
+                    ? scheme.onSurfaceVariant.withValues(alpha: 0.55)
+                    : g.accent,
               ),
             ),
-            const SizedBox(height: 6),
+          ],
+          if (metrics.isNotEmpty) ...[
+            const SizedBox(height: 7),
             Text(
-              '进度 ${state.processedCount}/${state.totalPending}'
-              ' · 复用 ${state.reusedCount}'
-              ' · 复判 ${state.verifiedCount}'
-              ' · 拦截 ${state.sensitiveCount}'
-              ' · 约 ¥${state.sessionEstimatedCostCny.toStringAsFixed(4)}',
-              maxLines: 2,
+              metrics.join(' · '),
+              maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
                     color: scheme.onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
             ),
           ],
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
+        ],
+      ),
+    );
+  }
+
+  Widget _buildErrorBanner(
+    BuildContext context,
+    ColorScheme scheme,
+  ) {
+    final msg = state.statusMessage.trim().isNotEmpty
+        ? state.statusMessage.trim()
+        : '处理出现异常，请稍后重试';
+    final needsApiKey = msg.contains('API Key');
+    final needsRules =
+        !needsApiKey && (msg.contains('规则') || msg.contains('分类'));
+
+    return GlassSurfaceCard(
+      borderRadius: BorderRadius.circular(16),
+      padding: const EdgeInsets.fromLTRB(13, 9, 9, 9),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Icon(
+            Icons.warning_amber_rounded,
+            size: 17,
+            color: scheme.error,
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              msg,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    height: 1.3,
+                  ),
+            ),
+          ),
+          if (needsApiKey) ...[
+            const SizedBox(width: 8),
+            _BannerActionButton(
+              label: '去连接',
+              onTap: onOpenSettings,
+            ),
+          ] else if (needsRules) ...[
+            const SizedBox(width: 8),
+            _BannerActionButton(
+              label: '去新建',
+              onTap: onOpenRules,
+            ),
+          ],
+          const SizedBox(width: 4),
+          _BannerCloseButton(onTap: onDismiss),
+        ],
+      ),
+    );
+  }
+}
+
+class _BannerActionButton extends StatelessWidget {
+  const _BannerActionButton({
+    required this.label,
+    required this.onTap,
+    this.icon,
+    this.filled = false,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+  final IconData? icon;
+  final bool filled;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = StarfolioGlassTheme.of(context);
+    final bgColor = filled
+        ? g.accent
+        : (g.isDark
+            ? Colors.white.withValues(alpha: 0.08)
+            : g.accent.withValues(alpha: 0.10));
+    final fgColor = filled ? Colors.white : g.accent;
+    final borderColor = filled
+        ? Colors.transparent
+        : (g.isDark
+            ? Colors.white.withValues(alpha: 0.14)
+            : g.accent.withValues(alpha: 0.22));
+
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(99),
+        onTap: onTap,
+        child: Container(
+          padding: EdgeInsets.symmetric(
+            horizontal: icon != null ? 10 : 11,
+            vertical: 5,
+          ),
+          decoration: BoxDecoration(
+            color: bgColor,
+            borderRadius: BorderRadius.circular(99),
+            border: Border.all(color: borderColor, width: 1),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              if (state.phase == PipelinePhase.running)
-                OutlinedButton.icon(
-                  onPressed: onPause,
-                  icon: const Icon(Icons.pause_rounded, size: 18),
-                  label: const Text('暂停'),
+              if (icon != null) ...[
+                Icon(icon, size: 14, color: fgColor),
+                const SizedBox(width: 3),
+              ],
+              Text(
+                label,
+                maxLines: 1,
+                softWrap: false,
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.15,
+                  fontWeight: FontWeight.w600,
+                  color: fgColor,
                 ),
-              if (state.phase == PipelinePhase.paused)
-                FilledButton.icon(
-                  onPressed: onStartOrResume,
-                  icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                  label: const Text('继续整理'),
-                ),
-              if (state.phase == PipelinePhase.error &&
-                  state.statusMessage.contains('API Key'))
-                OutlinedButton(
-                  onPressed: onOpenSettings,
-                  child: const Text('去连接 AI 服务'),
-                ),
-              if (state.phase == PipelinePhase.error &&
-                  state.statusMessage.contains('分类'))
-                OutlinedButton(
-                  onPressed: onOpenRules,
-                  child: const Text('去新建规则'),
-                ),
+              ),
             ],
           ),
-        ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BannerCloseButton extends StatelessWidget {
+  const _BannerCloseButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Tooltip(
+      message: '关闭',
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(5),
+            child: Icon(
+              Icons.close_rounded,
+              size: 17,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        ),
       ),
     );
   }
