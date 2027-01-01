@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/constants/system_categories.dart';
+import '../../core/utils/formatters.dart';
 import '../../data/models/domain_models.dart';
 import '../../shared/widgets/liquid_glass.dart';
 import '../../shared/widgets/section_card.dart';
@@ -46,8 +47,8 @@ class _MoveLedgerPageState extends ConsumerState<MoveLedgerPage> {
     try {
       final res =
           await ref.read(physicalOrganizerServiceProvider).revertItems(active);
-      ref.read(dataRevisionProvider.notifier).state++;
       if (!mounted) return;
+      ref.read(dataRevisionProvider.notifier).state++;
       showAppSnackBar(context, '已还原 ${res.reverted} 项'
             '${res.failed > 0 ? ' · 失败 ${res.failed} 项' : ''}');
     } finally {
@@ -97,9 +98,7 @@ class _MoveLedgerPageState extends ConsumerState<MoveLedgerPage> {
                   final batchItems = batches[index].value;
                   final hasActive = batchItems.any((e) => !e.isReverted);
                   final firstTime = batchItems.first.movedAt;
-                  final timeText =
-                      '${firstTime.year}-${firstTime.month.toString().padLeft(2, '0')}-${firstTime.day.toString().padLeft(2, '0')} '
-                      '${firstTime.hour.toString().padLeft(2, '0')}:${firstTime.minute.toString().padLeft(2, '0')}';
+                  final timeText = AppFormatters.formatDateTimeMinute(firstTime);
 
                   return GlassSurfaceCard(
                     padding: const EdgeInsets.all(14),

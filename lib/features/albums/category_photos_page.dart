@@ -11,6 +11,7 @@ import 'package:uuid/uuid.dart';
 import '../../app/providers.dart';
 import '../../core/constants/system_categories.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/formatters.dart';
 import '../../data/database/app_database.dart';
 import '../../data/models/domain_models.dart';
 import '../../data/services/native_file_ops_service.dart';
@@ -132,16 +133,8 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
       (_sortOrder == PhotoSortOrder.newestFirst ||
           _sortOrder == PhotoSortOrder.oldestFirst);
 
-  static String _formatStorageMb(int bytes) {
-    if (bytes <= 0) return '0 MB';
-    if (bytes >= 1024 * 1024 * 1024) {
-      return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
-    }
-    if (bytes >= 1024 * 1024) {
-      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-    }
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
-  }
+  static String _formatStorageMb(int bytes) =>
+      AppFormatters.formatStorageMb(bytes);
 
   static TrashStorageSummary _computeFallbackTrashSummary(
     List<PhotoWithClassification> photos,
@@ -171,18 +164,8 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
         photo.displayName.toLowerCase().endsWith('.gif');
   }
 
-  static String _formatVideoDuration(int durationMs) {
-    final totalSeconds = (durationMs / 1000).round().clamp(0, 359999);
-    final hours = totalSeconds ~/ 3600;
-    final minutes = (totalSeconds % 3600) ~/ 60;
-    final seconds = totalSeconds % 60;
-    final mm = minutes.toString().padLeft(2, '0');
-    final ss = seconds.toString().padLeft(2, '0');
-    if (hours > 0) {
-      return '$hours:$mm:$ss';
-    }
-    return '$mm:$ss';
-  }
+  static String _formatVideoDuration(int durationMs) =>
+      AppFormatters.formatDurationMs(durationMs);
 
   static ({String stem, String ext}) _splitFileName(String displayName) {
     final trimmed = displayName.trim();
@@ -588,8 +571,8 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
     if (!_isCustomCategory) return;
     final next = !_isPinned;
     await ref.read(appDatabaseProvider).setCategoryPinned(widget.categoryId, next);
-    ref.read(dataRevisionProvider.notifier).state++;
     if (!mounted) return;
+    ref.read(dataRevisionProvider.notifier).state++;
     setState(() => _isPinned = next);
     showAppSnackBar(context, next ? '已置顶该相册' : '已取消置顶');
   }
@@ -652,8 +635,8 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
     await ref
         .read(appDatabaseProvider)
         .setCategoryCover(widget.categoryId, picked.mediaStoreId);
-    ref.read(dataRevisionProvider.notifier).state++;
     if (!mounted) return;
+    ref.read(dataRevisionProvider.notifier).state++;
     showAppSnackBar(context, '已更新相册封面');
   }
 
@@ -708,8 +691,8 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
       photoIds: photoIds,
       categoryId: widget.categoryId,
     );
-    ref.read(dataRevisionProvider.notifier).state++;
     if (!mounted) return;
+    ref.read(dataRevisionProvider.notifier).state++;
     showAppSnackBar(context, '已将 ${photoIds.length} 张照片移入「${widget.categoryName}」');
     await _loadPhotos();
   }
@@ -848,8 +831,8 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
           photoIds: _selectedIds.toList(growable: false),
           categoryId: picked.id,
         );
-    ref.read(dataRevisionProvider.notifier).state++;
     if (!mounted) return;
+    ref.read(dataRevisionProvider.notifier).state++;
     showAppSnackBar(context, '已将 ${_selectedIds.length} 张照片归入「${picked.name}」');
     setState(() {
       _selectedIds.clear();
@@ -970,6 +953,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
     setState(() => _organizing = true);
     try {
       final cats = await ref.read(allCategoriesWithSystemProvider.future);
+      if (!mounted) return;
       final summary = await ref
           .read(physicalOrganizerServiceProvider)
           .organizePhotos(
@@ -979,8 +963,8 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
             namingTemplate: settings.namingTemplate,
             cameraVirtualOnly: settings.cameraVirtualOnly,
           );
-      ref.read(dataRevisionProvider.notifier).state++;
       if (!mounted) return;
+      ref.read(dataRevisionProvider.notifier).state++;
       showAppSnackBar(context, '已整理 ${summary.succeeded} 张'
             '${summary.skippedCamera > 0 ? ' · 相机保护跳过 ${summary.skippedCamera}' : ''}'
             '${summary.skippedAppResource > 0 ? ' · 应用资源保护跳过 ${summary.skippedAppResource}' : ''}'
@@ -1030,8 +1014,8 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
     if (ids.isEmpty) return;
     final targetFav = !_allSelectedAreFavorite;
     await ref.read(appDatabaseProvider).setPhotosFavoriteBatch(ids, targetFav);
-    ref.read(dataRevisionProvider.notifier).state++;
     if (!mounted) return;
+    ref.read(dataRevisionProvider.notifier).state++;
     showAppSnackBar(
       context,
       targetFav ? '已收藏 ${ids.length} 项' : '已取消收藏 ${ids.length} 项',
@@ -1089,12 +1073,14 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
   Future<void> _restoreSelectedFromTrash() async {
     final ids = _selectedIds.toList(growable: false);
     if (ids.isEmpty) return;
+    final db = ref.read(appDatabaseProvider);
+    final revNotifier = ref.read(dataRevisionProvider.notifier);
     try {
       await _animateRemoveFromLocalList(
         ids,
         commitDb: () async {
-          await ref.read(appDatabaseProvider).restorePhotosFromTrash(ids);
-          ref.read(dataRevisionProvider.notifier).state++;
+          await db.restorePhotosFromTrash(ids);
+          revNotifier.state++;
         },
       );
       if (!mounted) return;
@@ -1147,6 +1133,8 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
     );
     if (confirmed != true || !mounted) return;
 
+    final db = ref.read(appDatabaseProvider);
+    final revNotifier = ref.read(dataRevisionProvider.notifier);
     setState(() => _organizing = true);
     try {
       final deletedMediaIds = await PhotoManager.editor
@@ -1164,10 +1152,8 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
       await _animateRemoveFromLocalList(
         deletedPhotoIds,
         commitDb: () async {
-          await ref
-              .read(appDatabaseProvider)
-              .permanentlyDeletePhotos(deletedPhotoIds);
-          ref.read(dataRevisionProvider.notifier).state++;
+          await db.permanentlyDeletePhotos(deletedPhotoIds);
+          revNotifier.state++;
         },
       );
       if (!mounted) return;

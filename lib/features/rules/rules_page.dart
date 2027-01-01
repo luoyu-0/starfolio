@@ -30,8 +30,10 @@ class _RulesPageState extends ConsumerState<RulesPage>
 
   Future<void> _handleRuleChangeCheck() async {
     final db = ref.read(appDatabaseProvider);
+    final settingsNotifier = ref.read(settingsProvider.notifier);
     final settings = ref.read(settingsProvider);
     final rules = await db.getAllCategories(includeSystem: false);
+    if (!mounted) return;
     final newHash = PromptBuilder.computeRuleSetHash(
       rules,
       characterGlossary: ref.read(settingsProvider).characterGlossary,
@@ -39,10 +41,9 @@ class _RulesPageState extends ConsumerState<RulesPage>
 
     if (newHash == settings.lastRuleSetHash) return;
     final hasClassified = await db.hasAnyClassifiedPhotos();
-    if (!hasClassified || !mounted) {
-      await ref
-          .read(settingsProvider.notifier)
-          .update(settings.copyWith(lastRuleSetHash: newHash));
+    if (!mounted) return;
+    if (!hasClassified) {
+      await settingsNotifier.update(settings.copyWith(lastRuleSetHash: newHash));
       return;
     }
 
@@ -51,17 +52,15 @@ class _RulesPageState extends ConsumerState<RulesPage>
       builder: (_) => const RuleRerunPromptDialog(),
     );
 
-    await ref
-        .read(settingsProvider.notifier)
-        .update(settings.copyWith(lastRuleSetHash: newHash));
+    await settingsNotifier.update(settings.copyWith(lastRuleSetHash: newHash));
 
     if (scope != null && scope != RuleRerunScope.newOnly) {
       final count = await db.applyRuleRerunScope(
         scope: scope,
         confidenceThreshold: settings.confidenceThreshold,
       );
-      ref.read(dataRevisionProvider.notifier).state++;
       if (!mounted) return;
+      ref.read(dataRevisionProvider.notifier).state++;
       showAppSnackBar(context, '已将 $count 张照片放回「待归类」，返回相册点击整理即可生效。');
     }
   }
@@ -156,19 +155,21 @@ class _RulesPageState extends ConsumerState<RulesPage>
   Future<void> _toggleEnabled(CategoryRuleModel rule, bool enabled) async {
     setState(() => _optimisticEnabled[rule.id] = enabled);
     try {
-      await ref.read(appDatabaseProvider).setCategoryEnabled(rule.id, enabled);
+      final db = ref.read(appDatabaseProvider);
+      await db.setCategoryEnabled(rule.id, enabled);
+      if (!mounted) return;
       // 同步静默更新哈希与首页数据（skipLoadingOnReload 确保当前卡片零闪烁）。
       final settings = ref.read(settingsProvider);
-      final rules = await ref
-          .read(appDatabaseProvider)
-          .getAllCategories(includeSystem: false);
+      final rules = await db.getAllCategories(includeSystem: false);
+      if (!mounted) return;
       final newHash = PromptBuilder.computeRuleSetHash(
-      rules,
-      characterGlossary: ref.read(settingsProvider).characterGlossary,
-    );
+        rules,
+        characterGlossary: ref.read(settingsProvider).characterGlossary,
+      );
       await ref
           .read(settingsProvider.notifier)
           .update(settings.copyWith(lastRuleSetHash: newHash));
+      if (!mounted) return;
       ref.read(dataRevisionProvider.notifier).state++;
     } catch (_) {
       if (mounted) {
@@ -198,6 +199,7 @@ class _RulesPageState extends ConsumerState<RulesPage>
     if (ok != true || !mounted) return;
     _optimisticEnabled.remove(rule.id);
     await ref.read(appDatabaseProvider).deleteCustomCategory(rule.id);
+    if (!mounted) return;
     ref.read(dataRevisionProvider.notifier).state++;
     await _handleRuleChangeCheck();
   }
@@ -387,6 +389,7 @@ class _RulesPageState extends ConsumerState<RulesPage>
                         .reorderCustomCategories(
                           updated.map((e) => e.id).toList(growable: false),
                         );
+                    if (!mounted) return;
                     ref.read(dataRevisionProvider.notifier).state++;
                     await _handleRuleChangeCheck();
                   },

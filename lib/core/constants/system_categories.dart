@@ -69,7 +69,6 @@ abstract final class AppDefaults {
   static const String defaultVideoFolder = 'Movies/Starfolio';
   static const Duration snackBarDuration = Duration(milliseconds: 1500);
   static const int defaultBackgroundScanIntervalMinutes = 60;
-  static const List<int> backgroundScanIntervalOptionsMinutes = [15, 60, 360];
 
   /// 估算单价（元 / 百万 Tokens），仅用于界面预算预估与展示，实际费用以平台账单为准。
   static const double flashInputPricePerMillionCny = 0.2;

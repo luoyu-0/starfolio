@@ -6,6 +6,7 @@ import 'package:photo_manager/photo_manager.dart';
 
 import '../../app/providers.dart';
 import '../../core/constants/system_categories.dart';
+import '../../core/utils/formatters.dart';
 import '../../data/models/domain_models.dart';
 import '../../data/services/external_picker_service.dart';
 import '../../shared/widgets/asset_thumbnail.dart';
@@ -522,14 +523,6 @@ class _ExternalMediaPickerPageState
     await ref.read(externalPickerServiceProvider).cancelPick();
   }
 
-  static String _formatDuration(int ms) {
-    if (ms <= 0) return '00:00';
-    final totalSec = (ms / 1000).round();
-    final min = (totalSec ~/ 60).toString().padLeft(2, '0');
-    final sec = (totalSec % 60).toString().padLeft(2, '0');
-    return '$min:$sec';
-  }
-
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -832,7 +825,7 @@ class _ExternalMediaPickerPageState
                                                       BorderRadius.circular(6),
                                                 ),
                                                 child: Text(
-                                                  _formatDuration(
+                                                  AppFormatters.formatDurationMs(
                                                     item.durationMs,
                                                   ),
                                                   style: const TextStyle(

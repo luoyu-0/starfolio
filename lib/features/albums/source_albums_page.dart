@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/constants/system_categories.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/formatters.dart';
 import '../../data/models/domain_models.dart';
 import '../../shared/widgets/asset_thumbnail.dart';
 import '../../shared/widgets/liquid_glass.dart';
@@ -27,16 +28,15 @@ class SourceAlbumsPage extends ConsumerStatefulWidget {
 class _SourceAlbumsPageState extends ConsumerState<SourceAlbumsPage> {
   _SourceAlbumSort _sort = _SourceAlbumSort.countDesc;
 
-  static String _formatBytes(int bytes) {
-    if (bytes <= 0) return '0 MB';
-    if (bytes >= 1024 * 1024 * 1024) {
-      return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
-    }
-    if (bytes >= 1024 * 1024) {
-      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-    }
-    return '${(bytes / 1024).toStringAsFixed(0)} KB';
-  }
+  static String _formatBytes(int bytes) => AppFormatters.formatBytes(
+        bytes,
+        zeroLabel: '0 MB',
+        showBytesUnit: false,
+        kbDecimals: 0,
+        mbDecimals: 1,
+        gbDecimals: 2,
+        showGb: true,
+      );
 
   List<SourceAlbumSummary> _sortAlbums(List<SourceAlbumSummary> raw) {
     final list = List<SourceAlbumSummary>.from(raw);

@@ -710,8 +710,8 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                 updatedAt: DateTime.now(),
               ),
             );
-        ref.read(dataRevisionProvider.notifier).state++;
         if (!mounted) return;
+        ref.read(dataRevisionProvider.notifier).state++;
         showAppSnackBar(context, summary.category.enabled
                   ? '已停用「${summary.category.name}」'
                   : '已启用「${summary.category.name}」');
@@ -738,8 +738,8 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
           await ref
               .read(appDatabaseProvider)
               .deleteCustomCategory(summary.category.id);
-          ref.read(dataRevisionProvider.notifier).state++;
           if (!mounted) return;
+          ref.read(dataRevisionProvider.notifier).state++;
           showAppSnackBar(context, '已删除分类「${summary.category.name}」');
         }
         break;
@@ -807,8 +807,8 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
     await ref
         .read(appDatabaseProvider)
         .setCategoryCover(summary.category.id, picked.mediaStoreId);
-    ref.read(dataRevisionProvider.notifier).state++;
     if (!mounted) return;
+    ref.read(dataRevisionProvider.notifier).state++;
     showAppSnackBar(context, '已更新相册封面');
   }
 
@@ -817,8 +817,8 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
     await ref
         .read(appDatabaseProvider)
         .setCategoryPinned(summary.category.id, next);
-    ref.read(dataRevisionProvider.notifier).state++;
     if (!mounted) return;
+    ref.read(dataRevisionProvider.notifier).state++;
     showAppSnackBar(context, next ? '已置顶「${summary.category.name}」' : '已取消置顶');
   }
 

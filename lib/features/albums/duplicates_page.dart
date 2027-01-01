@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../../app/providers.dart';
+import '../../core/utils/formatters.dart';
 import '../../data/models/domain_models.dart';
 import '../../shared/widgets/asset_thumbnail.dart';
 import '../../shared/widgets/liquid_glass.dart';
@@ -53,13 +54,14 @@ class _DuplicatesPageState extends ConsumerState<DuplicatesPage> {
     return total;
   }
 
-  static String _formatBytes(int bytes) {
-    if (bytes <= 0) return '0 KB';
-    if (bytes < 1024 * 1024) {
-      return '${(bytes / 1024).toStringAsFixed(0)} KB';
-    }
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-  }
+  static String _formatBytes(int bytes) => AppFormatters.formatBytes(
+        bytes,
+        zeroLabel: '0 KB',
+        showBytesUnit: false,
+        kbDecimals: 0,
+        mbDecimals: 1,
+        showGb: false,
+      );
 
   /// 将组内「建议保留」照片固定排在最左侧，其余保持原相对顺序。
   static List<PhotoWithClassification> orderGroupPhotosForDisplay(
@@ -674,13 +676,14 @@ class _DuplicateGroupCard extends StatelessWidget {
     );
   }
 
-  String _formatSize(int bytes) {
-    if (bytes <= 0) return '未知大小';
-    if (bytes < 1024 * 1024) {
-      return '${(bytes / 1024).toStringAsFixed(0)} KB';
-    }
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-  }
+  String _formatSize(int bytes) => AppFormatters.formatBytes(
+        bytes,
+        zeroLabel: '未知大小',
+        showBytesUnit: false,
+        kbDecimals: 0,
+        mbDecimals: 1,
+        showGb: false,
+      );
 
   String _albumLabel(String relativePath) {
     final cleaned =
@@ -719,13 +722,14 @@ class _DuplicateComparePageState extends State<_DuplicateComparePage> {
     super.dispose();
   }
 
-  String _formatSize(int bytes) {
-    if (bytes <= 0) return '未知';
-    if (bytes < 1024 * 1024) {
-      return '${(bytes / 1024).toStringAsFixed(0)} KB';
-    }
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
-  }
+  String _formatSize(int bytes) => AppFormatters.formatBytes(
+        bytes,
+        zeroLabel: '未知',
+        showBytesUnit: false,
+        kbDecimals: 0,
+        mbDecimals: 2,
+        showGb: false,
+      );
 
   @override
   Widget build(BuildContext context) {
