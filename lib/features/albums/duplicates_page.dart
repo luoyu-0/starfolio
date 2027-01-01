@@ -9,7 +9,8 @@ import '../../shared/widgets/liquid_glass.dart';
 import '../../shared/widgets/photo_selection_badge.dart';
 import '../../shared/widgets/section_card.dart';
 import '../pipeline/classification_pipeline.dart';
-
+
+
 import '../../shared/widgets/app_toast.dart';
 /// 重复与相似图虚拟相册：展示完全相同与感知极其接近的照片分组，由用户自主决定删除或忽略。
 class DuplicatesPage extends ConsumerStatefulWidget {
@@ -22,6 +23,7 @@ class DuplicatesPage extends ConsumerStatefulWidget {
 class _DuplicatesPageState extends ConsumerState<DuplicatesPage> {
   final Map<String, Set<String>> _selectedToDelete = {};
   bool _rescanning = false;
+  bool _incrementalScanning = false;
   bool _deleting = false;
 
   void _ensureDefaultSelection(List<DuplicateGroup> groups) {
@@ -108,7 +110,31 @@ class _DuplicatesPageState extends ConsumerState<DuplicatesPage> {
     if (mounted) setState(() {});
   }
 
+  Future<void> _runIncrementalScan() async {
+    if (_incrementalScanning || _rescanning) return;
+    setState(() => _incrementalScanning = true);
+    try {
+      final result = await ref
+          .read(classificationPipelineProvider.notifier)
+          .incrementalScanMissingDuplicates();
+      _selectedToDelete.clear();
+      if (!mounted) return;
+      showAppSnackBar(
+        context,
+        result.duplicatePhotoCount > 0
+            ? '已完成 ${result.computedCount} 张新图检测，当前共发现 ${result.duplicatePhotoCount} 张重复/相似照片'
+            : '已完成 ${result.computedCount} 张新图检测，暂未发现重复或相似照片',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showAppSnackBar(context, '快速检测失败：$e');
+    } finally {
+      if (mounted) setState(() => _incrementalScanning = false);
+    }
+  }
+
   Future<void> _rescan() async {
+    if (_rescanning || _incrementalScanning) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -246,9 +272,71 @@ class _DuplicatesPageState extends ConsumerState<DuplicatesPage> {
     ref.read(dataRevisionProvider.notifier).state++;
   }
 
+  Widget _buildMissingHashBanner(BuildContext context, int missingCount) {
+    final scheme = Theme.of(context).colorScheme;
+    const accent = Color(0xFFD97706);
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+      child: GlassSurfaceCard(
+        borderRadius: BorderRadius.circular(16),
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+        child: Row(
+          children: [
+            Container(
+              width: 32,
+              height: 32,
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(
+                Icons.radar_rounded,
+                size: 18,
+                color: accent,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                '有 $missingCount 张新图尚未参与相似度检测',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onSurface,
+                    ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton.tonal(
+              style: FilledButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              ),
+              onPressed: (_incrementalScanning || _rescanning)
+                  ? null
+                  : _runIncrementalScan,
+              child: _incrementalScanning
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('快速检测'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final groupsAsync = ref.watch(duplicateGroupsProvider);
+    final missingHashCount =
+        ref.watch(missingPerceptualHashCountProvider).valueOrNull ?? 0;
 
     return LiquidGlassBackground(
       child: Scaffold(
@@ -260,7 +348,8 @@ class _DuplicatesPageState extends ConsumerState<DuplicatesPage> {
             Tooltip(
               message: '重新扫描全库重复与相似照片，并恢复此前忽略的分组',
               child: TextButton.icon(
-                onPressed: _rescanning ? null : _rescan,
+                onPressed:
+                    (_rescanning || _incrementalScanning) ? null : _rescan,
                 icon: _rescanning
                     ? const SizedBox(
                         width: 14,
@@ -276,7 +365,12 @@ class _DuplicatesPageState extends ConsumerState<DuplicatesPage> {
         ),
         body: SafeArea(
           top: false,
-          child: groupsAsync.when(
+          child: Column(
+            children: [
+              if (missingHashCount > 0)
+                _buildMissingHashBanner(context, missingHashCount),
+              Expanded(
+                child: groupsAsync.when(
             skipLoadingOnReload: true,
             skipLoadingOnRefresh: true,
             loading: () => const Center(child: CircularProgressIndicator()),
@@ -367,6 +461,9 @@ class _DuplicatesPageState extends ConsumerState<DuplicatesPage> {
                 ],
               );
             },
+          ),
+              ),
+            ],
           ),
         ),
       ),

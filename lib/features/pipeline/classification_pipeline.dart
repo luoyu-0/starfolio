@@ -530,8 +530,17 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
     return count;
   }
 
+  /// 仅对缺失感知哈希（dHash）的新图补算指纹并重新聚类（保留用户已忽略分组）。
+  Future<({int computedCount, int duplicatePhotoCount})>
+      incrementalScanMissingDuplicates() async {
+    final result = await _scanner.incrementalScanMissingDuplicates();
+    _bumpDataRevision(immediate: true);
+    return result;
+  }
+
   /// 第 2 步：从「待归类」中读取待处理图片执行并发分类、样图复判与可选自动物理整理。
-  Future<void> startOrResumeClassification() async {
+  /// 当传入正数 [maxPhotos] 时，仅处理最新修改的前 [maxPhotos] 张，方便大批量分批整理控费。
+  Future<void> startOrResumeClassification({int? maxPhotos}) async {
     if (state.isBusy) return;
 
     final settings = _settings;
@@ -552,7 +561,11 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
       return;
     }
 
-    final pendingPhotos = await _db.getUncategorizedPendingPhotos();
+    final effectiveLimit =
+        (maxPhotos != null && maxPhotos > 0) ? maxPhotos : null;
+    final pendingPhotos = await _db.getUncategorizedPendingPhotos(
+      limit: effectiveLimit,
+    );
     if (pendingPhotos.isEmpty) {
       state = state.copyWith(
         phase: PipelinePhase.completed,

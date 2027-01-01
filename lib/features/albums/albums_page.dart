@@ -10,6 +10,7 @@ import '../../core/constants/system_categories.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/search_query_parser.dart';
 import '../../data/models/domain_models.dart';
+import '../../data/repositories/settings_repository.dart';
 import '../../shared/widgets/asset_thumbnail.dart';
 import '../../shared/widgets/liquid_glass.dart';
 import '../../shared/widgets/motion_widgets.dart';
@@ -19,6 +20,7 @@ import '../rules/rule_editor_page.dart';
 import 'category_photos_page.dart';
 import 'duplicates_page.dart';
 import 'photo_detail_page.dart';
+import 'source_albums_page.dart';
 import '../../shared/widgets/app_toast.dart';
 
 class AlbumsPage extends ConsumerStatefulWidget {
@@ -26,6 +28,22 @@ class AlbumsPage extends ConsumerStatefulWidget {
     super.key,
     required this.onNavigateTab,
   });
+
+  /// 超过该待归类张数时，点击 AI 整理先弹出费用与张数确认卡；<= 该值直接执行不打扰。
+  static const int batchCostConfirmThreshold = 30;
+
+  /// 大批量确认卡默认快捷分批张数上限。
+  static const int quickBatchLimit = 50;
+
+  /// 按 `AppSettings.estimateBatchCostCny` 计算参考费用区间（覆盖不同图片尺寸与 OCR 长度波动）。
+  static ({double minCny, double maxCny}) estimateBatchCostRangeCny(
+    int imageCount, {
+    required String model,
+  }) {
+    if (imageCount <= 0) return (minCny: 0.0, maxCny: 0.0);
+    final base = AppSettings.estimateBatchCostCny(imageCount, model: model);
+    return (minCny: base * 0.85, maxCny: base * 1.35);
+  }
 
   final ValueChanged<int> onNavigateTab;
 
@@ -212,6 +230,232 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
     );
     if (!mounted) return;
     ref.read(dataRevisionProvider.notifier).state++;
+  }
+
+  Future<void> _openSourceAlbums() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(builder: (_) => const SourceAlbumsPage()),
+    );
+    if (!mounted) return;
+    ref.read(dataRevisionProvider.notifier).state++;
+  }
+
+  Future<void> _handleAiOrganizeTap() async {
+    final pipeline = ref.read(classificationPipelineProvider);
+    if (pipeline.isBusy) return;
+
+    final settings = ref.read(settingsProvider);
+    final db = ref.read(appDatabaseProvider);
+    final notifier = ref.read(classificationPipelineProvider.notifier);
+
+    if (!settings.hasApiKey) {
+      await notifier.startOrResumeClassification();
+      return;
+    }
+
+    final enabledRules = await db.getEnabledCustomCategories();
+    if (!mounted) return;
+    if (enabledRules.isEmpty) {
+      await notifier.startOrResumeClassification();
+      return;
+    }
+
+    final pendingCount = await db.countPendingPhotos();
+    if (!mounted) return;
+    if (pendingCount <= AlbumsPage.batchCostConfirmThreshold) {
+      await notifier.startOrResumeClassification();
+      return;
+    }
+
+    final choice = await _showBatchCostConfirmDialog(
+      pendingCount: pendingCount,
+      primaryModel: settings.primaryModel,
+    );
+    if (choice == null || !mounted) return;
+    if (choice == 'batch_50') {
+      await notifier.startOrResumeClassification(
+        maxPhotos: AlbumsPage.quickBatchLimit,
+      );
+    } else if (choice == 'all') {
+      await notifier.startOrResumeClassification();
+    }
+  }
+
+  Future<String?> _showBatchCostConfirmDialog({
+    required int pendingCount,
+    required String primaryModel,
+  }) async {
+    final g = StarfolioGlassTheme.of(context);
+    final allRange = AlbumsPage.estimateBatchCostRangeCny(
+      pendingCount,
+      model: primaryModel,
+    );
+    final batchCount = pendingCount < AlbumsPage.quickBatchLimit
+        ? pendingCount
+        : AlbumsPage.quickBatchLimit;
+    final batchRange = AlbumsPage.estimateBatchCostRangeCny(
+      batchCount,
+      model: primaryModel,
+    );
+
+    String fmtRange(({double minCny, double maxCny}) r) =>
+        '¥${r.minCny.toStringAsFixed(3)} ~ ¥${r.maxCny.toStringAsFixed(3)}';
+
+    return showGeneralDialog<String>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: '关闭 AI 整理确认',
+      barrierColor: Colors.black.withValues(alpha: g.isDark ? 0.44 : 0.22),
+      transitionDuration: const Duration(milliseconds: 200),
+      pageBuilder: (dialogCtx, _, _) {
+        final scheme = Theme.of(dialogCtx).colorScheme;
+        final dg = StarfolioGlassTheme.of(dialogCtx);
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+              child: const SizedBox.expand(),
+            ),
+            SafeArea(
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 16,
+                  ),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 380),
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: LiquidGlassSurface(
+                        borderRadius: BorderRadius.circular(24),
+                        blurSigma: 0,
+                        enableBlur: false,
+                        padding: const EdgeInsets.all(20),
+                        child: SingleChildScrollView(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(
+                                children: [
+                                  Container(
+                                    width: 36,
+                                    height: 36,
+                                    decoration: BoxDecoration(
+                                      color: dg.accent.withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(11),
+                                    ),
+                                    child: Icon(
+                                      Icons.auto_awesome_rounded,
+                                      size: 20,
+                                      color: dg.accent,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      '大批量 AI 整理确认',
+                                      style: Theme.of(dialogCtx)
+                                          .textTheme
+                                          .titleMedium
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 14),
+                              Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: dg.subtleFill,
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    _CostInfoRow(
+                                      label: '待整理照片',
+                                      value: '$pendingCount 张',
+                                      highlight: true,
+                                    ),
+                                    const SizedBox(height: 6),
+                                    _CostInfoRow(
+                                      label: '当前主力模型',
+                                      value: primaryModel,
+                                    ),
+                                    const SizedBox(height: 6),
+                                    _CostInfoRow(
+                                      label: '全部参考费用',
+                                      value: fmtRange(allRange),
+                                      highlight: true,
+                                    ),
+                                    const SizedBox(height: 6),
+                                    _CostInfoRow(
+                                      label: '最新 ${AlbumsPage.quickBatchLimit} 张参考',
+                                      value: fmtRange(batchRange),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                '参考区间按当前模型公开单价估算，实际费用以平台账单为准；整理中可随时暂停。',
+                                style: Theme.of(dialogCtx)
+                                    .textTheme
+                                    .labelSmall
+                                    ?.copyWith(
+                                      color: scheme.onSurfaceVariant,
+                                      height: 1.35,
+                                    ),
+                              ),
+                              const SizedBox(height: 16),
+                              FilledButton.icon(
+                                onPressed: () =>
+                                    Navigator.of(dialogCtx).pop('batch_50'),
+                                icon: const Icon(
+                                  Icons.bolt_rounded,
+                                  size: 18,
+                                ),
+                                label: const Text('先整理最新 50 张'),
+                              ),
+                              const SizedBox(height: 8),
+                              OutlinedButton(
+                                onPressed: () =>
+                                    Navigator.of(dialogCtx).pop('all'),
+                                child: Text('全部整理（$pendingCount 张）'),
+                              ),
+                              const SizedBox(height: 4),
+                              TextButton(
+                                onPressed: () => Navigator.of(dialogCtx).pop(),
+                                child: const Text('取消'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+      transitionBuilder: (_, anim, _, child) {
+        final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
+        return FadeTransition(
+          opacity: anim,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
+            child: child,
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _openFavorites() async {
@@ -871,11 +1115,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                   borderRadius: const BorderRadius.horizontal(
                     right: Radius.circular(99),
                   ),
-                  onTap: pipeline.isBusy
-                      ? null
-                      : () => ref
-                          .read(classificationPipelineProvider.notifier)
-                          .startOrResumeClassification(),
+                  onTap: pipeline.isBusy ? null : _handleAiOrganizeTap,
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(10, 9, 12, 9),
                     child: Row(
@@ -1320,6 +1560,8 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
             : 3;
     final showOnboarding = !hasApiKey || customList.isEmpty;
     final excludedAlbumCount = ref.watch(settingsProvider).excludedAlbums.length;
+    final sourceAlbumCount =
+        ref.watch(sourceAlbumSummariesProvider).valueOrNull?.length ?? 0;
     final scheme = Theme.of(context).colorScheme;
 
     return SliverPadding(
@@ -1541,6 +1783,17 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                 ),
               ],
             ),
+          ),
+          const SizedBox(height: 10),
+          // 通栏横排卡片：本机相册（按手机来源文件夹浏览）
+          _AllPhotosCard(
+            title: '本机相册',
+            subtitle: '按手机原始文件夹浏览',
+            count: sourceAlbumCount,
+            countSuffix: ' 个',
+            color: const Color(0xFF0D9488),
+            icon: Icons.folder_copy_outlined,
+            onTap: _openSourceAlbums,
           ),
         ]),
       ),
@@ -1923,14 +2176,18 @@ class _GalleryCategoryCard extends StatelessWidget {
 class _AllPhotosCard extends StatelessWidget {
   const _AllPhotosCard({
     required this.title,
+    this.subtitle,
     required this.count,
+    this.countSuffix = '',
     required this.color,
     required this.icon,
     required this.onTap,
   });
 
   final String title;
+  final String? subtitle;
   final int count;
+  final String countSuffix;
   final Color color;
   final IconData icon;
   final VoidCallback onTap;
@@ -1954,18 +2211,35 @@ class _AllPhotosCard extends StatelessWidget {
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                ),
+                if (subtitle != null && subtitle!.isNotEmpty) ...[
+                  const SizedBox(height: 1),
+                  Text(
+                    subtitle!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
                   ),
+                ],
+              ],
             ),
           ),
           const SizedBox(width: 8),
           Text(
-            '$count',
+            '$count$countSuffix',
             style: Theme.of(context).textTheme.titleLarge?.copyWith(
                   fontWeight: FontWeight.w700,
                   fontFeatures: const [FontFeature.tabularFigures()],
@@ -1979,6 +2253,47 @@ class _AllPhotosCard extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _CostInfoRow extends StatelessWidget {
+  const _CostInfoRow({
+    required this.label,
+    required this.value,
+    this.highlight = false,
+  });
+
+  final String label;
+  final String value;
+  final bool highlight;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Row(
+      children: [
+        Text(
+          label,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            value,
+            textAlign: TextAlign.end,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  fontWeight: highlight ? FontWeight.w700 : FontWeight.w600,
+                  color: highlight ? scheme.primary : scheme.onSurface,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+          ),
+        ),
+      ],
     );
   }
 }

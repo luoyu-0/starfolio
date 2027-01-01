@@ -10,6 +10,9 @@ import '../models/domain_models.dart';
 import '../repositories/settings_repository.dart';
 import 'tables.dart';
 
+export '../models/domain_models.dart'
+    show SourceAlbumSummary, TrashStorageSummary;
+
 part 'app_database.g.dart';
 
 @DriftDatabase(tables: [Photos, Categories, Classifications, MoveLedger])
@@ -693,6 +696,7 @@ class AppDatabase extends _$AppDatabase {
 
   /// 读取「待归类（uncategorized）」中待自动分类上传的照片（排除回收站与视频）。
   Future<List<Photo>> getUncategorizedPendingPhotos({int? limit}) async {
+    final hasLimit = limit != null && limit > 0;
     final sql = '''
       SELECT p.*
         FROM photos p
@@ -706,11 +710,15 @@ class AppDatabase extends _$AppDatabase {
            OR (c.category_id = ? AND c.is_manual_override = 0)
          )
        ORDER BY p.date_modified DESC
-       ${limit != null ? 'LIMIT $limit' : ''}
+       ${hasLimit ? 'LIMIT ?' : ''}
     ''';
+    final vars = <Variable<Object>>[
+      Variable.withString(SystemCategories.uncategorized),
+      if (hasLimit) Variable.withInt(limit),
+    ];
     final rows = await customSelect(
       sql,
-      variables: [Variable.withString(SystemCategories.uncategorized)],
+      variables: vars,
     ).get();
     return rows.map((r) => photos.map(r.data)).toList(growable: false);
   }
@@ -741,6 +749,39 @@ class AppDatabase extends _$AppDatabase {
   // ---------------------------------------------------------------------------
   // Deduplication (Exact fileHash + Perceptual dHash)
   // ---------------------------------------------------------------------------
+
+  /// 统计缺失感知哈希（dHash）的非视频、未删除、未缺失、未排除图片数量。
+  Future<int> countPhotosMissingPerceptualHash() async {
+    final row = await customSelect(
+      '''
+      SELECT COUNT(*) AS cnt
+        FROM photos
+       WHERE media_type = 'image'
+         AND deleted_at IS NULL
+         AND status NOT IN ('missing', 'video', 'excluded')
+         AND duplicate_ignored = 0
+         AND TRIM(perceptual_hash) = ''
+      ''',
+    ).getSingle();
+    return row.read<int>('cnt');
+  }
+
+  /// 读取缺失感知哈希（dHash）的图片，供增量补算后重新聚类。
+  Future<List<Photo>> getPhotosMissingPerceptualHash() async {
+    final rows = await customSelect(
+      '''
+      SELECT *
+        FROM photos
+       WHERE media_type = 'image'
+         AND deleted_at IS NULL
+         AND status NOT IN ('missing', 'video', 'excluded')
+         AND duplicate_ignored = 0
+         AND TRIM(perceptual_hash) = ''
+       ORDER BY date_modified DESC
+      ''',
+    ).get();
+    return rows.map((r) => photos.map(r.data)).toList(growable: false);
+  }
 
   Future<List<DuplicateCandidate>> getDuplicateCandidates() async {
     final rows = await customSelect(
@@ -1208,6 +1249,127 @@ class AppDatabase extends _$AppDatabase {
       ''',
     ).getSingle();
     return row.read<int>('cnt');
+  }
+
+  /// 统计回收站空间占用及超过 [expireDays] 天未清理的照片列表。
+  Future<TrashStorageSummary> getTrashStorageSummary({
+    int expireDays = 30,
+    DateTime? now,
+  }) async {
+    final referenceNow = now ?? DateTime.now();
+    final cutoffMs =
+        referenceNow.subtract(Duration(days: expireDays)).millisecondsSinceEpoch;
+    final rows = await customSelect(
+      '''
+      SELECT id, file_size, deleted_at
+        FROM photos
+       WHERE deleted_at IS NOT NULL
+         AND status != 'missing'
+      ''',
+    ).get();
+    if (rows.isEmpty) return TrashStorageSummary.empty;
+    var totalBytes = 0;
+    final expiredIds = <String>[];
+    for (final r in rows) {
+      totalBytes += r.read<int>('file_size');
+      final deletedAt = r.read<int>('deleted_at');
+      if (deletedAt <= cutoffMs) {
+        expiredIds.add(r.read<String>('id'));
+      }
+    }
+    return TrashStorageSummary(
+      totalCount: rows.length,
+      totalBytes: totalBytes,
+      expiredCount: expiredIds.length,
+      expiredPhotoIds: List.unmodifiable(expiredIds),
+    );
+  }
+
+  /// 单遍聚合查询手机本机来源相册（按非空 `relative_path` 归类，排除回收站与 missing）。
+  Future<List<SourceAlbumSummary>> getSourceAlbumSummaries() async {
+    const normExpr =
+        "TRIM(REPLACE(p.relative_path, '\\', '/'), '/ ' || char(9) || char(10) || char(13))";
+    final rows = await customSelect(
+      '''
+      SELECT
+        $normExpr AS norm_path,
+        COUNT(*) AS photo_count,
+        COALESCE(SUM(p.file_size), 0) AS total_bytes,
+        MAX(COALESCE(p.date_taken, p.date_modified)) AS latest_time_ms,
+        p.media_store_id AS cover_media_store_id
+      FROM photos p
+      WHERE p.deleted_at IS NULL
+        AND p.status != 'missing'
+        AND $normExpr != ''
+      GROUP BY norm_path
+      ORDER BY photo_count DESC, latest_time_ms DESC, norm_path ASC
+      ''',
+    ).get();
+
+    return rows.map((r) {
+      final normPath = r.read<String>('norm_path');
+      final latestMs = r.readNullable<int>('latest_time_ms');
+      return SourceAlbumSummary(
+        relativePath: normPath,
+        displayName: SourceAlbumSummary.extractDisplayName(normPath),
+        photoCount: r.read<int>('photo_count'),
+        totalBytes: r.read<int>('total_bytes'),
+        coverMediaStoreId: r.readNullable<String>('cover_media_store_id'),
+        latestModifiedAt: latestMs != null && latestMs > 0
+            ? DateTime.fromMillisecondsSinceEpoch(latestMs)
+            : null,
+      );
+    }).toList(growable: false);
+  }
+
+  /// 按本机来源目录（标准化 `relative_path`）查询未删除且未丢失的媒体列表。
+  Future<List<PhotoWithClassification>> getPhotosBySourceAlbum(
+    String relativePath, {
+    PhotoSortOrder sortOrder = PhotoSortOrder.newestFirst,
+  }) async {
+    final normalized = SourceAlbumSummary.normalizeRelativePath(relativePath);
+    if (normalized.isEmpty) return const [];
+
+    final String orderClause;
+    switch (sortOrder) {
+      case PhotoSortOrder.oldestFirst:
+        orderClause =
+            'COALESCE(p.date_taken, p.date_modified) ASC, p.date_modified ASC';
+      case PhotoSortOrder.largestFirst:
+        orderClause =
+            'p.file_size DESC, COALESCE(p.date_taken, p.date_modified) DESC';
+      case PhotoSortOrder.confidenceDesc:
+        orderClause =
+            'COALESCE(c.confidence, -1.0) DESC, COALESCE(p.date_taken, p.date_modified) DESC';
+      case PhotoSortOrder.newestFirst:
+        orderClause =
+            'COALESCE(p.date_taken, p.date_modified) DESC, p.date_modified DESC';
+    }
+
+    final rows = await customSelect(
+      '''
+      SELECT p.*,
+             c.category_id,
+             cat.name AS category_name,
+             cat.color_value AS category_color_value,
+             c.confidence,
+             c.secondary_category_id,
+             c.suggested_name,
+             c.reason,
+             c.tags_json,
+             c.is_manual_override,
+             c.model_name
+        FROM photos p
+        LEFT JOIN classifications c ON c.photo_id = p.id
+        LEFT JOIN categories cat ON cat.id = c.category_id
+       WHERE TRIM(REPLACE(p.relative_path, '\\', '/'), '/ ' || char(9) || char(10) || char(13)) = ?
+         AND p.status != 'missing'
+         AND p.deleted_at IS NULL
+       ORDER BY $orderClause
+      ''',
+      variables: [Variable.withString(normalized)],
+    ).get();
+    return rows.map(_mapJoinedPhoto).toList(growable: false);
   }
 
   Future<int> countVideoPhotos() async {

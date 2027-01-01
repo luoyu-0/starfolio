@@ -157,3 +157,20 @@ final videoPhotosProvider =
   ref.watch(dataRevisionProvider);
   return ref.watch(appDatabaseProvider).getVideoPhotos();
 });
+
+final sourceAlbumSummariesProvider =
+    FutureProvider<List<SourceAlbumSummary>>((ref) async {
+  ref.watch(dataRevisionProvider);
+  return ref.watch(appDatabaseProvider).getSourceAlbumSummaries();
+});
+
+final trashStorageSummaryProvider =
+    FutureProvider<TrashStorageSummary>((ref) async {
+  ref.watch(dataRevisionProvider);
+  return ref.watch(appDatabaseProvider).getTrashStorageSummary();
+});
+
+final missingPerceptualHashCountProvider = FutureProvider<int>((ref) async {
+  ref.watch(dataRevisionProvider);
+  return ref.watch(appDatabaseProvider).countPhotosMissingPerceptualHash();
+});

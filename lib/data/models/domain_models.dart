@@ -86,6 +86,69 @@ class CategorySummary {
   final String? coverMediaStoreId;
 }
 
+/// 本机来源目录相册聚合摘要（按 MediaStore `relative_path` 归类）。
+class SourceAlbumSummary {
+  const SourceAlbumSummary({
+    required this.relativePath,
+    required this.displayName,
+    required this.photoCount,
+    required this.totalBytes,
+    this.coverMediaStoreId,
+    this.latestModifiedAt,
+  });
+
+  /// 标准化后的完整相对路径（如 `DCIM/Camera`、`Pictures/WeiXin`）。
+  final String relativePath;
+
+  /// 目录显示名（取相对路径末段，如 `Camera`、`Screenshots`、`WeiXin`）。
+  final String displayName;
+  final int photoCount;
+  final int totalBytes;
+  final String? coverMediaStoreId;
+  final DateTime? latestModifiedAt;
+
+  /// 标准化相对路径（统一正斜杠并去除首尾斜杠）。
+  static String normalizeRelativePath(String raw) {
+    return raw
+        .trim()
+        .replaceAll('\\', '/')
+        .replaceAll(RegExp(r'^/+|/+$'), '');
+  }
+
+  /// 从标准化相对路径提取目录显示名。
+  static String extractDisplayName(String relativePath) {
+    final normalized = normalizeRelativePath(relativePath);
+    if (normalized.isEmpty) return '未知相册';
+    final segments = normalized.split('/').where((s) => s.isNotEmpty).toList();
+    return segments.isEmpty ? '未知相册' : segments.last;
+  }
+}
+
+/// 回收站存储占用与 30 天到期清理统计摘要。
+class TrashStorageSummary {
+  const TrashStorageSummary({
+    required this.totalCount,
+    required this.totalBytes,
+    required this.expiredCount,
+    required this.expiredPhotoIds,
+  });
+
+  static const TrashStorageSummary empty = TrashStorageSummary(
+    totalCount: 0,
+    totalBytes: 0,
+    expiredCount: 0,
+    expiredPhotoIds: [],
+  );
+
+  final int totalCount;
+  final int totalBytes;
+  final int expiredCount;
+  final List<String> expiredPhotoIds;
+
+  bool get isEmpty => totalCount <= 0;
+  bool get hasExpired => expiredCount > 0;
+}
+
 class ParsedAiClassification {
   const ParsedAiClassification({
     required this.categoryId,

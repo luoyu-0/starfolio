@@ -436,6 +436,43 @@ class MediaScanService {
     return assignments.length;
   }
 
+  /// 增量补算缺失感知哈希（dHash）的新图，并在保留用户已忽略分组的前提下重新聚类。
+  Future<({int computedCount, int duplicatePhotoCount})>
+      incrementalScanMissingDuplicates() async {
+    final missing = await _db.getPhotosMissingPerceptualHash();
+    var computed = 0;
+    for (var i = 0; i < missing.length; i++) {
+      if (i > 0 && i % 20 == 0) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      final photo = missing[i];
+      final asset = await AssetEntity.fromId(photo.mediaStoreId);
+      if (asset == null) continue;
+      var fileHash = photo.fileHash;
+      if (fileHash.isEmpty) {
+        final file = await asset.file;
+        if (file != null && await file.exists()) {
+          fileHash = await computeFastFileHash(file);
+        }
+      }
+      final pHash = await computeAssetDHash(asset);
+      if (pHash.isEmpty && fileHash == photo.fileHash) continue;
+      await _db.updatePhotoHashes(
+        photoId: photo.id,
+        fileHash: fileHash,
+        perceptualHash: pHash,
+      );
+      if (pHash.isNotEmpty) computed++;
+    }
+    final duplicatePhotoCount = await rebuildDuplicateClusters(
+      includeIgnored: false,
+    );
+    return (
+      computedCount: computed,
+      duplicatePhotoCount: duplicatePhotoCount,
+    );
+  }
+
   /// 使用 Flutter 内置 `dart:ui` 解码 64px 缩略图计算 64-bit dHash（零新增依赖）。
   Future<String> computeAssetDHash(AssetEntity asset) async {
     try {

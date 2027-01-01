@@ -48,12 +48,18 @@ class CategoryPhotosPage extends ConsumerStatefulWidget {
     required this.categoryName,
     required this.categoryColor,
     required this.isSystem,
+    this.sourceAlbumPath,
+    this.sourceAlbumTitle,
   });
 
   final String categoryId;
   final String categoryName;
   final Color categoryColor;
   final bool isSystem;
+
+  /// 可选：按本机来源相对路径（如 `DCIM/Camera`）筛选浏览，无缝复用时间轴、筛选、多选与看图。
+  final String? sourceAlbumPath;
+  final String? sourceAlbumTitle;
 
   @override
   ConsumerState<CategoryPhotosPage> createState() => _CategoryPhotosPageState();
@@ -94,13 +100,25 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
   final GlobalKey _gridAreaKey = GlobalKey();
 
   bool get _selectionMode => _inSelectionMode;
+  bool get _isSourceAlbum =>
+      widget.sourceAlbumPath != null &&
+      widget.sourceAlbumPath!.trim().isNotEmpty;
+  String get _effectiveTitle =>
+      (_isSourceAlbum && (widget.sourceAlbumTitle?.trim().isNotEmpty ?? false))
+          ? widget.sourceAlbumTitle!.trim()
+          : widget.categoryName;
   bool get _isUncategorized =>
-      widget.categoryId == SystemCategories.uncategorized;
-  bool get _isAllPhotos => widget.categoryId == SystemCategories.allPhotos;
-  bool get _isFavorites => widget.categoryId == SystemCategories.favorites;
-  bool get _isTrash => widget.categoryId == SystemCategories.trash;
-  bool get _isVideos => widget.categoryId == SystemCategories.videos;
+      !_isSourceAlbum && widget.categoryId == SystemCategories.uncategorized;
+  bool get _isAllPhotos =>
+      !_isSourceAlbum && widget.categoryId == SystemCategories.allPhotos;
+  bool get _isFavorites =>
+      !_isSourceAlbum && widget.categoryId == SystemCategories.favorites;
+  bool get _isTrash =>
+      !_isSourceAlbum && widget.categoryId == SystemCategories.trash;
+  bool get _isVideos =>
+      !_isSourceAlbum && widget.categoryId == SystemCategories.videos;
   bool get _isCustomCategory =>
+      !_isSourceAlbum &&
       !widget.isSystem &&
       !_isAllPhotos &&
       !_isFavorites &&
@@ -110,6 +128,39 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
       !_isTrash &&
       (_sortOrder == PhotoSortOrder.newestFirst ||
           _sortOrder == PhotoSortOrder.oldestFirst);
+
+  static String _formatStorageMb(int bytes) {
+    if (bytes <= 0) return '0 MB';
+    if (bytes >= 1024 * 1024 * 1024) {
+      return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+    }
+    if (bytes >= 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+  }
+
+  static TrashStorageSummary _computeFallbackTrashSummary(
+    List<PhotoWithClassification> photos,
+  ) {
+    if (photos.isEmpty) return TrashStorageSummary.empty;
+    final cutoff = DateTime.now().subtract(const Duration(days: 30));
+    var totalBytes = 0;
+    final expiredIds = <String>[];
+    for (final p in photos) {
+      totalBytes += p.fileSize;
+      final deletedAt = p.deletedAt;
+      if (deletedAt != null && !deletedAt.isAfter(cutoff)) {
+        expiredIds.add(p.photoId);
+      }
+    }
+    return TrashStorageSummary(
+      totalCount: photos.length,
+      totalBytes: totalBytes,
+      expiredCount: expiredIds.length,
+      expiredPhotoIds: List.unmodifiable(expiredIds),
+    );
+  }
 
   static bool _isGifPhoto(PhotoWithClassification photo) {
     if (photo.isVideo) return false;
@@ -303,15 +354,20 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
     }
     try {
       final db = ref.read(appDatabaseProvider);
-      final list = _isTrash
-          ? await db.getTrashPhotos(sortOrder: _sortOrder)
-          : _isFavorites
-              ? await db.getFavoritePhotos(sortOrder: _sortOrder)
-              : _isVideos
-                  ? await db.getVideoPhotos(sortOrder: _sortOrder)
-                  : _isAllPhotos
-                      ? await db.getAllIndexedPhotos()
-                      : await db.getPhotosByCategory(widget.categoryId);
+      final list = _isSourceAlbum
+          ? await db.getPhotosBySourceAlbum(
+              widget.sourceAlbumPath!,
+              sortOrder: _sortOrder,
+            )
+          : _isTrash
+              ? await db.getTrashPhotos(sortOrder: _sortOrder)
+              : _isFavorites
+                  ? await db.getFavoritePhotos(sortOrder: _sortOrder)
+                  : _isVideos
+                      ? await db.getVideoPhotos(sortOrder: _sortOrder)
+                      : _isAllPhotos
+                          ? await db.getAllIndexedPhotos()
+                          : await db.getPhotosByCategory(widget.categoryId);
       bool pinned = _isPinned;
       if (_isCustomCategory) {
         final cats = await db.getAllCategories(includeSystem: false);
@@ -1049,20 +1105,26 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
   Future<void> _permanentlyDeleteTargets(
     List<PhotoWithClassification> targets, {
     required bool isEmptyAll,
+    String? customTitle,
+    String? customMessage,
+    String? confirmLabel,
+    String? successMessagePrefix,
   }) async {
     if (targets.isEmpty) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(
-          isEmptyAll
-              ? '清空回收站？'
-              : '彻底删除所选 ${targets.length} 项？',
+          customTitle ??
+              (isEmptyAll
+                  ? '清空回收站？'
+                  : '彻底删除所选 ${targets.length} 项？'),
         ),
         content: Text(
-          isEmptyAll
-              ? '将调用系统相册永久删除回收站中的全部 ${targets.length} 项原文件，此操作不可撤销。'
-              : '将调用系统相册永久删除所选原文件，此操作不可撤销。',
+          customMessage ??
+              (isEmptyAll
+                  ? '将调用系统相册永久删除回收站中的全部 ${targets.length} 项原文件，此操作不可撤销。'
+                  : '将调用系统相册永久删除所选原文件，此操作不可撤销。'),
         ),
         actions: [
           TextButton(
@@ -1075,7 +1137,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
               foregroundColor: Theme.of(ctx).colorScheme.onError,
             ),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(isEmptyAll ? '确认清空' : '彻底删除'),
+            child: Text(confirmLabel ?? (isEmptyAll ? '确认清空' : '彻底删除')),
           ),
         ],
       ),
@@ -1106,9 +1168,14 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
         },
       );
       if (!mounted) return;
-      showAppSnackBar(context, isEmptyAll
+      showAppSnackBar(
+        context,
+        successMessagePrefix != null
+            ? '$successMessagePrefix（彻底删除 ${deletedPhotoIds.length} 项）'
+            : (isEmptyAll
                 ? '已清空回收站（彻底删除 ${deletedPhotoIds.length} 项）'
-                : '已彻底删除 ${deletedPhotoIds.length} 项');
+                : '已彻底删除 ${deletedPhotoIds.length} 项'),
+      );
     } catch (e) {
       if (!mounted) return;
       showAppSnackBar(context, '彻底删除失败：$e');
@@ -1121,6 +1188,23 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
     final targets = _photos ?? const <PhotoWithClassification>[];
     if (targets.isEmpty) return;
     await _permanentlyDeleteTargets(targets, isEmptyAll: true);
+  }
+
+  Future<void> _cleanExpiredTrash(List<String> expiredIds) async {
+    final expiredSet = expiredIds.toSet();
+    final targets = (_photos ?? const <PhotoWithClassification>[])
+        .where((p) => expiredSet.contains(p.photoId))
+        .toList(growable: false);
+    if (targets.isEmpty) return;
+    await _permanentlyDeleteTargets(
+      targets,
+      isEmptyAll: false,
+      customTitle: '清理 30 天前回收站内容？',
+      customMessage:
+          '将调用系统相册永久删除超过 30 天未清理的 ${targets.length} 项原文件，此操作不可撤销。',
+      confirmLabel: '确认清理',
+      successMessagePrefix: '已清理 30 天前过期项',
+    );
   }
 
   Future<void> _batchPermanentlyDeleteSelected() async {
@@ -1272,6 +1356,10 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
         _useMonthGrouping ? _groupByMonth(displayList) : const <_MonthGroup>[];
     final allSelected = displayList.isNotEmpty &&
         displayList.every((p) => _selectedIds.contains(p.photoId));
+    final trashSummary = _isTrash
+        ? (ref.watch(trashStorageSummaryProvider).valueOrNull ??
+            _computeFallbackTrashSummary(_photos ?? const []))
+        : null;
 
     return PopScope(
       canPop: !_selectionMode,
@@ -1307,11 +1395,11 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
               child: Text(
                 _selectionMode
                     ? '已选 ${_selectedIds.length} ${(_isTrash || _isVideos) ? '项' : '张'}'
-                    : widget.categoryName,
+                    : _effectiveTitle,
                 key: ValueKey(
                   _selectionMode
                       ? 'sel_${_selectedIds.length}'
-                      : 'cat_${widget.categoryName}',
+                      : 'cat_$_effectiveTitle',
                 ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -1474,6 +1562,23 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
                                 child: CustomScrollView(
                                   controller: _scrollController,
                                   slivers: [
+                                if (_isTrash &&
+                                    trashSummary != null &&
+                                    !trashSummary.isEmpty)
+                                  SliverPadding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      12,
+                                      6,
+                                      12,
+                                      8,
+                                    ),
+                                    sliver: SliverToBoxAdapter(
+                                      child: _buildTrashStorageBanner(
+                                        context,
+                                        trashSummary,
+                                      ),
+                                    ),
+                                  ),
                                 if (!_isTrash)
                                   SliverToBoxAdapter(
                                     child: SingleChildScrollView(
@@ -1774,6 +1879,102 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
                         ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildTrashStorageBanner(
+    BuildContext context,
+    TrashStorageSummary summary,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+    final hasExpired = summary.hasExpired;
+    final accentColor = hasExpired ? scheme.error : const Color(0xFFD97706);
+
+    return GlassSurfaceCard(
+      borderRadius: BorderRadius.circular(18),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: accentColor.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(
+                  hasExpired
+                      ? Icons.auto_delete_outlined
+                      : Icons.storage_rounded,
+                  size: 18,
+                  color: accentColor,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '回收站照片仍占本地存储 ${_formatStorageMb(summary.totalBytes)}（共 ${summary.totalCount} 张）',
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                            height: 1.3,
+                          ),
+                    ),
+                    if (hasExpired) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        '其中 ${summary.expiredCount} 张已超过 30 天，建议清理释放空间',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: scheme.error,
+                              fontWeight: FontWeight.w600,
+                            ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (hasExpired)
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    foregroundColor: scheme.error,
+                    side: BorderSide(
+                      color: scheme.error.withValues(alpha: 0.45),
+                    ),
+                  ),
+                  onPressed: _organizing
+                      ? null
+                      : () => _cleanExpiredTrash(summary.expiredPhotoIds),
+                  icon: const Icon(Icons.schedule_rounded, size: 16),
+                  label: const Text('清理 30 天前'),
+                ),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  backgroundColor: scheme.error,
+                  foregroundColor: scheme.onError,
+                ),
+                onPressed: _organizing ? null : _emptyTrash,
+                icon: const Icon(Icons.delete_sweep_outlined, size: 16),
+                label: const Text('一键清空'),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
