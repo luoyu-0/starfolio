@@ -20,6 +20,11 @@ class MainActivity : FlutterActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
             "com.starfolio.album/video_player",
         ).setMethodCallHandler(handler)
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.starfolio.album/external_picker",
+        ).setMethodCallHandler(ExternalPickerHandler(this))
     }
 
     override fun onDestroy() {

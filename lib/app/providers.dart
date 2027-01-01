@@ -7,6 +7,7 @@ import '../data/repositories/settings_repository.dart';
 import '../data/services/ai_trace_logger.dart';
 import '../data/services/background_sync_service.dart';
 import '../data/services/bailian_api_client.dart';
+import '../data/services/external_picker_service.dart';
 import '../data/services/image_compressor.dart';
 import '../data/services/media_scan_service.dart';
 import '../data/services/native_file_ops_service.dart';
@@ -66,6 +67,15 @@ final backgroundSyncServiceProvider = Provider<BackgroundSyncService>((ref) {
 
 final aiTraceLoggerProvider = Provider<AiTraceLogger>((ref) {
   return AiTraceLogger();
+});
+
+final externalPickerServiceProvider = Provider<ExternalPickerService>((ref) {
+  return const ExternalPickerService();
+});
+
+final externalPickerRequestProvider =
+    FutureProvider<ExternalPickerRequest>((ref) async {
+  return ref.watch(externalPickerServiceProvider).getPickerRequest();
 });
 
 /// 触发全局数据刷新的轻量版本号（分类、规则、去重、物理账本变动后递增）。
