@@ -244,7 +244,7 @@ class BailianApiClient {
     );
   }
 
-  /// 从单张角色参考图快速提取角色名（可选）、所属作品（不确定填「未知」）及弱化服饰的核心外貌特征。
+  /// 从 1~3 张角色参考图快速提取角色名（可选）、所属作品（不确定填「未知」）及弱化服饰的核心外貌特征。
   Future<
       ({
         String name,
@@ -254,19 +254,46 @@ class BailianApiClient {
         int completionTokens,
         String modelName,
         String rawContent,
-      })> extractCharacterProfileFromImage({
+      })> extractCharacterProfileFromImages({
     required String baseUrl,
     required String apiKey,
     required String model,
-    required Uint8List imageBytes,
+    required List<Uint8List> imageBytesList,
     String? hintName,
     CancelToken? cancelToken,
   }) async {
+    if (imageBytesList.isEmpty) {
+      throw BailianApiException('请先选择至少 1 张角色参考图');
+    }
     final trimmedModel = model.trim();
-    final dataUrl = 'data:image/jpeg;base64,${base64Encode(imageBytes)}';
+    final selectedImages = imageBytesList.take(3).toList(growable: false);
     final hintClause = (hintName != null && hintName.trim().isNotEmpty)
         ? '参考线索（当前图片标题，仅作辅助，可能不准确）：${hintName.trim()}。\n'
         : '';
+    final multiHint = selectedImages.length > 1
+        ? '以上共 ${selectedImages.length} 张均为同一角色的参考图，请交叉比对提炼多图共同保持不变的核心外貌特征，自动剔除不同图中变化的服装、配饰、表情、姿势与背景。\n'
+        : '';
+
+    final userContent = <Map<String, dynamic>>[
+      for (final img in selectedImages)
+        {
+          'type': 'image_url',
+          'image_url': {
+            'url': 'data:image/jpeg;base64,${base64Encode(img)}',
+          },
+        },
+      {
+        'type': 'text',
+        'text': '$hintClause$multiHint请识别图中主要角色并输出严格 JSON：\n'
+            '{"name":"角色名（不确定可留空）","work":"作品简称（若无法确定或疑似原创OC/二创，请明确填写\\"未知\\"）","traits":"40~100字核心外貌特征"}\n'
+            '要求：\n'
+            '1. name 仅在确信时填具体角色名，不要编造；\n'
+            '2. work 不确定时必须明确写"未知"；\n'
+            '3. traits 仅提炼跨表情、跨姿势、跨换装仍永久/半永久稳定的核心身份特征（发色与渐变、发型、瞳色/异色瞳/瞳纹、兽耳/角/光环/尾型、固定发饰或面部印记）；\n'
+            '4. 严禁写入任何表情与情绪（如笑脸、微笑、哭泣、脸红、眨眼、生气、张嘴等）、瞬时动作姿势（如举手、持物、比耶等）、日常服装款式与背景光线；\n'
+            '5. 禁止输出 Markdown 代码块或任何额外解释。',
+      },
+    ];
 
     final result = await _postWithCompatFallback(
       url: _endpoint(baseUrl),
@@ -284,23 +311,7 @@ class BailianApiClient {
           },
           {
             'role': 'user',
-            'content': [
-              {
-                'type': 'image_url',
-                'image_url': {'url': dataUrl},
-              },
-              {
-                'type': 'text',
-                'text': '$hintClause请识别图中主要角色并输出严格 JSON：\n'
-                    '{"name":"角色名（不确定可留空）","work":"作品简称（若无法确定或疑似原创OC/二创，请明确填写\\"未知\\"）","traits":"40~100字核心外貌特征"}\n'
-                    '要求：\n'
-                    '1. name 仅在确信时填具体角色名，不要编造；\n'
-                    '2. work 不确定时必须明确写"未知"；\n'
-                    '3. traits 仅提炼跨表情、跨姿势、跨换装仍永久/半永久稳定的核心身份特征（发色与渐变、发型、瞳色/异色瞳/瞳纹、兽耳/角/光环/尾型、固定发饰或面部印记）；\n'
-                    '4. 严禁写入任何表情与情绪（如笑脸、微笑、哭泣、脸红、眨眼、生气、张嘴等）、瞬时动作姿势（如举手、持物、比耶等）、日常服装款式与背景光线；\n'
-                    '5. 禁止输出 Markdown 代码块或任何额外解释。',
-              },
-            ],
+            'content': userContent,
           },
         ],
       },
@@ -345,6 +356,34 @@ class BailianApiClient {
     );
   }
 
+  /// 单张图片角色提取快捷入口（向后兼容调用）。
+  Future<
+      ({
+        String name,
+        String work,
+        String traits,
+        int promptTokens,
+        int completionTokens,
+        String modelName,
+        String rawContent,
+      })> extractCharacterProfileFromImage({
+    required String baseUrl,
+    required String apiKey,
+    required String model,
+    required Uint8List imageBytes,
+    String? hintName,
+    CancelToken? cancelToken,
+  }) {
+    return extractCharacterProfileFromImages(
+      baseUrl: baseUrl,
+      apiKey: apiKey,
+      model: model,
+      imageBytesList: [imageBytes],
+      hintName: hintName,
+      cancelToken: cancelToken,
+    );
+  }
+
   /// 双向参考样图复判：携带首轮初判摘要与反确认偏误护栏，对比候选分类样图做出终审判定（M2）。
   Future<AiCompletionResult> verifyWithReferenceImages({
     required String baseUrl,
@@ -370,7 +409,7 @@ class BailianApiClient {
       if (candidate.images.isEmpty) continue;
       userContent.add({
         'type': 'text',
-        'text': '候选分类「${candidate.categoryName}」(id="${candidate.categoryId}") 的参考样图如下：',
+        'text': '候选分类「${candidate.categoryName}」(id="${candidate.categoryId}") 的参考样图如下（若为多宫格拼图，每格代表该分类下不同角色或不同角度样图，只要目标图核心身份特征与其中任意一格高度吻合即属于该分类）：',
       });
       for (final img in candidate.images.take(4)) {
         userContent.add({

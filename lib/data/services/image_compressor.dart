@@ -1,5 +1,7 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:photo_manager/photo_manager.dart';
@@ -64,5 +66,122 @@ class ImageCompressor {
       throw const FileSystemException('图片压缩解码失败');
     }
     return result;
+  }
+
+  /// 将 5~9 张参考样图合成为 1~2 张清晰多宫格拼图（最多 4 张/拼图，单格 384px），
+  /// 使复判模型单次即可完整对比同一分类下的多位角色/多角度样图，同时节省 Token。
+  /// 当输入 ≤ 4 张或平台解码不可用时，直接返回原始样图列表。
+  Future<List<Uint8List>> composeReferenceContactSheets(
+    List<Uint8List> rawImages, {
+    int cellSize = 384,
+    int maxImagesPerSheet = 4,
+  }) async {
+    if (rawImages.length <= maxImagesPerSheet) {
+      return rawImages;
+    }
+    final sheets = <Uint8List>[];
+    for (var start = 0; start < rawImages.length; start += maxImagesPerSheet) {
+      final chunk = rawImages.sublist(
+        start,
+        math.min(start + maxImagesPerSheet, rawImages.length),
+      );
+      if (chunk.length == 1) {
+        sheets.add(chunk.first);
+        continue;
+      }
+      try {
+        final sheet = await _renderGridSheet(chunk, cellSize: cellSize);
+        if (sheet != null && sheet.isNotEmpty) {
+          sheets.add(sheet);
+        } else {
+          sheets.addAll(chunk);
+        }
+      } catch (_) {
+        sheets.addAll(chunk);
+      }
+    }
+    return sheets;
+  }
+
+  Future<Uint8List?> _renderGridSheet(
+    List<Uint8List> images, {
+    required int cellSize,
+  }) async {
+    final decoded = <ui.Image>[];
+    try {
+      for (final bytes in images) {
+        final codec = await ui.instantiateImageCodec(
+          bytes,
+          targetWidth: cellSize,
+        );
+        final frame = await codec.getNextFrame();
+        decoded.add(frame.image);
+        codec.dispose();
+      }
+      if (decoded.isEmpty) return null;
+
+      final cols = decoded.length <= 2 ? decoded.length : 2;
+      final rows = (decoded.length / cols).ceil();
+      const gap = 8;
+      final width = cols * cellSize + (cols + 1) * gap;
+      final height = rows * cellSize + (rows + 1) * gap;
+
+      final recorder = ui.PictureRecorder();
+      final canvas = ui.Canvas(recorder);
+      final bgPaint = ui.Paint()..color = const ui.Color(0xFF141622);
+      canvas.drawRect(
+        ui.Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
+        bgPaint,
+      );
+
+      final paint = ui.Paint()..filterQuality = ui.FilterQuality.medium;
+      for (var i = 0; i < decoded.length; i++) {
+        final img = decoded[i];
+        final col = i % cols;
+        final row = i ~/ cols;
+        final dx = gap + col * (cellSize + gap);
+        final dy = gap + row * (cellSize + gap);
+        final dst = ui.Rect.fromLTWH(
+          dx.toDouble(),
+          dy.toDouble(),
+          cellSize.toDouble(),
+          cellSize.toDouble(),
+        );
+        final imgW = img.width.toDouble();
+        final imgH = img.height.toDouble();
+        final scale = math.max(cellSize / imgW, cellSize / imgH);
+        final srcW = cellSize / scale;
+        final srcH = cellSize / scale;
+        final src = ui.Rect.fromLTWH(
+          (imgW - srcW) / 2,
+          (imgH - srcH) / 2,
+          srcW,
+          srcH,
+        );
+        canvas.drawImageRect(img, src, dst, paint);
+      }
+
+      final picture = recorder.endRecording();
+      final outImg = await picture.toImage(width, height);
+      final byteData =
+          await outImg.toByteData(format: ui.ImageByteFormat.png);
+      outImg.dispose();
+      picture.dispose();
+      if (byteData == null) return null;
+
+      final pngBytes = byteData.buffer.asUint8List();
+      final jpegBytes = await FlutterImageCompress.compressWithList(
+        pngBytes,
+        minWidth: width,
+        minHeight: height,
+        quality: 82,
+        format: CompressFormat.jpeg,
+      );
+      return jpegBytes.isNotEmpty ? jpegBytes : pngBytes;
+    } finally {
+      for (final img in decoded) {
+        img.dispose();
+      }
+    }
   }
 }

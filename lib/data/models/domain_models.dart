@@ -454,13 +454,14 @@ class PhotoSearchFilter {
   }
 }
 
-/// 常驻角色命名词典条目（用于边缘角色与原创 OC 的精准跨换装命名）。
+/// 常驻角色命名词典条目（用于边缘角色与原创 OC 的精准跨换装命名及优先分类路由）。
 class CharacterProfile {
   const CharacterProfile({
     required this.id,
     required this.name,
     this.work = '',
     this.traits = '',
+    this.preferredCategoryId = '',
     required this.updatedAt,
   });
 
@@ -468,6 +469,9 @@ class CharacterProfile {
   final String name;
   final String work;
   final String traits;
+
+  /// 可选：命中该角色核心外貌特征时优先归属的自定义分类 ID（为空表示仅辅助命名）。
+  final String preferredCategoryId;
   final DateTime updatedAt;
 
   CharacterProfile copyWith({
@@ -475,6 +479,7 @@ class CharacterProfile {
     String? name,
     String? work,
     String? traits,
+    String? preferredCategoryId,
     DateTime? updatedAt,
   }) {
     return CharacterProfile(
@@ -482,6 +487,7 @@ class CharacterProfile {
       name: name ?? this.name,
       work: work ?? this.work,
       traits: traits ?? this.traits,
+      preferredCategoryId: preferredCategoryId ?? this.preferredCategoryId,
       updatedAt: updatedAt ?? this.updatedAt,
     );
   }
@@ -491,6 +497,8 @@ class CharacterProfile {
         'name': name.trim(),
         'work': work.trim(),
         'traits': traits.trim(),
+        if (preferredCategoryId.trim().isNotEmpty)
+          'preferred_category_id': preferredCategoryId.trim(),
         'updated_at': updatedAt.millisecondsSinceEpoch,
       };
 
@@ -501,12 +509,15 @@ class CharacterProfile {
     if (id.isEmpty || name.isEmpty) return null;
     final work = raw['work']?.toString().trim() ?? '';
     final traits = raw['traits']?.toString().trim() ?? '';
+    final preferredCategoryId =
+        raw['preferred_category_id']?.toString().trim() ?? '';
     final updatedMs = (raw['updated_at'] as num?)?.toInt() ?? 0;
     return CharacterProfile(
       id: id,
       name: name,
       work: work,
       traits: traits,
+      preferredCategoryId: preferredCategoryId,
       updatedAt: updatedMs > 0
           ? DateTime.fromMillisecondsSinceEpoch(updatedMs)
           : DateTime.now(),

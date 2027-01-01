@@ -1125,14 +1125,16 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
       if (rule == null || rule.referenceImages.isEmpty) continue;
       final imgs = <Uint8List>[];
       for (final path in rule.referenceImages
-          .take(AppDefaults.maxVerifyRefImagesPerCandidate)) {
+          .take(AppDefaults.maxReferenceImagesPerRule)) {
         final f = File(path);
         if (!f.existsSync()) continue;
         try {
           imgs.add(
             await _compressor.compressFile(
               f,
-              maxSide: AppDefaults.verifyMaxSidePx,
+              maxSide: rule.referenceImages.length > 4
+                  ? AppDefaults.normalMaxSidePx
+                  : AppDefaults.verifyMaxSidePx,
             ),
           );
         } catch (_) {
@@ -1140,10 +1142,13 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
         }
       }
       if (imgs.isNotEmpty) {
+        final prepared = imgs.length > AppDefaults.maxVerifyRefImagesPerCandidate
+            ? await _compressor.composeReferenceContactSheets(imgs)
+            : imgs;
         result.add((
           categoryId: idToAlias[rule.id] ?? rule.id,
           categoryName: rule.name,
-          images: imgs,
+          images: prepared,
         ));
       }
     }
@@ -1397,48 +1402,62 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
     }
   }
 
-  /// 从单张相册资源提取角色信息（作品不确定返回「未知」，核心外貌特征弱化服饰）。
+  /// 从 1~3 张相册资源交叉提取角色信息（作品不确定返回「未知」，核心外貌特征弱化服饰）。
   Future<({String name, String work, String traits})>
-      extractCharacterFromAsset(
-    AssetEntity asset, {
+      extractCharacterFromAssets(
+    List<AssetEntity> assets, {
     String? hintName,
   }) async {
     final settings = _settings;
     if (!settings.hasApiKey) {
       throw BailianApiException('请先在「设置」填入 API Key');
     }
-    final thumb = await asset.thumbnailDataWithSize(
-      const ThumbnailSize(
-        AppDefaults.verifyMaxSidePx,
-        AppDefaults.verifyMaxSidePx,
-      ),
-      format: ThumbnailFormat.jpeg,
-      quality: AppDefaults.jpegQuality,
-    );
-    final Uint8List bytes;
-    if (thumb != null && thumb.isNotEmpty) {
-      bytes = thumb;
-    } else {
-      final file = await asset.file;
-      if (file == null || !await file.exists()) {
-        throw BailianApiException('无法读取该图片文件');
-      }
-      bytes = await _compressor.compressFile(
-        file,
-        maxSide: AppDefaults.verifyMaxSidePx,
+    if (assets.isEmpty) {
+      throw BailianApiException('请先选择至少 1 张角色参考图');
+    }
+    final bytesList = <Uint8List>[];
+    var totalBytes = 0;
+    for (final asset in assets.take(3)) {
+      final thumb = await asset.thumbnailDataWithSize(
+        const ThumbnailSize(
+          AppDefaults.verifyMaxSidePx,
+          AppDefaults.verifyMaxSidePx,
+        ),
+        format: ThumbnailFormat.jpeg,
+        quality: AppDefaults.jpegQuality,
       );
+      if (thumb != null && thumb.isNotEmpty) {
+        bytesList.add(thumb);
+        totalBytes += thumb.length;
+      } else {
+        final file = await asset.file;
+        if (file == null || !await file.exists()) continue;
+        final compressed = await _compressor.compressFile(
+          file,
+          maxSide: AppDefaults.verifyMaxSidePx,
+        );
+        bytesList.add(compressed);
+        totalBytes += compressed.length;
+      }
+    }
+    if (bytesList.isEmpty) {
+      throw BailianApiException('无法读取所选图片文件');
     }
 
     final model = settings.secondaryModel.trim().isNotEmpty
         ? settings.secondaryModel
         : settings.primaryModel;
+    final photoLabel = assets
+        .take(3)
+        .map((a) => a.title?.trim().isNotEmpty == true ? a.title!.trim() : a.id)
+        .join(', ');
     final sw = Stopwatch()..start();
     try {
-      final extracted = await _api.extractCharacterProfileFromImage(
+      final extracted = await _api.extractCharacterProfileFromImages(
         baseUrl: settings.baseUrl,
         apiKey: settings.apiKey,
         model: model,
-        imageBytes: bytes,
+        imageBytesList: bytesList,
         hintName: hintName,
       );
       sw.stop();
@@ -1457,10 +1476,10 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
         enabled: settings.aiDiagnosticLogEnabled,
         stage: 'extract_character',
         model: extracted.modelName,
-        photoName: asset.title ?? asset.id,
-        imageBytes: bytes.length,
+        photoName: photoLabel,
+        imageBytes: totalBytes,
         imageMaxSide: AppDefaults.verifyMaxSidePx,
-        userPrompt: hintName ?? '',
+        userPrompt: '${hintName ?? ''}（参考图 ${bytesList.length} 张）'.trim(),
         rawResponse: extracted.rawContent,
         promptTokens: extracted.promptTokens,
         completionTokens: extracted.completionTokens,
@@ -1478,13 +1497,23 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
         enabled: settings.aiDiagnosticLogEnabled,
         stage: 'extract_character',
         model: model,
-        photoName: asset.title ?? asset.id,
+        photoName: photoLabel,
+        imageBytes: totalBytes,
         imageMaxSide: AppDefaults.verifyMaxSidePx,
         latencyMs: sw.elapsedMilliseconds,
         error: '$e',
       );
       rethrow;
     }
+  }
+
+  /// 从单张相册资源提取角色信息（看图详情页快捷入口）。
+  Future<({String name, String work, String traits})>
+      extractCharacterFromAsset(
+    AssetEntity asset, {
+    String? hintName,
+  }) {
+    return extractCharacterFromAssets([asset], hintName: hintName);
   }
 
   static String _extractAlbumName(String relativePath) {

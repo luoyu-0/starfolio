@@ -65,10 +65,11 @@ abstract final class PromptBuilder {
   }
 
   /// 计算双向参考样图二次复判计划：
-  /// 0. 省流上限：若首轮已确定归类且 `confidence >= maxVerifyConfidence`（`< 1.0`），跳过复判；
-  /// 1. 防误闯：首轮命中配有参考样图的分类时，在上限以内强制复核；
-  /// 2. 次选召回：次候选分类配有参考样图时触发复核；
-  /// 3. 防漏网：非高密度文字图落入「待归类」或优先级更低的通用大类时，带上前序参考样图类对比找回。
+  /// 1. 防漏网（`higher_priority_ref_recall`）：非高密度文字图落入排在带参考样图规则之后的通用大类时，
+  ///    无论首轮对该大类自报多高置信度（如「二次元图片」95%），均强制拉前序参考样图类对比找回；
+  /// 2. 次选召回（`secondary_ref_recall`）：次候选分类配有参考样图时强制触发复核；
+  /// 3. 防误闯（`strict_ref_hit`）：首轮主选命中参考样图分类时，若低于省流上限 `maxVerifyConfidence`（或上限为 1.00）触发复核；
+  /// 4. 待归类召回（`uncategorized_ref_recall`）：非高密度文字图落入待归类时携带前序参考样图类复核。
   static ({bool shouldVerify, String reason, List<String> candidateIds})
       planReferenceVerification({
     required ParsedAiClassification parsed,
@@ -77,16 +78,6 @@ abstract final class PromptBuilder {
     double maxVerifyConfidence =
         AppDefaults.defaultReferenceVerifySkipThreshold,
   }) {
-    if (maxVerifyConfidence < 1.0 &&
-        parsed.categoryId != SystemCategories.uncategorized &&
-        parsed.confidence >= maxVerifyConfidence) {
-      return (
-        shouldVerify: false,
-        reason: 'confidence_above_verify_cap',
-        candidateIds: const [],
-      );
-    }
-
     final activeRules = enabledRules
         .where((r) => r.enabled && !r.isSystem)
         .toList(growable: false)
@@ -104,8 +95,30 @@ abstract final class PromptBuilder {
     final refIdSet = {for (final r in refRules) r.id};
     final ruleMap = {for (final r in activeRules) r.id: r};
 
-    // 1. 防误闯：首轮主选命中参考样图分类，无视自报高置信度强制核验。
+    // 1. 次选命中参考样图分类：存在明确跨类竞争，始终触发复核。
+    if (parsed.secondaryCategoryId != null &&
+        refIdSet.contains(parsed.secondaryCategoryId)) {
+      final candidates = <String>[
+        parsed.secondaryCategoryId!,
+        if (refIdSet.contains(parsed.categoryId)) parsed.categoryId,
+      ];
+      return (
+        shouldVerify: true,
+        reason: 'secondary_ref_recall',
+        candidateIds: candidates.take(2).toList(growable: false),
+      );
+    }
+
+    // 2. 防误闯：首轮主选命中参考样图分类（受 maxVerifyConfidence 省流上限调节）。
     if (refIdSet.contains(parsed.categoryId)) {
+      if (maxVerifyConfidence < 1.0 &&
+          parsed.confidence >= maxVerifyConfidence) {
+        return (
+          shouldVerify: false,
+          reason: 'confidence_above_verify_cap',
+          candidateIds: const [],
+        );
+      }
       final candidates = <String>[
         parsed.categoryId,
         if (parsed.secondaryCategoryId != null &&
@@ -120,21 +133,7 @@ abstract final class PromptBuilder {
       );
     }
 
-    // 2. 次选命中参考样图分类。
-    if (parsed.secondaryCategoryId != null &&
-        refIdSet.contains(parsed.secondaryCategoryId)) {
-      final candidates = <String>[
-        parsed.secondaryCategoryId!,
-        if (refIdSet.contains(parsed.categoryId)) parsed.categoryId,
-      ];
-      return (
-        shouldVerify: true,
-        reason: 'secondary_ref_recall',
-        candidateIds: candidates.take(2).toList(growable: false),
-      );
-    }
-
-    // 3. 防漏网跨类找回：非高密度文字图且落入待归类或更低优先级通用大类。
+    // 3. 防漏网跨类找回：非高密度文字图且落入待归类或更低优先级通用大类（不受大类自报高分截断）。
     if (ocrCompactLength < maxRefVerifyOcrCompactChars) {
       if (parsed.categoryId == SystemCategories.uncategorized) {
         return (
@@ -197,6 +196,7 @@ abstract final class PromptBuilder {
                 'name': c.name.trim(),
                 'work': c.work.trim(),
                 'traits': c.traits.trim(),
+                'preferred_category_id': c.preferredCategoryId.trim(),
               },
             )
             .toList(growable: false),
@@ -228,16 +228,16 @@ abstract final class PromptBuilder {
       ..writeln('1. 仅允许返回下方列表中的短 category_id（如 r1、r2）；若均不匹配或画面难以判定，返回 "${SystemCategories.uncategorized}"。')
       ..writeln('2. 多标签冲突时，严格按照规则 priority（数字越小越优先）选择优先级最高的匹配项，并将次匹配填入 secondary_category_id（否则填 null）。')
       ..writeln('3. 务必遵守每条规则的 negative_hint（排除边界）。')
-      ..writeln('4. 请先在 reason 中客观分析核心视觉特征与潜在跨类歧义，再给出校准后的 confidence。')
-      ..writeln('5. confidence 分级标尺（严禁习惯性一律输出 0.95）：')
-      ..writeln('   - 0.90~1.00：画面特征与唯一规则完全吻合且无任何跨类/角色混淆歧义；')
-      ..writeln('   - 0.70~0.89：较匹配，但存在换装/不同画风/主体不完整或轻微跨类歧义；')
-      ..writeln('   - 0.50~0.69：边界模糊或跨类重叠，必须填写 secondary_category_id；')
+      ..writeln('4. 反向排除思维链：若准备归入优先级较靠后的通用大类（如二次元图片），必须在 reason 中先逐项核对并说明为何不命中优先级更靠前的特化规则与词典角色，再给出校准后的 confidence。')
+      ..writeln('5. confidence 必须表示“排除其他所有启用规则后，唯一归属当前类的排他把握度”（严禁习惯性一律输出 0.95/0.98/1.00）：')
+      ..writeln('   - 0.90~0.98：仅限核心特征完全匹配唯一规则、且与其余所有规则零重叠零歧义；')
+      ..writeln('   - 0.72~0.88：较匹配，但存在换装/不同画风/多主体/主体裁切或轻微跨类相似；')
+      ..writeln('   - 0.50~0.71：存在明显跨类重叠（例如与前置特化角色类画风一致但未百分百确认）、边界模糊，必须设置 has_rule_overlap=true 并填写 secondary_category_id 与 runner_up_confidence；')
       ..writeln('   - 0.00~0.49：难以判定，返回 "${SystemCategories.uncategorized}"。')
-      ..writeln('6. suggested_name 为 4~14 字简洁有意义的中文标题，不含日期、序号或文件扩展名。遇动漫、游戏、虚拟主播等角色时，优先结合显著身份特征（发色、瞳色、光环、发饰、标志配饰）与 OCR/文件名线索识别具体角色名与作品简称，或采用规则中指定的专属角色称呼；无法确信时客观描述外貌与动作，严禁臆造不存在的角色名或张冠李戴。')
+      ..writeln('6. suggested_name 为 4~14 字简洁有意义的中文标题，不含日期、序号或文件扩展名。遇动漫、游戏、虚拟主播等角色时，优先结合显著身份特征（发色、瞳色、光环、发饰、标志配饰）与 OCR/文件名线索识别具体角色名与作品简称，或采用规则/词典中指定的专属角色称呼；无法确信时客观描述外貌与动作，严禁臆造不存在的角色名或张冠李戴。')
       ..writeln('7. tags 为 2~5 个简短中文检索关键词（如有确信角色名或作品名请一并纳入）。')
       ..writeln('8. 严格输出单个 JSON 对象，reason 字段放在 confidence 之前，禁止输出 Markdown 代码块或任何额外解释：')
-      ..writeln('{"category_id":"r1","reason":"一句话说明归类依据与潜在歧义","confidence":0.78,"secondary_category_id":null,"suggested_name":"标题","tags":["词1","词2","词3"]}')
+      ..writeln('{"category_id":"r1","reason":"一句话说明归类依据与潜在歧义","confidence":0.78,"has_rule_overlap":false,"runner_up_confidence":0.12,"secondary_category_id":null,"suggested_name":"标题","tags":["词1","词2","词3"]}')
       ..writeln()
       ..writeln('自定义分类规则（按 priority 升序）：');
 
@@ -259,18 +259,24 @@ abstract final class PromptBuilder {
         .where((c) => c.name.trim().isNotEmpty)
         .toList(growable: false);
     if (validCharacters.isNotEmpty) {
+      final activeById = {for (final r in active) r.id: r};
       buffer
         ..writeln()
-        ..writeln('常驻角色参考词典（命名辅助）：')
+        ..writeln('常驻角色参考词典（命名与优先归类辅助）：')
         ..writeln('- 判定是否匹配词典角色时，仅对比发色/发型/瞳色（含异色瞳）/耳型/角/光环/标志发饰/面部印记等永久或半永久核心身份特征；严禁因表情（笑脸/哭泣/生气等）、瞬时姿势、服装、背景或画风相似就套用词典角色。')
-        ..writeln('- 仅当核心特征高度吻合时优先使用对应角色名命名与打标，严禁牵强套用；若作品为空或为「未知」，标题只写角色名，不要带「未知」字样。');
+        ..writeln('- 仅当核心特征高度吻合时优先使用对应角色名命名与打标，严禁牵强套用；若条目指定了「优先归属分类」，命中该角色时请直接优先归入对应分类；若作品为空或为「未知」，标题只写角色名，不要带「未知」字样。');
       for (final c in validCharacters) {
         final work = c.work.trim();
         final traits = c.traits.trim();
         final showWork = work.isNotEmpty && work != '未知';
+        final boundRule = activeById[c.preferredCategoryId.trim()];
+        final boundShortId = boundRule != null
+            ? (aliasMap.idToAlias[boundRule.id] ?? boundRule.id)
+            : '';
         buffer.writeln(
           '- 角色="${c.name.trim()}"'
           '${showWork ? ' | 作品="$work"' : ''}'
+          '${boundRule != null ? ' | 优先归属分类="$boundShortId（${boundRule.name}）"' : ''}'
           '${traits.isNotEmpty ? ' | 核心外貌="$traits"' : ''}',
         );
       }
@@ -341,7 +347,12 @@ abstract final class PromptBuilder {
       validEnabledCategoryIds: validEnabledCategoryIds,
       enabledRules: enabledRules,
     );
-    final confidence = _parseConfidence(decoded['confidence']);
+    final rawConfidence = _parseConfidence(decoded['confidence']);
+    final hasRuleOverlap = decoded['has_rule_overlap'] == true ||
+        decoded['has_rule_overlap']?.toString().toLowerCase() == 'true';
+    final runnerUpConfidence = decoded.containsKey('runner_up_confidence')
+        ? _parseConfidence(decoded['runner_up_confidence'])
+        : 0.0;
 
     final isValidPrimary = resolvedCategoryId != null &&
         resolvedCategoryId != SystemCategories.uncategorized &&
@@ -353,6 +364,24 @@ abstract final class PromptBuilder {
             validEnabledCategoryIds.contains(resolvedSecondaryId))
         ? resolvedSecondaryId
         : null;
+
+    // 确定性排他置信度校准：打破大模型习惯性虚高（95%/98%/100%）。
+    var confidence = rawConfidence;
+    if (runnerUpConfidence > 0.05) {
+      final competitionCap =
+          (1.0 - 0.55 * runnerUpConfidence).clamp(0.45, 0.96);
+      if (confidence > competitionCap) {
+        confidence = competitionCap;
+      }
+    }
+    final hasDistinctSecondary =
+        finalSecondaryId != null && finalSecondaryId != resolvedCategoryId;
+    if (hasRuleOverlap || hasDistinctSecondary) {
+      if (confidence > 0.78) {
+        confidence = 0.78;
+      }
+    }
+    confidence = double.parse(confidence.toStringAsFixed(2));
 
     if (!isValidPrimary || confidence < confidenceThreshold) {
       finalCategoryId = SystemCategories.uncategorized;

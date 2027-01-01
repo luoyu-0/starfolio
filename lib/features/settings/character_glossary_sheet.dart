@@ -39,24 +39,15 @@ Future<bool?> showCharacterProfileEditorDialog(
 class _CharacterGlossarySheet extends ConsumerWidget {
   const _CharacterGlossarySheet();
 
-  Future<void> _pickAndExtract(BuildContext context) async {
-    final picked = await showGalleryAssetPicker(
-      context: context,
-      maxSelection: 1,
-      title: '选择 1 张角色参考图提取特征',
-    );
-    if (picked.isEmpty || !context.mounted) return;
-    await showCharacterProfileEditorDialog(
-      context,
-      initialAsset: picked.first,
-      initialHintName: picked.first.title,
-    );
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(settingsProvider);
     final glossary = settings.characterGlossary;
+    final customCategories =
+        ref.watch(customCategoriesProvider).valueOrNull ?? const [];
+    final categoryNameMap = <String, String>{
+      for (final c in customCategories) c.id: c.name,
+    };
     final activeExtractModel = settings.secondaryModel.trim().isNotEmpty
         ? settings.secondaryModel.trim()
         : settings.primaryModel.trim();
@@ -79,7 +70,7 @@ class _CharacterGlossarySheet extends ConsumerWidget {
               ),
               const SizedBox(height: 4),
               Text(
-                '用于边缘角色、二创与原创 OC 精准命名；服装背景等易变特征会自动降低权重，避免换装失配。',
+                '用于边缘角色、二创与原创 OC 精准命名与归类；服装背景等易变特征会自动降低权重，避免换装失配。',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: scheme.onSurfaceVariant,
                     ),
@@ -92,28 +83,20 @@ class _CharacterGlossarySheet extends ConsumerWidget {
                     ),
               ),
               const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  FilledButton.icon(
-                    onPressed: () => _pickAndExtract(context),
-                    icon: const Icon(Icons.auto_awesome_outlined, size: 16),
-                    label: const Text('选图 AI 提取'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: () => showCharacterProfileEditorDialog(context),
-                    icon: const Icon(Icons.add_rounded, size: 18),
-                    label: const Text('手动添加'),
-                  ),
-                ],
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton.icon(
+                  onPressed: () => showCharacterProfileEditorDialog(context),
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: const Text('添加'),
+                ),
               ),
               const Divider(height: 20),
               Expanded(
                 child: glossary.isEmpty
                     ? Center(
                         child: Text(
-                          '还没有记录常驻角色。\n可点击上方「选图 AI 提取」，或在看图详情页一键「记入角色词典」。',
+                          '还没有记录常驻角色。\n可点击上方「添加」并在弹窗内选图 AI 提取，或在看图详情页一键「记入角色词典」。',
                           textAlign: TextAlign.center,
                           style: Theme.of(context).textTheme.bodySmall?.copyWith(
                                 color: scheme.onSurfaceVariant,
@@ -129,6 +112,11 @@ class _CharacterGlossarySheet extends ConsumerWidget {
                           final workLabel =
                               workText.isEmpty ? '未知' : workText;
                           final isUnknownWork = workLabel == '未知';
+                          final boundCategoryName =
+                              item.preferredCategoryId.trim().isNotEmpty
+                                  ? categoryNameMap[
+                                      item.preferredCategoryId.trim()]
+                                  : null;
 
                           return Material(
                             color: scheme.surfaceContainerHighest
@@ -185,6 +173,30 @@ class _CharacterGlossarySheet extends ConsumerWidget {
                                                 ),
                                               ),
                                             ),
+                                            if (boundCategoryName != null &&
+                                                boundCategoryName.isNotEmpty)
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 7,
+                                                  vertical: 2,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color:
+                                                      scheme.tertiaryContainer,
+                                                  borderRadius:
+                                                      BorderRadius.circular(6),
+                                                ),
+                                                child: Text(
+                                                  '→ $boundCategoryName',
+                                                  style: TextStyle(
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: scheme
+                                                        .onTertiaryContainer,
+                                                  ),
+                                                ),
+                                              ),
                                           ],
                                         ),
                                         if (item.traits.trim().isNotEmpty) ...[
@@ -267,6 +279,7 @@ class _CharacterProfileEditorDialogState
   late final TextEditingController _nameCtrl;
   late final TextEditingController _workCtrl;
   late final TextEditingController _traitsCtrl;
+  late String _preferredCategoryId;
 
   bool _extracting = false;
   bool _saving = false;
@@ -279,12 +292,13 @@ class _CharacterProfileEditorDialogState
     _nameCtrl = TextEditingController(text: e?.name ?? '');
     _workCtrl = TextEditingController(text: e?.work ?? '');
     _traitsCtrl = TextEditingController(text: e?.traits ?? '');
+    _preferredCategoryId = e?.preferredCategoryId.trim() ?? '';
 
     if (e == null && widget.initialAsset != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
-          _extractFromAsset(
-            widget.initialAsset!,
+          _extractFromAssets(
+            [widget.initialAsset!],
             hintName: widget.initialHintName,
           );
         }
@@ -303,15 +317,15 @@ class _CharacterProfileEditorDialogState
   Future<void> _pickAndExtract() async {
     final picked = await showGalleryAssetPicker(
       context: context,
-      maxSelection: 1,
-      title: '选择角色参考图',
+      maxSelection: 3,
+      title: '选择 1~3 张角色参考图',
     );
     if (picked.isEmpty || !mounted) return;
-    await _extractFromAsset(picked.first, hintName: picked.first.title);
+    await _extractFromAssets(picked, hintName: picked.first.title);
   }
 
-  Future<void> _extractFromAsset(
-    AssetEntity asset, {
+  Future<void> _extractFromAssets(
+    List<AssetEntity> assets, {
     String? hintName,
   }) async {
     setState(() {
@@ -321,7 +335,7 @@ class _CharacterProfileEditorDialogState
     try {
       final res = await ref
           .read(classificationPipelineProvider.notifier)
-          .extractCharacterFromAsset(asset, hintName: hintName);
+          .extractCharacterFromAssets(assets, hintName: hintName);
       if (!mounted) return;
       if (res.name.isNotEmpty) {
         _nameCtrl.text = res.name;
@@ -350,6 +364,7 @@ class _CharacterProfileEditorDialogState
         name: _nameCtrl.text.trim(),
         work: workRaw.isEmpty ? '未知' : workRaw,
         traits: _traitsCtrl.text.trim(),
+        preferredCategoryId: _preferredCategoryId,
         updatedAt: DateTime.now(),
       );
       await ref.read(settingsProvider.notifier).upsertCharacterProfile(profile);
@@ -367,6 +382,11 @@ class _CharacterProfileEditorDialogState
   Widget build(BuildContext context) {
     final isEdit = widget.existing != null;
     final scheme = Theme.of(context).colorScheme;
+    final customCategories =
+        ref.watch(customCategoriesProvider).valueOrNull ?? const [];
+    final availableIds = {for (final c in customCategories) c.id};
+    final effectiveCategoryId =
+        availableIds.contains(_preferredCategoryId) ? _preferredCategoryId : '';
 
     return AlertDialog(
       title: Text(isEdit ? '编辑角色词典' : '记入角色词典'),
@@ -389,7 +409,7 @@ class _CharacterProfileEditorDialogState
                         )
                       : const Icon(Icons.auto_awesome_outlined, size: 17),
                   label: Text(
-                    _extracting ? '正在提取核心外貌与作品…' : '从相册选图 AI 提取',
+                    _extracting ? '正在提取核心外貌与作品…' : '从相册选图 AI 提取（最多 3 张）',
                   ),
                 ),
                 if (_extractError != null) ...[
@@ -420,6 +440,35 @@ class _CharacterProfileEditorDialogState
                   ),
                 ),
                 const SizedBox(height: 10),
+                if (customCategories.isNotEmpty) ...[
+                  DropdownButtonFormField<String>(
+                    initialValue: effectiveCategoryId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: '优先归属分类（选填）',
+                      helperText: '命中该角色特征时优先归入指定相簿（如 AI形象）',
+                      isDense: true,
+                    ),
+                    items: [
+                      const DropdownMenuItem<String>(
+                        value: '',
+                        child: Text('不指定（仅辅助命名）'),
+                      ),
+                      for (final cat in customCategories)
+                        DropdownMenuItem<String>(
+                          value: cat.id,
+                          child: Text(
+                            cat.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: (v) =>
+                        setState(() => _preferredCategoryId = v ?? ''),
+                  ),
+                  const SizedBox(height: 10),
+                ],
                 TextFormField(
                   controller: _traitsCtrl,
                   minLines: 2,
