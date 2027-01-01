@@ -170,3 +170,14 @@
   - **只读 SAF 虚拟相册挂载（机制 B）**：新增 `StarfolioDocumentsProvider`（`content://com.starfolio.album.documents`），以 `SQLiteDatabase.OPEN_READONLY` 短连接读取 `app_flutter/starfolio_db.sqlite`，使用标准 SQLite `LIKE` 搜索（规避部分 Android 系统 SQLite 缺 FTS5 trigram），并严格过滤 `excluded` 分类、敏感拦截项与回收站。
   - **反向多图分享互补**：在 `FileOpsHandler` 与 `CategoryPhotosPage` 多选栏补齐 `ACTION_SEND_MULTIPLE` 批量分享，服务微信/QQ/小红书等无法被外部选图接管的自研相册 App。
 - **状态**：已采纳并由 `external_picker_and_share_test.dart`、`responsive_layout_test.dart` 及真机 `query-activities` / `content query` 验证守护。
+
+## ADR-020：零新增依赖图片编辑、Drift v5 收藏、后台任务解耦与视频零 Blur 渲染
+
+- **背景**：真机反馈提出 5 项高频需求：① 学习原生相册增加方形裁切/旋转、6 项标记（画笔/马赛克/橡皮/规则图形/文字/签名，不含贴纸）与收藏功能；② 统一应用内 SnackBar/Toast 停留时长至 1.5s；③ 本地自动扫描无需充电与 Wi-Fi 约束，后台自动 AI 整理需独立三档控制（关闭/充电+Wi-Fi/实时）；④ 视频播放存在轻微卡顿需做性能优化。
+- **决策**：
+  - **统一 1.5s 提示**：新增 `AppDefaults.snackBarDuration`（1500ms）与 `showAppSnackBar` / `showAppSnackBarWithMessenger`，避免各页面硬编码不一致，且新提示自动顶替前一条。
+  - **后台调度双任务解耦**：将本地扫描（无约束，15m/1h/6h 三档周期）与自动 AI 整理（`off` / `charging_wifi` 1h / `realtime` 15m 兜底 + 前台 `PhotoManager` 变更防抖）拆为两个独立 WorkManager 任务，确保用户无需开启充电+Wi-Fi 即可保持索引新鲜。
+  - **Drift v5 收藏跨媒体统一**：在 `photos` 表新增幂等 `is_favorite` 列，虚拟相簿 `__favorites__` 同时汇聚收藏的图片与视频（排除回收站与缺失文件），不占用自定义分类。
+  - **视频播放三级优化**：原生层使用后台单线程 `prepExecutor` 消除起播主线程 I/O，优先 `SurfaceProducer` 零拷贝通道并主动回调 `onCompleted`；Dart 控制器通过 `positionMsNotifier` 局部刷新进度且隐藏控制栏时停轮询；Flutter UI 层对 `Texture` 包裹 `RepaintBoundary` 并在播放期禁用叠层实时 `BackdropFilter`。
+  - **零依赖图片编辑与免权限另存**：基于 `CustomPainter` + `Canvas.saveLayer`（马赛克 `BlendMode.srcIn`、橡皮 `BlendMode.clear` 不伤底图）与 `PictureRecorder` 离屏合成导出 JPEG，手写签名矢量化存 `SharedPreferences`；默认通过 Android 10+ `MediaStore` `IS_PENDING` 另存新图，免除 `MANAGE_EXTERNAL_STORAGE`。
+- **状态**：已采纳并由 `image_editor_models_test.dart`、`background_sync_test.dart`、`database_fts_test.dart`、`responsive_layout_test.dart`（125/125）守护。

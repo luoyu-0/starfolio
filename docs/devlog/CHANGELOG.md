@@ -2,6 +2,27 @@
 
 > 按日期倒序记录每轮迭代的核心变更、验证结果与 Commit 索引。
 
+## 2027-01-01（第十七轮）— 图片编辑、收藏功能、1.5s 统一提示、后台三档整理与视频性能优化
+
+- **全局 1.5s 提示统一（ADR-020）**：
+  - 新增 `AppDefaults.snackBarDuration = 1500ms` 与 `lib/shared/widgets/app_toast.dart`（`showAppSnackBar` / `showAppSnackBarWithMessenger`），统一迁移全部 12 个功能文件共 70 处 `showSnackBar`。
+- **后台扫描解耦与三档自动 AI 整理**：
+  - `BackgroundSyncService` 拆分定时本地扫描任务（`starfolio_periodic_incremental_scan`，移除充电与 Wi-Fi 约束，新增 `15 分钟 / 1 小时 / 6 小时` 三档周期）与独立自动 AI 整理任务（`starfolio_periodic_auto_classify`）。
+  - `SettingsPage` 独立展示「后台自动整理（AI 分类）」三档水平 `SegmentedButton`（`关闭` / `充电+Wi-Fi` / `实时`）；`AppShell` 在 `realtime` 模式下监听 `PhotoManager` 变化与前台恢复并 2.5s 防抖触发整理。
+  - `SettingsRepository` 新增 `backgroundAutoClassifyMode`、`backgroundScanIntervalMinutes`、`savedSignaturesJson` 并自动迁移旧布尔/小时配置。
+- **Drift v5 收藏功能全链路**：
+  - `photos` 新增幂等 `is_favorite` 列（schema v5），新增 `setPhotoFavorite` / `setPhotosFavoriteBatch` / `getFavoritePhotos` 与 `LibraryStats.favoriteCount`。
+  - 首页「其他相簿」新增「我的收藏」卡片并重排 4 行对齐；相册列表新增「已收藏」筛选 chip、封面左下角小红心角标与多选收藏/取消收藏；大图页图片与视频底部栏补齐收藏切换；外部选图器支持虚拟收藏相簿。
+- **视频播放性能优化**：
+  - `InlineVideoPlayerHandler.kt` 将元信息解析与 `setDataSource` 移至后台单线程 `prepExecutor`，优先采用 `SurfaceProducer` 零拷贝通道并回调 `onCompleted` 事件。
+  - `InlineVideoController` 拆分 `positionMsNotifier` 局部刷新并在控制条隐藏时停止 400ms 轮询。
+  - `PhotoDetailPage` 对 `Texture` 包裹 `RepaintBoundary`，播放期间禁用实时 `BackdropFilter` 改用深色半透明胶囊，并添加 3s 自动收起控制栏计时器。
+- **图片裁切旋转与 6 项标记编辑（零新增依赖）**：
+  - `FileOpsHandler.kt` 新增 `saveEditedImage`（Android 10+ 走 `MediaStore` `IS_PENDING` 另存副本免全盘权限，支持二次确认后原子覆盖原图）。
+  - 新增 `lib/features/editor/`（`image_editor_models.dart`、`image_editor_renderer.dart`、`image_editor_page.dart`）：支持自由/1:1 方形/4:3/3:4/16:9/9:16 比例裁切、左右 90° 旋转、水平镜像，以及画笔、马赛克、橡皮、规则图形（矩形/椭圆/箭头/直线，支持实心）、文字（无底/半透/实底）、手写签名（模板持久化复用）6 项标记，不含贴纸。
+  - `PhotoDetailPage` 图片底部 5 键调整为 `分享 / 收藏 / 编辑 / 改分类 / 删除`，顶栏新增 `详情` 图标并在详情抽屉保留「物理整理」按钮。
+- **测试**：新增 `image_editor_models_test.dart`、`background_sync_test.dart`，扩展 `database_fts_test.dart` 与 `responsive_layout_test.dart`（125/125 全绿）。
+
 ## 2027-01-01（第十六轮）— 外部选图能力、多图批量分享与 SAF `DocumentsProvider` 挂载
 
 - **多图批量分享（ADR-019）**：

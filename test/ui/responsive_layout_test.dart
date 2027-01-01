@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -16,6 +18,7 @@ import 'package:starfolio/data/services/external_picker_service.dart';
 import 'package:starfolio/features/albums/category_photos_page.dart';
 import 'package:starfolio/features/albums/duplicates_page.dart';
 import 'package:starfolio/features/albums/photo_detail_page.dart';
+import 'package:starfolio/features/editor/image_editor_page.dart';
 import 'package:starfolio/features/picker/external_media_picker_page.dart';
 import 'package:starfolio/features/pipeline/classification_pipeline.dart';
 import 'package:starfolio/features/rules/rule_editor_page.dart';
@@ -330,7 +333,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('AI 分类'), findsOneWidget);
 
-    // 单张照片详情页升级为全屏沉浸式浏览器（含分享、改分类、物理整理、详情与删除）
+    // 单张照片详情页：底部 5 键为 分享、收藏、编辑、改分类、删除；顶栏保留详情与重命名
     await tester.pumpWidget(
       ProviderScope(
         overrides: [appDatabaseProvider.overrideWithValue(db)],
@@ -342,19 +345,20 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('分享'), findsOneWidget);
+    expect(find.text('收藏'), findsOneWidget);
+    expect(find.text('编辑'), findsOneWidget);
     expect(find.text('改分类'), findsOneWidget);
-    expect(find.text('物理整理'), findsOneWidget);
-    expect(find.text('详情'), findsOneWidget);
     expect(find.text('删除'), findsOneWidget);
-    // 顶部右上角不保留与底部/抽屉重复的两个按钮
+    // 顶部右上角不保留重复的快速添加角色按钮，保留详情按钮
     expect(find.byIcon(Icons.person_add_alt_1_outlined), findsNothing);
     expect(find.byIcon(Icons.info_outline_rounded), findsOneWidget);
 
-    // 打开详情抽屉验证 AI 信息与重分类入口
-    await tester.tap(find.text('详情'));
+    // 打开详情抽屉验证 AI 信息、重分类与物理整理入口
+    await tester.tap(find.byTooltip('详情'));
     await tester.pumpAndSettle();
     expect(find.text('照片详情与 AI 信息'), findsOneWidget);
     expect(find.text('重新 AI 分类'), findsOneWidget);
+    expect(find.text('物理整理'), findsOneWidget);
     expect(find.text('所在文件夹'), findsOneWidget);
     expect(find.text('记入角色词典'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -962,12 +966,20 @@ void main() {
       expect(find.text(SystemCategories.excludedName), findsOneWidget);
       expect(find.text(SystemCategories.trashName), findsOneWidget);
       expect(find.text(SystemCategories.allPhotosName), findsOneWidget);
+      expect(find.text(SystemCategories.favoritesName), findsOneWidget);
       expect(find.text(SystemCategories.videosName), findsOneWidget);
       expect(find.text('未上传云端'), findsNothing);
       expect(find.text('可恢复或清空'), findsNothing);
       expect(find.text('按时间线浏览'), findsNothing);
       expect(find.text('本地视频合集'), findsNothing);
       expect(find.textContaining('扫描新图默认入「待归类」'), findsNothing);
+      // 滚回顶部核验新手引导可选排除提示仍存在
+      await tester.scrollUntilVisible(
+        find.textContaining('排除无需整理的文件夹（可选）'),
+        -260,
+        scrollable: verticalScrollable,
+      );
+      await tester.pumpAndSettle();
       expect(find.textContaining('排除无需整理的文件夹（可选）'), findsOneWidget);
 
       // 模拟软键盘弹起确认零溢界/零异常
@@ -1190,7 +1202,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('详情'));
+    await tester.tap(find.byTooltip('详情'));
     await tester.pumpAndSettle();
     expect(find.text('隐私/排除原因'), findsOneWidget);
     expect(find.text('非标准照片目录（GameData/textures）'), findsOneWidget);
@@ -1216,7 +1228,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('详情'));
+    await tester.tap(find.byTooltip('详情'));
     await tester.pumpAndSettle();
     expect(find.text('隐私/排除原因'), findsOneWidget);
     expect(find.text('命中系统路径或排除相册规则'), findsOneWidget);
@@ -1552,4 +1564,147 @@ void main() {
     expect(calls, contains('shareMediaBatch'));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('AlbumsPage shows favorites card and SettingsPage shows 3-tier auto-classify',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    tester.view.devicePixelRatio = 2.75;
+    tester.view.physicalSize = const Size(1080, 2340);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: const StarfolioApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text(SystemCategories.favoritesName),
+      260,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text(SystemCategories.favoritesName), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        key: const ValueKey('bg_settings_scope'),
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const Scaffold(body: SettingsPage()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('物理整理与后台自动化'),
+      260,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.text('物理整理与后台自动化'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('物理整理与后台自动化'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('后台定时自动扫描'),
+      160,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('后台定时自动扫描'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('后台自动整理（AI 分类）'),
+      160,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('后台自动整理（AI 分类）'), findsOneWidget);
+    expect(find.text('关闭'), findsOneWidget);
+    expect(find.text('充电+Wi-Fi'), findsOneWidget);
+    expect(find.text('实时'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final (label, logicalSize, dpr) in viewports) {
+    testWidgets('ImageEditorPage renders crop and 6 markup tools without overflow on $label',
+        (tester) async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+
+      final img = await tester.runAsync(() async {
+        final recorder = ui.PictureRecorder();
+        final canvas = Canvas(recorder);
+        canvas.drawRect(
+          const Rect.fromLTWH(0, 0, 200, 120),
+          Paint()..color = const Color(0xFF3B82F6),
+        );
+        final pic = recorder.endRecording();
+        final out = await pic.toImage(200, 120);
+        pic.dispose();
+        return out;
+      });
+      addTearDown(() => img?.dispose());
+
+      tester.view.devicePixelRatio = dpr;
+      tester.view.physicalSize = Size(
+        logicalSize.width * dpr,
+        logicalSize.height * dpr,
+      );
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final now = DateTime(2027, 1, 1);
+      final photo = PhotoWithClassification(
+        photoId: 'ed_1',
+        mediaStoreId: '999',
+        contentUri: '',
+        relativePath: 'DCIM/Camera',
+        displayName: 'sample.jpg',
+        fileSize: 1024,
+        dateModified: now,
+        width: 200,
+        height: 120,
+        mimeType: 'image/jpeg',
+        ocrText: '',
+        privacyFlag: false,
+        privacyHitReason: '',
+        status: PhotoStatus.classified,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [appDatabaseProvider.overrideWithValue(db)],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: ImageEditorPage(
+              photo: photo,
+              debugInitialImage: img,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 标记态：6 项工具齐备，且无贴纸
+      for (final toolLabel in const ['画笔', '马赛克', '橡皮', '图形', '文字', '签名']) {
+        expect(find.text(toolLabel), findsOneWidget);
+      }
+      expect(find.text('贴纸'), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      // 切换至裁切旋转态
+      await tester.tap(find.text('裁切'));
+      await tester.pumpAndSettle();
+      expect(find.text('1:1'), findsOneWidget);
+      expect(find.text('左旋90°'), findsOneWidget);
+      expect(find.text('右旋90°'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
 }

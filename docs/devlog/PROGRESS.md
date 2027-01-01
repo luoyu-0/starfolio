@@ -20,18 +20,21 @@
 - **首页「扫描/AI整理」解耦、单图即时 AI 重分类、大图双指缩放修复与动漫目录防误拦**：已完成。
 - **第 14 轮：UI 精简、非标准目录免误排、角色词典 3 图提取/绑定分类、排他置信度校准与极简新图标**：已完成。
 - **第 15 轮：「用量与模型对比」多图型可折叠重构与零依赖应用内视频播放器**：已完成。
-- **第 16 轮：外部选图能力（`ACTION_PICK`/`GET_CONTENT`）、多图批量分享与 SAF `DocumentsProvider` 挂载**：**已完成代码，准备真机验证与装包**。
+- **第 16 轮：外部选图能力（`ACTION_PICK`/`GET_CONTENT`）、多图批量分享与 SAF `DocumentsProvider` 挂载**：已完成。
+- **第 17 轮：图片编辑（裁切旋转 + 6 项标记）、收藏功能、1.5s 统一提示、后台扫描解耦三档整理与视频性能优化**：**已完成代码与测试，准备构建安装到真机 `2710407a`**。
 
 ## 本轮完成清单
 
-- [x] 多图批量分享：`FileOpsHandler.kt` 新增 `shareMediaBatch`（`ACTION_SEND_MULTIPLE` + `ClipData` + `FLAG_GRANT_READ_URI_PERMISSION`），`CategoryPhotosPage` 普通/分类/全部/视频多选栏最左侧新增「分享」按钮
-- [x] 机制 A 外部选图入口：新增 `ExternalPickerActivity`（独立任务栈不打乱主相册、无多余桌面图标）与 `ExternalPickerHandler`，直达 `ExternalMediaPickerPage`（虚拟相册 + 系统文件夹 + 离线搜索 + 单多选回传 URI）
-- [x] 机制 B SAF 虚拟相册挂载：新增只读 `StarfolioDocumentsProvider`（`content://com.starfolio.album.documents`），暴露「全部照片」「视频」「已启用自定义分类」「待归类」，支持标准 SQLite `LIKE` 搜索、最近文档与缩略图管道，严格隔离 `excluded`/敏感项/回收站
+- [x] 全局 1.5s 统一 SnackBar：新增 `lib/shared/widgets/app_toast.dart` 与 `AppDefaults.snackBarDuration`，统一迁移全仓 12 个功能文件共 70 处提示
+- [x] 后台扫描解耦与三档自动整理：拆分 `starfolio_periodic_incremental_scan`（无充电/Wi-Fi 约束，支持 `15 分钟 / 1 小时 / 6 小时`）与 `starfolio_periodic_auto_classify`（三档 `SegmentedButton`：`关闭` / `充电+Wi-Fi` / `实时`），实时模式支持前台 `PhotoManager` 监听与恢复防抖
+- [x] Drift v5 收藏功能全链路：`photos.is_favorite` 幂等迁移、单张/批量收藏接口、首页「我的收藏」卡片、相册「已收藏」筛选与左下角小红心角标、多选栏与大图页收藏切换、外部选图器虚拟收藏相簿
+- [x] 视频播放性能优化：`InlineVideoPlayerHandler` 后台单线程准备 + `SurfaceProducer` 零拷贝优先 + 原生 `onCompleted` 回调；`InlineVideoController` 拆分 `positionMsNotifier` 局部刷新与按需轮询；播放态禁用实时 `BackdropFilter`、3s 自动收起控制栏
+- [x] 图片编辑功能（零新增依赖）：支持比例锁定裁切（含 1:1 方形）、旋转/镜像，以及画笔/马赛克/橡皮/规则图形/文字/签名 6 项标记（不含贴纸），支持手写签名模板持久化与 Android 10+ `MediaStore` 免权限另存副本
 
 ## 最新验证基线
 
-- `flutter analyze --no-pub`：`No issues found!`（3.7s）
-- `flutter test --no-pub`：110/110 全部通过（含 `external_picker_and_share_test.dart`、`ExternalMediaPickerPage` 双视口搜图回传及 `CategoryPhotosPage` 多选批量分享回归）
+- `flutter analyze --no-pub`：`No issues found!`（4.6s）
+- `flutter test --no-pub`：125/125 全部通过（含 `image_editor_models_test.dart`、`background_sync_test.dart`、Drift v5 收藏测试、`AlbumsPage`/`SettingsPage` 三档后台整理及 `ImageEditorPage` 4 视口零溢出测试）
 
 ## 下一步建议
 

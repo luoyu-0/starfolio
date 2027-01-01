@@ -1093,4 +1093,54 @@ void main() {
     expect(daily.first.totalTokens, 1400);
     expect(daily.first.estimatedCostCny, greaterThan(0));
   });
+
+  test('Drift v5 supports favorite toggling, batch updates, and virtual album',
+      () async {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    await db.upsertPhoto(
+      PhotosCompanion.insert(
+        id: 'fav_img',
+        mediaStoreId: 'ms_fav_img',
+        displayName: 'fav_img.jpg',
+        dateModified: nowMs,
+        updatedAt: nowMs,
+      ),
+    );
+    await db.upsertPhoto(
+      PhotosCompanion.insert(
+        id: 'fav_vid',
+        mediaStoreId: 'ms_fav_vid',
+        displayName: 'fav_vid.mp4',
+        mediaType: const Value(MediaTypes.video),
+        durationMs: const Value(5000),
+        dateModified: nowMs,
+        updatedAt: nowMs,
+      ),
+    );
+    await db.upsertPhoto(
+      PhotosCompanion.insert(
+        id: 'fav_trashed',
+        mediaStoreId: 'ms_fav_trashed',
+        displayName: 'fav_trashed.jpg',
+        dateModified: nowMs,
+        updatedAt: nowMs,
+      ),
+    );
+
+    // 批量收藏图片、视频与稍后进回收站的图
+    await db.setPhotosFavoriteBatch(['fav_img', 'fav_vid', 'fav_trashed'], true);
+    await db.movePhotosToTrash(['fav_trashed']);
+
+    final favs = await db.getFavoritePhotos();
+    expect(favs.map((e) => e.photoId).toSet(), {'fav_img', 'fav_vid'});
+    final stats = await db.getLibraryStats();
+    expect(stats.favoriteCount, 2);
+
+    // 单张取消收藏
+    await db.setPhotoFavorite('fav_img', false);
+    final afterUnfav = await db.getFavoritePhotos();
+    expect(afterUnfav.map((e) => e.photoId).toList(), ['fav_vid']);
+    final afterStats = await db.getLibraryStats();
+    expect(afterStats.favoriteCount, 1);
+  });
 }

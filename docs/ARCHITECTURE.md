@@ -72,6 +72,7 @@ lib/
 
 ## 4. 后台增量任务（`workmanager`）
 
-- 任务名：`starfolio_periodic_incremental_scan`
-- 约束条件：`NetworkType.unmetered`（仅 Wi-Fi）+ `requiresCharging: true`（仅充电）
-- 行为：在独立 Isolate 中初始化 Drift 数据库与 `MediaScanService`，增量扫描新图落入「待归类」并刷新去重聚类（不自动消耗云端 Token 上传，避免后台意外计费）。
+- 定时本地扫描任务：`starfolio_periodic_incremental_scan`（无充电/Wi-Fi 约束，支持 `15 分钟 / 1 小时 / 6 小时` 三档频率，仅执行本地增量扫描与去重聚类，不调用云端 AI）。
+- 后台自动 AI 整理任务：`starfolio_periodic_auto_classify`（独立三档模式：`off` 取消 / `charging_wifi` 每小时检查且仅充电+Wi-Fi / `realtime` 前台感知 `PhotoManager` 变更与恢复后 2.5s 防抖触发 + 后台每 15 分钟联网兜底，每轮最多 20 张）。
+- 编辑保存原生桥接：`FileOpsHandler.saveEditedImage` 默认在 Android 10+ 走 `MediaStore` `IS_PENDING` 原子写入（免除全盘文件管理权限）；确认覆盖原图时先写临时文件校验再原子替换并刷新 `MediaStore`。
+- 数据库 schema v5：`photos` 新增 `is_favorite` 列（幂等补齐），支撑跨图片与视频的「我的收藏」虚拟相簿（`__favorites__`）。
