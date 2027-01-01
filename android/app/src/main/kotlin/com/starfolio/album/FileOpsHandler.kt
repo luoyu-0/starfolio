@@ -5,15 +5,19 @@ import android.content.ClipData
 import android.content.ComponentName
 import android.content.ContentUris
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.BaseColumns
 import android.provider.MediaStore
 import android.provider.Settings
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -23,8 +27,43 @@ class FileOpsHandler(
     private val activity: Activity,
 ) : MethodChannel.MethodCallHandler {
 
+    companion object {
+        private const val SYSTEM_CHOOSER_ID = "__system_chooser__"
+        private const val MT_PKG_STABLE = "bin.mt.plus"
+        private const val MT_PKG_CANARY = "bin.mt.plus.canary"
+        private const val MIME_DOC_DIRECTORY = "vnd.android.document/directory"
+        private const val MIME_RESOURCE_FOLDER = "resource/folder"
+        private const val MIME_DOC_ROOT = "vnd.android.document/root"
+        private const val ROOT_DOC_URI =
+            "content://com.android.externalstorage.documents/root/primary"
+
+        private val VIDEO_EXTENSIONS = setOf(
+            "mp4",
+            "mov",
+            "mkv",
+            "webm",
+            "avi",
+            "3gp",
+            "3gpp",
+            "m4v",
+            "flv",
+            "wmv",
+            "ts",
+            "mts",
+            "m2ts",
+            "mpeg",
+            "mpg",
+        )
+    }
+
     // 所有物理文件事务严格串行执行，杜绝并发 worker 同名目标文件竞态误删。
     private val ioExecutor = Executors.newSingleThreadExecutor()
+
+    private data class ResolvedFolderUri(
+        val uri: Uri,
+        val isRoot: Boolean,
+        val localFile: File?,
+    )
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
@@ -49,6 +88,29 @@ class FileOpsHandler(
                     }
                 }
             }
+            "renameSingleFile" -> {
+                val photoId = call.argument<String>("photoId") ?: ""
+                val srcPath = call.argument<String>("srcPath") ?: ""
+                val dstFileName = call.argument<String>("dstFileName") ?: ""
+                val requestedDir = call.argument<String>("dstDir")?.trim().orEmpty()
+                val dstDir = requestedDir.ifEmpty { File(srcPath).parent.orEmpty() }
+                val originalMtime = (call.argument<Any>("originalMtime") as? Number)?.toLong()
+                val op = mapOf<String, Any?>(
+                    "photoId" to photoId,
+                    "srcPath" to srcPath,
+                    "dstDir" to dstDir,
+                    "dstFileName" to dstFileName,
+                    "originalMtime" to originalMtime,
+                )
+                ioExecutor.execute {
+                    val outcome = executeSingleMoveOrRename(op)
+                    activity.runOnUiThread {
+                        if (!activity.isFinishing && !activity.isDestroyed) {
+                            result.success(outcome)
+                        }
+                    }
+                }
+            }
             "revertBatchOperations" -> {
                 val ops = call.argument<List<Map<String, Any?>>>("ops") ?: emptyList()
                 ioExecutor.execute {
@@ -60,17 +122,51 @@ class FileOpsHandler(
                     }
                 }
             }
-            "sharePhoto" -> {
+            "sharePhoto", "shareMedia" -> {
                 val mediaStoreId = call.argument<String>("mediaStoreId") ?: ""
-                val mimeType = call.argument<String>("mimeType") ?: "image/*"
-                val title = call.argument<String>("title") ?: "分享图片"
-                result.success(sharePhoto(mediaStoreId, mimeType, title))
+                val mimeType = call.argument<String>("mimeType") ?: ""
+                val title = call.argument<String>("title") ?: ""
+                val isVideo = call.argument<Boolean>("isVideo")
+                result.success(shareMedia(mediaStoreId, mimeType, title, isVideo))
+            }
+            "openVideo" -> {
+                val mediaStoreId = call.argument<String>("mediaStoreId") ?: ""
+                val filePath = call.argument<String>("filePath") ?: ""
+                val mimeType = call.argument<String>("mimeType") ?: "video/*"
+                result.success(openVideo(mediaStoreId, filePath, mimeType))
+            }
+            "queryFolderOpeners" -> {
+                val folderPath = call.argument<String>("folderPath") ?: ""
+                val mediaStoreId = call.argument<String>("mediaStoreId") ?: ""
+                val mimeType = call.argument<String>("mimeType") ?: ""
+                val isVideo = call.argument<Boolean>("isVideo")
+                result.success(queryFolderOpeners(folderPath, mediaStoreId, mimeType, isVideo))
+            }
+            "openFolderWithTarget" -> {
+                val folderPath = call.argument<String>("folderPath") ?: ""
+                val mediaStoreId = call.argument<String>("mediaStoreId") ?: ""
+                val mimeType = call.argument<String>("mimeType") ?: ""
+                val isVideo = call.argument<Boolean>("isVideo")
+                val packageName = call.argument<String>("packageName") ?: ""
+                val activityName = call.argument<String>("activityName") ?: ""
+                val isMtManager = call.argument<Boolean>("isMtManager") ?: false
+                val targetId = call.argument<String>("id") ?: ""
+                result.success(
+                    openFolderWithTarget(
+                        rawPath = folderPath,
+                        mediaStoreId = mediaStoreId,
+                        mimeType = mimeType,
+                        isVideo = isVideo,
+                        packageName = packageName,
+                        activityName = activityName,
+                        isMtManager = isMtManager,
+                        targetId = targetId,
+                    ),
+                )
             }
             "openFolder" -> {
                 val folderPath = call.argument<String>("folderPath") ?: ""
-                val mediaStoreId = call.argument<String>("mediaStoreId") ?: ""
-                val mimeType = call.argument<String>("mimeType") ?: "image/*"
-                result.success(openFolder(folderPath, mediaStoreId, mimeType))
+                result.success(openWithSystemChooser(folderPath))
             }
             else -> result.notImplemented()
         }
@@ -129,9 +225,9 @@ class FileOpsHandler(
                 return errorOutcome(photoId, srcPath, "无法创建目标目录：$dstDirPath")
             }
 
-            // 步骤 1：冲突检测与原子占位，防止并发覆写
             val directTarget = File(dstDir, dstFileName)
-            if (src.canonicalPath == directTarget.canonicalPath) {
+            val sameDir = src.parentFile?.canonicalPath == dstDirCanonical
+            if (sameDir && src.name == dstFileName) {
                 val sameId = queryMediaStoreId(src.absolutePath)
                 return mapOf(
                     "photoId" to photoId,
@@ -143,31 +239,43 @@ class FileOpsHandler(
                     "error" to null,
                 )
             }
+
+            // 兼容 Android FUSE/sdcardfs 大小写不敏感目录的仅大小写重命名。
+            if (sameDir && src.name.equals(dstFileName, ignoreCase = true)) {
+                val tempFile = File(dstDir, ".starfolio_case_${System.nanoTime()}_${src.name}")
+                if (!src.renameTo(tempFile)) {
+                    return errorOutcome(photoId, srcPath, "大小写重命名失败，已保留原文件")
+                }
+                if (!tempFile.renameTo(directTarget)) {
+                    tempFile.renameTo(src)
+                    return errorOutcome(photoId, srcPath, "大小写重命名写入失败，已回滚原文件")
+                }
+                directTarget.setLastModified(originalMtime)
+                val newMediaId = scanAndResolveMediaId(src.absolutePath, directTarget.absolutePath)
+                return mapOf(
+                    "photoId" to photoId,
+                    "ok" to true,
+                    "srcPath" to src.absolutePath,
+                    "dstPath" to directTarget.absolutePath,
+                    "originalMtime" to originalMtime,
+                    "newMediaStoreId" to newMediaId,
+                    "error" to null,
+                )
+            }
+
+            // 步骤 1：冲突检测与原子占位，防止并发覆写
             val dst = reserveUniqueFile(dstDir, dstFileName)
 
-            // 步骤 2：写入占位目标并校验字节数一致后删除源文件
-            val srcLength = src.length()
-            try {
-                src.inputStream().use { input ->
-                    dst.outputStream().use { output -> input.copyTo(output) }
-                }
-            } catch (e: Exception) {
-                if (dst.exists()) dst.delete()
-                return errorOutcome(photoId, srcPath, "复制失败，已保留原文件：${e.message ?: "未知异常"}")
-            }
-            if (!dst.exists() || dst.length() != srcLength) {
-                if (dst.exists()) dst.delete()
-                return errorOutcome(photoId, srcPath, "复制校验失败，已保留原文件")
-            }
-            if (!src.delete()) {
-                dst.delete()
-                return errorOutcome(photoId, srcPath, "源文件删除失败，已回滚目标文件")
+            // 步骤 2：优先同卷 O(1) 原子 rename（大幅优化大视频移动/重命名），失败时回退安全复制+校验+删源
+            val moveError = moveFileSafely(src, dst, isRevert = false)
+            if (moveError != null) {
+                return errorOutcome(photoId, srcPath, moveError)
             }
 
             // 步骤 3：回写原时间戳，避免系统相册时间线错乱
             dst.setLastModified(originalMtime)
 
-            // 步骤 4：刷新新旧路径 MediaStore 并同步解析新 _ID
+            // 步骤 4：刷新新旧路径 MediaStore 并同步解析新 _ID（兼容图片与视频）
             val newMediaId = scanAndResolveMediaId(src.absolutePath, dst.absolutePath)
 
             mapOf(
@@ -206,36 +314,40 @@ class FileOpsHandler(
                 return mapOf("ledgerId" to ledgerId, "ok" to false, "error" to "无法重建原目录")
             }
 
-            val restoredTarget = if (currentFile.canonicalPath == origFile.canonicalPath) {
-                origFile
-            } else {
-                reserveUniqueFile(origDir, origFile.name)
-            }
-
-            if (currentFile.canonicalPath != restoredTarget.canonicalPath) {
-                val len = currentFile.length()
-                try {
-                    currentFile.inputStream().use { input ->
-                        restoredTarget.outputStream().use { output -> input.copyTo(output) }
+            val sameDir = currentFile.parentFile?.canonicalPath == origDir.canonicalPath
+            val restoredTarget = when {
+                sameDir && currentFile.name == origFile.name -> origFile
+                sameDir && currentFile.name.equals(origFile.name, ignoreCase = true) -> {
+                    val tempFile = File(
+                        origDir,
+                        ".starfolio_revert_${System.nanoTime()}_${currentFile.name}",
+                    )
+                    if (!currentFile.renameTo(tempFile)) {
+                        return mapOf("ledgerId" to ledgerId, "ok" to false, "error" to "撤销重命名失败")
                     }
-                } catch (e: Exception) {
-                    if (restoredTarget.exists()) restoredTarget.delete()
-                    return mapOf("ledgerId" to ledgerId, "ok" to false, "error" to "撤销复制失败：${e.message ?: "未知异常"}")
+                    if (!tempFile.renameTo(origFile)) {
+                        tempFile.renameTo(currentFile)
+                        return mapOf("ledgerId" to ledgerId, "ok" to false, "error" to "撤销重命名回写失败")
+                    }
+                    origFile
                 }
-                if (!restoredTarget.exists() || restoredTarget.length() != len) {
-                    if (restoredTarget.exists()) restoredTarget.delete()
-                    return mapOf("ledgerId" to ledgerId, "ok" to false, "error" to "撤销复制校验失败")
-                }
-                if (!currentFile.delete()) {
-                    restoredTarget.delete()
-                    return mapOf("ledgerId" to ledgerId, "ok" to false, "error" to "删除当前副本失败，已中止撤销")
+                else -> {
+                    val target = reserveUniqueFile(origDir, origFile.name)
+                    val revertError = moveFileSafely(currentFile, target, isRevert = true)
+                    if (revertError != null) {
+                        return mapOf("ledgerId" to ledgerId, "ok" to false, "error" to revertError)
+                    }
+                    target
                 }
             }
 
             if (originalMtime > 0L) {
                 restoredTarget.setLastModified(originalMtime)
             }
-            val newMediaId = scanAndResolveMediaId(currentFile.absolutePath, restoredTarget.absolutePath)
+            val newMediaId = scanAndResolveMediaId(
+                currentFile.absolutePath,
+                restoredTarget.absolutePath,
+            )
 
             mapOf(
                 "ledgerId" to ledgerId,
@@ -247,6 +359,57 @@ class FileOpsHandler(
         } catch (e: Exception) {
             mapOf("ledgerId" to ledgerId, "ok" to false, "error" to (e.message ?: "撤销失败"))
         }
+    }
+
+    /**
+     * 在已通过 [reserveUniqueFile] 占位的目标路径执行安全移动：
+     * 1. 优先尝试同文件系统 O(1) `renameTo`（避免大视频整文件复制占用磁盘与耗时）；
+     * 2. 若底层 FUSE 拒绝覆盖空占位文件，先释放 0 字节占位再试一次 `renameTo`；
+     * 3. 仍失败时回退流式复制 + 字节数校验 + 删除源文件，任何异常均回滚目标文件。
+     */
+    private fun moveFileSafely(src: File, dst: File, isRevert: Boolean): String? {
+        val srcLength = src.length()
+        val fastMoved = try {
+            var ok = src.renameTo(dst) && dst.exists() && dst.length() == srcLength && !src.exists()
+            if (!ok && dst.exists() && dst.length() == 0L && src.exists()) {
+                dst.delete()
+                if (!dst.exists()) {
+                    ok = src.renameTo(dst) &&
+                        dst.exists() &&
+                        dst.length() == srcLength &&
+                        !src.exists()
+                }
+            }
+            ok
+        } catch (_: Exception) {
+            false
+        }
+        if (fastMoved) return null
+
+        if (!src.exists()) {
+            return if (isRevert) "撤销移动异常，源文件状态不一致" else "移动异常，源文件状态不一致"
+        }
+        try {
+            src.inputStream().use { input ->
+                dst.outputStream().use { output -> input.copyTo(output) }
+            }
+        } catch (e: Exception) {
+            if (dst.exists()) dst.delete()
+            return if (isRevert) {
+                "撤销复制失败：${e.message ?: "未知异常"}"
+            } else {
+                "复制失败，已保留原文件：${e.message ?: "未知异常"}"
+            }
+        }
+        if (!dst.exists() || dst.length() != srcLength) {
+            if (dst.exists()) dst.delete()
+            return if (isRevert) "撤销复制校验失败" else "复制校验失败，已保留原文件"
+        }
+        if (!src.delete()) {
+            dst.delete()
+            return if (isRevert) "删除当前副本失败，已中止撤销" else "源文件删除失败，已回滚目标文件"
+        }
+        return null
     }
 
     private fun reserveUniqueFile(dir: File, fileName: String): File {
@@ -264,7 +427,11 @@ class FileOpsHandler(
         return fallback
     }
 
-    private fun scanAndResolveMediaId(oldPath: String, newPath: String): String? {
+    private fun scanAndResolveMediaId(
+        oldPath: String,
+        newPath: String,
+        mimeType: String? = null,
+    ): String? {
         val latch = CountDownLatch(1)
         val resolved = AtomicReference<String?>(null)
         MediaScannerConnection.scanFile(
@@ -272,11 +439,16 @@ class FileOpsHandler(
             arrayOf(oldPath, newPath),
             null,
         ) { path, uri ->
-            if (path == newPath && uri != null) {
-                try {
-                    resolved.set(ContentUris.parseId(uri).toString())
-                } catch (_: Exception) {
-                    // 回退到按路径查询
+            if (path == newPath) {
+                if (uri != null) {
+                    try {
+                        val id = ContentUris.parseId(uri)
+                        if (id > 0L) {
+                            resolved.set(id.toString())
+                        }
+                    } catch (_: Exception) {
+                        // 回退到按路径查询 MediaStore 表
+                    }
                 }
                 latch.countDown()
             }
@@ -286,42 +458,109 @@ class FileOpsHandler(
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }
-        return resolved.get() ?: queryMediaStoreId(newPath)
+        return resolved.get() ?: queryMediaStoreId(newPath, mimeType)
     }
 
-    private fun queryMediaStoreId(filePath: String): String? {
-        return try {
-            val projection = arrayOf(MediaStore.Images.Media._ID)
-            val selection = "${MediaStore.Images.Media.DATA} = ?"
-            activity.applicationContext.contentResolver.query(
+    private fun queryMediaStoreId(filePath: String, mimeType: String? = null): String? {
+        if (filePath.isBlank()) return null
+        val preferVideo = isVideoMedia(isVideo = null, mimeType = mimeType, filePath = filePath)
+        val tables = if (preferVideo) {
+            listOf(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                MediaStore.Files.getContentUri("external"),
+            )
+        } else {
+            listOf(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                MediaStore.Files.getContentUri("external"),
+            )
+        }
+        for (tableUri in tables) {
+            val id = queryMediaStoreIdInTable(tableUri, filePath)
+            if (id != null) return id
+        }
+        return null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun queryMediaStoreIdInTable(tableUri: Uri, filePath: String): String? {
+        return try {
+            val projection = arrayOf(BaseColumns._ID)
+            val selection = "${MediaStore.MediaColumns.DATA} = ?"
+            activity.applicationContext.contentResolver.query(
+                tableUri,
                 projection,
                 selection,
                 arrayOf(filePath),
                 null,
             )?.use { cursor ->
-                if (cursor.moveToFirst()) cursor.getLong(0).toString() else null
+                if (cursor.moveToFirst()) {
+                    val id = cursor.getLong(0)
+                    if (id > 0L) id.toString() else null
+                } else {
+                    null
+                }
             }
         } catch (_: Exception) {
             null
         }
     }
 
-    private fun sharePhoto(mediaStoreId: String, mimeType: String, title: String): Boolean {
-        val numericId = mediaStoreId.trim().toLongOrNull() ?: return false
+    private fun isVideoMedia(
+        isVideo: Boolean?,
+        mimeType: String?,
+        filePath: String? = null,
+    ): Boolean {
+        if (isVideo == true) return true
+        val normalizedMime = mimeType?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        if (normalizedMime.startsWith("video/")) return true
+        if (isVideo == false && normalizedMime.startsWith("image/")) return false
+        if (!filePath.isNullOrBlank()) {
+            val ext = File(filePath).extension.lowercase(Locale.ROOT)
+            if (ext in VIDEO_EXTENSIONS) return true
+        }
+        return false
+    }
+
+    private fun resolveSafeMime(mimeType: String?, video: Boolean): String {
+        val trimmed = mimeType?.trim().orEmpty()
+        return if (video) {
+            if (trimmed.startsWith("video/", ignoreCase = true)) trimmed else "video/*"
+        } else {
+            if (trimmed.startsWith("image/", ignoreCase = true)) trimmed else "image/*"
+        }
+    }
+
+    private fun mediaBaseUri(video: Boolean): Uri {
+        return if (video) {
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        } else {
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        }
+    }
+
+    private fun shareMedia(
+        mediaStoreId: String,
+        mimeType: String,
+        title: String,
+        isVideo: Boolean?,
+    ): Boolean {
+        val numericId = mediaStoreId.trim().toLongOrNull()?.takeIf { it > 0L } ?: return false
         return try {
-            val contentUri = ContentUris.withAppendedId(
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                numericId,
-            )
-            val safeMime = mimeType.trim().takeIf { it.startsWith("image/") } ?: "image/*"
+            val video = isVideoMedia(isVideo = isVideo, mimeType = mimeType)
+            val contentUri = ContentUris.withAppendedId(mediaBaseUri(video), numericId)
+            val safeMime = resolveSafeMime(mimeType, video)
+            val clipLabel = if (video) "video" else "photo"
+            val chooserTitle = title.trim().ifBlank { if (video) "分享视频" else "分享图片" }
             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                 type = safeMime
                 putExtra(Intent.EXTRA_STREAM, contentUri)
-                clipData = ClipData.newRawUri("photo", contentUri)
+                clipData = ClipData.newRawUri(clipLabel, contentUri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            val chooser = Intent.createChooser(sendIntent, title.ifBlank { "分享图片" }).apply {
+            val chooser = Intent.createChooser(sendIntent, chooserTitle).apply {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             activity.startActivity(chooser)
@@ -331,48 +570,453 @@ class FileOpsHandler(
         }
     }
 
-    private fun openFolder(
-        rawPath: String,
-        mediaStoreId: String = "",
-        mimeType: String = "image/*",
+    private fun openVideo(
+        mediaStoreId: String,
+        filePath: String,
+        mimeType: String,
     ): Boolean {
-        // 优先尝试 MT 管理器「定位所在位置」能力（传入单张媒体 URI 直接高亮定位到文件所在目录）。
-        val numericId = mediaStoreId.trim().toLongOrNull()
-        if (numericId != null && numericId > 0) {
-            val mediaUri = ContentUris.withAppendedId(
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                numericId,
+        val resolvedId = mediaStoreId.trim().toLongOrNull()?.takeIf { it > 0L }
+            ?: queryMediaStoreId(filePath.trim(), mimeType.ifBlank { "video/*" })
+                ?.toLongOrNull()
+                ?.takeIf { it > 0L }
+            ?: return false
+
+        val contentUri = ContentUris.withAppendedId(
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+            resolvedId,
+        )
+        val primaryMime = resolveSafeMime(mimeType, video = true)
+        val mimeCandidates = if (primaryMime == "video/*") {
+            listOf("video/*")
+        } else {
+            listOf(primaryMime, "video/*")
+        }
+
+        for (candidateMime in mimeCandidates) {
+            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(contentUri, candidateMime)
+                clipData = ClipData.newRawUri("video", contentUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            if (resolveActivityCompat(viewIntent) == null) continue
+            try {
+                val chooser = Intent.createChooser(viewIntent, "选择视频播放器").apply {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                activity.startActivity(chooser)
+                return true
+            } catch (_: Exception) {
+                try {
+                    activity.startActivity(viewIntent)
+                    return true
+                } catch (_: Exception) {
+                    // 继续尝试下一个 MIME
+                }
+            }
+        }
+        return false
+    }
+
+    private fun queryFolderOpeners(
+        rawPath: String,
+        mediaStoreId: String,
+        mimeType: String,
+        isVideo: Boolean?,
+    ): List<Map<String, Any?>> {
+        val results = mutableListOf<Map<String, Any?>>()
+        val seenKeys = mutableSetOf<String>()
+        val pm = activity.packageManager
+        val resolvedFolder = resolveFolderUri(rawPath)
+        val video = isVideoMedia(isVideo = isVideo, mimeType = mimeType, filePath = rawPath)
+        val safeMime = resolveSafeMime(mimeType, video)
+        val probeId = mediaStoreId.trim().toLongOrNull()?.takeIf { it > 0L } ?: 1L
+        val probeMediaUri = ContentUris.withAppendedId(mediaBaseUri(video), probeId)
+
+        // 1. 若已安装 MT 管理器（正式版 / Canary），作为官方内置定位补丁项前置展示。
+        val mtSpecs = listOf(
+            MT_PKG_STABLE to "MT 管理器（定位文件）",
+            MT_PKG_CANARY to "MT 管理器 Canary（定位文件）",
+        )
+        for ((pkg, label) in mtSpecs) {
+            val activityName = "$pkg.OpenFileActivity"
+            val probeIntent = Intent(Intent.ACTION_VIEW).apply {
+                component = ComponentName(pkg, activityName)
+                setDataAndType(probeMediaUri, safeMime)
+            }
+            val resolved = try {
+                resolveActivityCompat(probeIntent)
+            } catch (_: Exception) {
+                null
+            }
+            if (resolved != null) {
+                seenKeys.add("$pkg/$activityName")
+                results.add(
+                    mapOf(
+                        "id" to "mt:$pkg",
+                        "label" to label,
+                        "packageName" to pkg,
+                        "activityName" to activityName,
+                        "isMtManager" to true,
+                        "subtitle" to "官方适配 · 直达高亮定位",
+                    ),
+                )
+            }
+        }
+
+        // 2. 查询系统内支持目录浏览的文件管理器（按 packageName + activityName 去重）。
+        val queryDocUri = if (resolvedFolder.isRoot) {
+            Uri.parse("content://com.android.externalstorage.documents/document/primary%3A")
+        } else {
+            resolvedFolder.uri
+        }
+        val dirIntents = listOf(
+            Intent(Intent.ACTION_VIEW).setDataAndType(queryDocUri, MIME_DOC_DIRECTORY),
+            Intent(Intent.ACTION_VIEW).setDataAndType(queryDocUri, MIME_RESOURCE_FOLDER),
+        )
+        for (intent in dirIntents) {
+            val matches = try {
+                queryIntentActivitiesCompat(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            for (info in matches) {
+                val actInfo = info.activityInfo ?: continue
+                if (!actInfo.exported) continue
+                val pkg = actInfo.packageName.orEmpty()
+                val act = actInfo.name.orEmpty()
+                if (pkg.isBlank() || act.isBlank()) continue
+                if (pkg == activity.packageName) continue
+                if (pkg == "android" ||
+                    act.endsWith("ResolverActivity") ||
+                    act.endsWith("ChooserActivity")
+                ) {
+                    continue
+                }
+                val dedupKey = "$pkg/$act"
+                if (!seenKeys.add(dedupKey)) continue
+
+                val appLabel = try {
+                    actInfo.applicationInfo.loadLabel(pm).toString().trim()
+                } catch (_: Exception) {
+                    ""
+                }
+                val actLabel = try {
+                    info.loadLabel(pm).toString().trim()
+                } catch (_: Exception) {
+                    ""
+                }
+                val displayLabel = actLabel.ifBlank { appLabel }.ifBlank { pkg }
+                val subtitle = if (appLabel.isNotBlank() && appLabel != displayLabel) {
+                    "$appLabel · 打开文件夹"
+                } else {
+                    "打开所在文件夹"
+                }
+
+                results.add(
+                    mapOf(
+                        "id" to dedupKey,
+                        "label" to displayLabel,
+                        "packageName" to pkg,
+                        "activityName" to act,
+                        "isMtManager" to false,
+                        "subtitle" to subtitle,
+                    ),
+                )
+            }
+        }
+
+        // 3. 始终在末尾保留系统默认选择器兜底项。
+        results.add(
+            mapOf(
+                "id" to SYSTEM_CHOOSER_ID,
+                "label" to "系统默认文件选择器",
+                "packageName" to "",
+                "activityName" to "",
+                "isMtManager" to false,
+                "subtitle" to "由系统弹出可用文件管理器",
+            ),
+        )
+        return results
+    }
+
+    private fun openFolderWithTarget(
+        rawPath: String,
+        mediaStoreId: String,
+        mimeType: String,
+        isVideo: Boolean?,
+        packageName: String,
+        activityName: String,
+        isMtManager: Boolean,
+        targetId: String = "",
+    ): Boolean {
+        val cleanId = targetId.trim()
+        val cleanPkg = packageName.trim()
+        val cleanAct = activityName.trim()
+
+        if (cleanId == SYSTEM_CHOOSER_ID || (!isMtManager && cleanPkg.isBlank())) {
+            return openWithSystemChooser(rawPath)
+        }
+
+        if (isMtManager) {
+            return openWithMtManager(
+                rawPath = rawPath,
+                mediaStoreId = mediaStoreId,
+                mimeType = mimeType,
+                isVideo = isVideo,
+                packageName = cleanPkg.ifBlank { MT_PKG_STABLE },
+                activityName = cleanAct,
             )
-            val safeMime = mimeType.trim().takeIf { it.startsWith("image/") } ?: "image/*"
-            for (pkg in listOf("bin.mt.plus", "bin.mt.plus.canary")) {
-                val mtIntent = Intent(Intent.ACTION_VIEW).apply {
-                    component = ComponentName(pkg, "$pkg.OpenFileActivity")
-                    setDataAndType(mediaUri, safeMime)
-                    addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                    )
+        }
+
+        val resolvedFolder = resolveFolderUri(rawPath)
+        val preferredMimes = resolvePreferredDirectoryMimes(
+            docUri = resolvedFolder.uri,
+            isRoot = resolvedFolder.isRoot,
+            packageName = cleanPkg,
+            activityName = cleanAct,
+        )
+
+        // 严禁对非本应用持有的 externalstorage.documents URI 附加 FLAG_GRANT_READ_URI_PERMISSION，
+        // 否则 Android 11+ 会抛出 SecurityException 导致跳转失败。
+        for (mime in preferredMimes) {
+            if (cleanAct.isNotBlank()) {
+                val explicitIntent = Intent(Intent.ACTION_VIEW).apply {
+                    component = ComponentName(cleanPkg, cleanAct)
+                    setDataAndType(resolvedFolder.uri, mime)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 try {
-                    if (mtIntent.resolveActivity(activity.packageManager) != null) {
-                        activity.startActivity(mtIntent)
-                        return true
-                    }
+                    activity.startActivity(explicitIntent)
+                    return true
                 } catch (_: Exception) {
-                    // 未安装或系统拦截时无缝回退至标准目录 Intent
+                    // 回退到按包名匹配
+                }
+            }
+            val pkgIntent = Intent(Intent.ACTION_VIEW).apply {
+                setPackage(cleanPkg)
+                setDataAndType(resolvedFolder.uri, mime)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                if (resolveActivityCompat(pkgIntent) != null) {
+                    activity.startActivity(pkgIntent)
+                    return true
+                }
+            } catch (_: Exception) {
+                // 尝试下一个 MIME
+            }
+        }
+        return false
+    }
+
+    private fun openWithMtManager(
+        rawPath: String,
+        mediaStoreId: String,
+        mimeType: String,
+        isVideo: Boolean?,
+        packageName: String,
+        activityName: String,
+    ): Boolean {
+        val targetAct = activityName.ifBlank { "$packageName.OpenFileActivity" }
+        var effectiveVideo = isVideoMedia(isVideo = isVideo, mimeType = mimeType, filePath = rawPath)
+        var numericId = mediaStoreId.trim().toLongOrNull()?.takeIf { it > 0L }
+
+        if (numericId == null && rawPath.isNotBlank()) {
+            val resolvedFolder = resolveFolderUri(rawPath)
+            val localFile = resolvedFolder.localFile
+            if (localFile != null && localFile.exists()) {
+                val candidateFile = if (localFile.isFile) {
+                    localFile
+                } else {
+                    localFile.listFiles()?.firstOrNull { it.isFile }
+                }
+                if (candidateFile != null) {
+                    effectiveVideo = isVideoMedia(
+                        isVideo = isVideo,
+                        mimeType = mimeType,
+                        filePath = candidateFile.absolutePath,
+                    )
+                    numericId = queryMediaStoreId(candidateFile.absolutePath, mimeType)
+                        ?.toLongOrNull()
+                        ?.takeIf { it > 0L }
                 }
             }
         }
 
+        if (numericId != null && numericId > 0L) {
+            val mediaUri = ContentUris.withAppendedId(mediaBaseUri(effectiveVideo), numericId)
+            val safeMime = resolveSafeMime(mimeType, effectiveVideo)
+            val mtIntent = Intent(Intent.ACTION_VIEW).apply {
+                component = ComponentName(packageName, targetAct)
+                setDataAndType(mediaUri, safeMime)
+                clipData = ClipData.newRawUri(if (effectiveVideo) "video" else "photo", mediaUri)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            try {
+                if (resolveActivityCompat(mtIntent) != null) {
+                    activity.startActivity(mtIntent)
+                    return true
+                }
+            } catch (_: Exception) {
+                // 继续回退
+            }
+        }
+
+        // 若当前目录无具体媒体 ID，回退到不带 GRANT_READ_URI_PERMISSION 的目录 Intent 或直接启动应用。
+        val resolvedFolder = resolveFolderUri(rawPath)
+        for (mime in listOf(MIME_DOC_DIRECTORY, MIME_RESOURCE_FOLDER)) {
+            val fallback = Intent(Intent.ACTION_VIEW).apply {
+                setPackage(packageName)
+                setDataAndType(resolvedFolder.uri, mime)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                if (resolveActivityCompat(fallback) != null) {
+                    activity.startActivity(fallback)
+                    return true
+                }
+            } catch (_: Exception) {
+                // 尝试下一个
+            }
+        }
+        return try {
+            val launchIntent = activity.packageManager.getLaunchIntentForPackage(packageName)
+                ?: return false
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            activity.startActivity(launchIntent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun openWithSystemChooser(rawPath: String): Boolean {
+        val resolvedFolder = resolveFolderUri(rawPath)
+        val rootUri = Uri.parse(ROOT_DOC_URI)
+
+        // 严禁对非本应用持有的 externalstorage.documents URI 附加 FLAG_GRANT_READ_URI_PERMISSION，
+        // 否则 Android 11+ 会抛出 SecurityException 导致跳转失败。
+        val primaryCandidates = if (resolvedFolder.isRoot) {
+            listOf(
+                Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(rootUri, MIME_DOC_ROOT)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                },
+                Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(rootUri, MIME_DOC_DIRECTORY)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                },
+                Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(rootUri, MIME_RESOURCE_FOLDER)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                },
+            )
+        } else {
+            listOf(
+                Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(resolvedFolder.uri, MIME_DOC_DIRECTORY)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                },
+                Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(resolvedFolder.uri, MIME_RESOURCE_FOLDER)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                },
+            )
+        }
+
+        val resolvingIntents = primaryCandidates.filter {
+            try {
+                resolveActivityCompat(it) != null
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        if (resolvingIntents.isNotEmpty()) {
+            val primary = resolvingIntents.first()
+            try {
+                val chooser = Intent.createChooser(primary, "选择文件管理器")
+                if (resolvingIntents.size > 1) {
+                    chooser.putExtra(
+                        Intent.EXTRA_ALTERNATE_INTENTS,
+                        resolvingIntents.drop(1).toTypedArray(),
+                    )
+                }
+                activity.startActivity(chooser)
+                return true
+            } catch (_: Exception) {
+                for (intent in resolvingIntents) {
+                    try {
+                        activity.startActivity(intent)
+                        return true
+                    } catch (_: Exception) {
+                        // 尝试下一个兼容 Intent
+                    }
+                }
+            }
+        }
+
+        // 兜底尝试打开内部存储根目录
+        val rootFallback = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(rootUri, MIME_DOC_ROOT)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            if (resolveActivityCompat(rootFallback) != null) {
+                activity.startActivity(Intent.createChooser(rootFallback, "选择文件管理器"))
+                true
+            } else {
+                false
+            }
+        } catch (_: Exception) {
+            try {
+                activity.startActivity(rootFallback)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    private fun resolvePreferredDirectoryMimes(
+        docUri: Uri,
+        isRoot: Boolean,
+        packageName: String,
+        activityName: String,
+    ): List<String> {
+        if (isRoot) {
+            return listOf(MIME_DOC_ROOT, MIME_DOC_DIRECTORY, MIME_RESOURCE_FOLDER)
+        }
+        val handlesDocDir = try {
+            val probe = Intent(Intent.ACTION_VIEW).apply {
+                setPackage(packageName)
+                setDataAndType(docUri, MIME_DOC_DIRECTORY)
+            }
+            queryIntentActivitiesCompat(probe, PackageManager.MATCH_DEFAULT_ONLY).any { info ->
+                activityName.isBlank() || info.activityInfo?.name == activityName
+            }
+        } catch (_: Exception) {
+            false
+        }
+        return if (handlesDocDir) {
+            listOf(MIME_DOC_DIRECTORY, MIME_RESOURCE_FOLDER)
+        } else {
+            listOf(MIME_RESOURCE_FOLDER, MIME_DOC_DIRECTORY)
+        }
+    }
+
+    private fun resolveFolderUri(rawPath: String): ResolvedFolderUri {
         val root = Environment.getExternalStorageDirectory().absolutePath.trimEnd('/')
         var cleaned = rawPath.trim().replace('\\', '/')
         if (cleaned.startsWith(root)) {
             cleaned = cleaned.removePrefix(root)
         }
         cleaned = cleaned.removePrefix("/storage/emulated/0").trim('/')
+        var localFile: File? = null
         if (cleaned.isNotEmpty()) {
             var target = File(root, cleaned)
             if (!target.exists() && !cleaned.contains('/')) {
-                val prefixes = listOf("Pictures", "DCIM", "Download", "Documents")
+                val prefixes = listOf("Pictures", "DCIM", "Movies", "Download", "Documents")
                 for (prefix in prefixes) {
                     val candidate = File(root, "$prefix/$cleaned")
                     if (candidate.exists()) {
@@ -382,49 +1026,45 @@ class FileOpsHandler(
                     }
                 }
             }
+            localFile = target
             if (target.exists() && target.isFile) {
                 cleaned = target.parentFile?.absolutePath
                     ?.removePrefix(root)
                     ?.trim('/') ?: ""
             }
         }
-        val docUri = Uri.parse(
-            if (cleaned.isNotEmpty()) {
+        val isRoot = cleaned.isEmpty()
+        val uri = Uri.parse(
+            if (!isRoot) {
                 "content://com.android.externalstorage.documents/document/primary%3A${Uri.encode(cleaned)}"
             } else {
-                "content://com.android.externalstorage.documents/root/primary"
-            }
-        )
-        // 严禁对非本应用持有的 externalstorage.documents URI 附加 FLAG_GRANT_READ_URI_PERMISSION，
-        // 否则 Android 11+ 会抛出 SecurityException 导致跳转失败。
-        val candidates = listOf(
-            Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(docUri, "vnd.android.document/directory")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            },
-            Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(docUri, "resource/folder")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            },
-            Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(
-                    Uri.parse("content://com.android.externalstorage.documents/root/primary"),
-                    "vnd.android.document/root",
-                )
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                ROOT_DOC_URI
             },
         )
-        for (intent in candidates) {
-            try {
-                if (intent.resolveActivity(activity.packageManager) != null) {
-                    activity.startActivity(intent)
-                    return true
-                }
-            } catch (_: Exception) {
-                // 尝试下一个兼容 Intent
-            }
+        return ResolvedFolderUri(uri = uri, isRoot = isRoot, localFile = localFile)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun queryIntentActivitiesCompat(
+        intent: Intent,
+        flags: Int = PackageManager.MATCH_DEFAULT_ONLY,
+    ): List<ResolveInfo> {
+        val pm = activity.packageManager
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(flags.toLong()))
+        } else {
+            pm.queryIntentActivities(intent, flags)
         }
-        return false
+    }
+
+    @Suppress("DEPRECATION")
+    private fun resolveActivityCompat(intent: Intent, flags: Int = 0): ResolveInfo? {
+        val pm = activity.packageManager
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.resolveActivity(intent, PackageManager.ResolveInfoFlags.of(flags.toLong()))
+        } else {
+            pm.resolveActivity(intent, flags)
+        }
     }
 
     private fun errorOutcome(photoId: String, srcPath: String, message: String): Map<String, Any?> {
