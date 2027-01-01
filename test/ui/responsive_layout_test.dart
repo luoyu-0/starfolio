@@ -1046,4 +1046,119 @@ void main() {
     expect(find.text('全局重算'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  const headerViewports = <(String, Size, double)>[
+    ('phone_portrait_360dp', Size(360, 780), 3.0),
+    ('tablet_portrait', Size(1600 / 2.0, 2560 / 2.0), 2.0),
+    ('tablet_landscape_16_10', Size(2560 / 2.0, 1600 / 2.0), 2.0),
+    ('tablet_landscape_4_3', Size(2048 / 2.0, 1536 / 2.0), 2.0),
+  ];
+
+  for (final (label, logicalSize, dpr) in headerViewports) {
+    testWidgets(
+        'AlbumsPage header renders 扫描 and AI整理 without overflow on $label',
+        (tester) async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+
+      tester.view.devicePixelRatio = dpr;
+      tester.view.physicalSize = Size(
+        logicalSize.width * dpr,
+        logicalSize.height * dpr,
+      );
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [appDatabaseProvider.overrideWithValue(db)],
+          child: const StarfolioApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('星匣相册'), findsOneWidget);
+      expect(find.text('扫描'), findsOneWidget);
+      expect(find.text('AI整理'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('PhotoDetailPage renders exclusion and privacy reasons in details sheet',
+      (tester) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    final nowMs = DateTime(2027, 1, 1).millisecondsSinceEpoch;
+    await db.upsertPhoto(
+      PhotosCompanion.insert(
+        id: 'p_excluded_reason',
+        mediaStoreId: 'ms_excluded_reason',
+        displayName: 'game_tex.png',
+        relativePath: const Value('GameData/textures'),
+        status: const Value(PhotoStatus.excluded),
+        privacyHitReason: const Value('非标准照片目录（GameData/textures）'),
+        dateModified: nowMs,
+        updatedAt: nowMs,
+      ),
+    );
+    await db.upsertPhoto(
+      PhotosCompanion.insert(
+        id: 'p_excluded_fallback',
+        mediaStoreId: 'ms_excluded_fallback',
+        displayName: 'hidden.jpg',
+        status: const Value(PhotoStatus.excluded),
+        dateModified: nowMs,
+        updatedAt: nowMs,
+      ),
+    );
+
+    tester.view.devicePixelRatio = 3.0;
+    tester.view.physicalSize = const Size(1080, 2340);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const PhotoDetailPage(photoId: 'p_excluded_reason'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('详情'));
+    await tester.pumpAndSettle();
+    expect(find.text('隐私/排除原因'), findsOneWidget);
+    expect(find.text('非标准照片目录（GameData/textures）'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // 关闭详情抽屉后再验证无具体原因文案时的兜底提示
+    Navigator.of(tester.element(find.text('隐私/排除原因'))).pop();
+    await tester.pumpAndSettle();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        key: const ValueKey('excluded_fallback_scope'),
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          key: const ValueKey('excluded_fallback_app'),
+          theme: AppTheme.dark(),
+          home: const PhotoDetailPage(
+            key: ValueKey('excluded_fallback'),
+            photoId: 'p_excluded_fallback',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('详情'));
+    await tester.pumpAndSettle();
+    expect(find.text('隐私/排除原因'), findsOneWidget);
+    expect(find.text('命中系统路径或排除相册规则'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }
