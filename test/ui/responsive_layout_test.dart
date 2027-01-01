@@ -812,4 +812,238 @@ void main() {
     expect(find.textContaining('选图 AI 提取使用复判模型'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  for (final (label, logicalSize, dpr) in viewports) {
+    testWidgets(
+        'home 3-col albums, Trash/Videos cards, and soft keyboard render cleanly on $label',
+        (tester) async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+
+      final now = DateTime(2027, 1, 1);
+      final nowMs = now.millisecondsSinceEpoch;
+      for (var i = 1; i <= 4; i++) {
+        await db.upsertCategory(
+          CategoryRuleModel(
+            id: 'custom_$i',
+            name: '自定相簿名称很长测试_$i',
+            description: '测试分类描述 $i',
+            priority: i,
+            colorValue: AppDefaults.categoryPalette[i % 5],
+            enabled: true,
+            sortOrder: i,
+            updatedAt: now,
+          ),
+        );
+      }
+      await db.upsertScannedPhotoAsUncategorized(
+        photoId: 'p_trashed',
+        photoCompanion: PhotosCompanion.insert(
+          id: 'p_trashed',
+          mediaStoreId: 'ms_trashed',
+          displayName: 'trashed.jpg',
+          dateModified: nowMs,
+          updatedAt: nowMs,
+        ),
+      );
+      await db.movePhotosToTrash(['p_trashed']);
+      await db.upsertScannedVideo(
+        photoId: 'v_clip',
+        photoCompanion: PhotosCompanion.insert(
+          id: 'v_clip',
+          mediaStoreId: 'ms_clip',
+          displayName: 'clip.mp4',
+          mimeType: const Value('video/mp4'),
+          mediaType: const Value(MediaTypes.video),
+          durationMs: const Value(85000),
+          status: const Value(PhotoStatus.video),
+          dateTaken: Value(nowMs),
+          dateModified: nowMs,
+          updatedAt: nowMs,
+        ),
+      );
+
+      tester.view.devicePixelRatio = dpr;
+      tester.view.physicalSize = Size(
+        logicalSize.width * dpr,
+        logicalSize.height * dpr,
+      );
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [appDatabaseProvider.overrideWithValue(db)],
+          child: const StarfolioApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 校验「我的分类」列数：手机竖屏 3 列，宽屏平滑扩展
+      final expectedCustomCols = logicalSize.width >= 900
+          ? 5
+          : logicalSize.width >= 600
+              ? 4
+              : 3;
+      final customGrid = tester.widget<GridView>(find.byType(GridView).first);
+      final delegate =
+          customGrid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount;
+      expect(delegate.crossAxisCount, expectedCustomCols);
+
+      // 滚到「其他相簿」区域核验回收站与视频卡片存在，旧提示文案已移除
+      final verticalScrollable = find
+          .descendant(
+            of: find.byType(CustomScrollView).first,
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        find.text(SystemCategories.videosName),
+        240,
+        scrollable: verticalScrollable,
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text(SystemCategories.excludedName), findsOneWidget);
+      expect(find.text(SystemCategories.trashName), findsOneWidget);
+      expect(find.text(SystemCategories.allPhotosName), findsOneWidget);
+      expect(find.text(SystemCategories.videosName), findsOneWidget);
+      expect(find.textContaining('扫描新图默认入「待归类」'), findsNothing);
+
+      // 模拟软键盘弹起确认零溢界/零异常
+      tester.view.viewInsets = const FakeViewPadding(bottom: 560);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'CategoryPhotosPage renders Trash and Videos views cleanly on $label',
+        (tester) async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+
+      final nowMs = DateTime(2027, 1, 1).millisecondsSinceEpoch;
+      await db.upsertScannedPhotoAsUncategorized(
+        photoId: 'p_trash_1',
+        photoCompanion: PhotosCompanion.insert(
+          id: 'p_trash_1',
+          mediaStoreId: 'ms_trash_1',
+          displayName: 'old.gif',
+          mimeType: const Value('image/gif'),
+          dateTaken: Value(nowMs),
+          dateModified: nowMs,
+          updatedAt: nowMs,
+        ),
+      );
+      await db.movePhotosToTrash(['p_trash_1']);
+
+      await db.upsertScannedVideo(
+        photoId: 'v_demo_1',
+        photoCompanion: PhotosCompanion.insert(
+          id: 'v_demo_1',
+          mediaStoreId: 'ms_v_demo_1',
+          displayName: 'trip.mp4',
+          mimeType: const Value('video/mp4'),
+          mediaType: const Value(MediaTypes.video),
+          durationMs: const Value(85000),
+          status: const Value(PhotoStatus.video),
+          dateTaken: Value(nowMs),
+          dateModified: nowMs,
+          updatedAt: nowMs,
+        ),
+      );
+
+      tester.view.devicePixelRatio = dpr;
+      tester.view.physicalSize = Size(
+        logicalSize.width * dpr,
+        logicalSize.height * dpr,
+      );
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      // 1) 回收站视图
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [appDatabaseProvider.overrideWithValue(db)],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const CategoryPhotosPage(
+              categoryId: SystemCategories.trash,
+              categoryName: SystemCategories.trashName,
+              categoryColor: Color(SystemCategories.trashColor),
+              isSystem: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(SystemCategories.trashName), findsOneWidget);
+      expect(find.text('清空回收站'), findsOneWidget);
+      expect(find.text('GIF'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // 2) 虚拟视频视图
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [appDatabaseProvider.overrideWithValue(db)],
+          child: MaterialApp(
+            theme: AppTheme.dark(),
+            home: const CategoryPhotosPage(
+              key: ValueKey('videos_view'),
+              categoryId: SystemCategories.videos,
+              categoryName: SystemCategories.videosName,
+              categoryColor: Color(SystemCategories.videosColor),
+              isSystem: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(SystemCategories.videosName), findsOneWidget);
+      expect(find.text('01:25'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets(
+      'RuleEditorPage omits enabled switch and DuplicatesPage shows global recalculation',
+      (tester) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    tester.view.devicePixelRatio = 2.0;
+    tester.view.physicalSize = const Size(2048, 1536);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 600);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetViewInsets);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const RuleEditorPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('启用此分类'), findsNothing);
+    expect(find.byType(SwitchListTile), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const DuplicatesPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('全局重算'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }
