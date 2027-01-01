@@ -44,10 +44,16 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
   bool _loading = true;
   bool _chromeVisible = true;
   bool _isZoomed = false;
+  int _pointerCount = 0;
+  final Set<int> _activePointers = <int>{};
+  bool _reclassifying = false;
   bool _organizing = false;
   bool _openingFolder = false;
   bool _playingVideo = false;
   double _dragOffsetY = 0.0;
+  VoidCallback? _refreshDetailsSheet;
+  String? _lastReclassifyMessage;
+  bool? _lastReclassifyOk;
 
   PhotoWithClassification? get _currentPhoto =>
       (_photos.isNotEmpty && _currentIndex >= 0 && _currentIndex < _photos.length)
@@ -112,6 +118,9 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
 
   @override
   void dispose() {
+    _activePointers.clear();
+    _pointerCount = 0;
+    _refreshDetailsSheet = null;
     _pageController.dispose();
     super.dispose();
   }
@@ -534,6 +543,8 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
     }
     setState(() {
       _photos = remaining;
+      _isZoomed = false;
+      _dragOffsetY = 0.0;
       if (_currentIndex >= remaining.length) {
         _currentIndex = remaining.length - 1;
       }
@@ -667,15 +678,50 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
 
   Future<void> _requeueForAi() async {
     final photo = _currentPhoto;
-    if (photo == null) return;
-    await ref.read(appDatabaseProvider).requeuePhotoForAi(photo.photoId);
-    ref.read(dataRevisionProvider.notifier).state++;
-    await _refreshCurrentPhoto();
-    if (!mounted) return;
-    ref.read(classificationPipelineProvider.notifier).startOrResumeClassification();
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('已加入待归类并触发 AI 重新识别')),
-    );
+    if (photo == null || photo.isVideo || photo.isTrashed || _reclassifying) {
+      return;
+    }
+    final targetPhotoId = photo.photoId;
+    setState(() {
+      _reclassifying = true;
+      _lastReclassifyMessage = null;
+      _lastReclassifyOk = null;
+    });
+    _refreshDetailsSheet?.call();
+    try {
+      final result = await ref
+          .read(classificationPipelineProvider.notifier)
+          .reclassifySinglePhoto(targetPhotoId);
+      if (!mounted) return;
+      if (result.photo != null) {
+        setState(() {
+          final copy = List<PhotoWithClassification>.from(_photos);
+          final idx = copy.indexWhere((e) => e.photoId == targetPhotoId);
+          if (idx >= 0) {
+            copy[idx] = result.photo!;
+            _photos = copy;
+          }
+        });
+      }
+      _lastReclassifyMessage = result.message;
+      _lastReclassifyOk = result.ok;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(result.message)),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      final msg = '重新识别失败：$e';
+      _lastReclassifyMessage = msg;
+      _lastReclassifyOk = false;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(msg)),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _reclassifying = false);
+        _refreshDetailsSheet?.call();
+      }
+    }
   }
 
   Future<void> _addCurrentToCharacterGlossary() async {
@@ -754,43 +800,93 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
     final photo = _currentPhoto;
     if (photo == null) return;
     final template = ref.read(settingsProvider).namingTemplate;
+    final targetPhotoId = photo.photoId;
+    _lastReclassifyMessage = null;
+    _lastReclassifyOk = null;
+    var sheetActive = true;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (ctx) => _PhotoMetaSheet(
-        photo: photo,
-        namingTemplate: template,
-        onRequeueAi: () {
-          Navigator.of(ctx).pop();
-          _requeueForAi();
-        },
-        onAddToGlossary: () {
-          Navigator.of(ctx).pop();
-          _addCurrentToCharacterGlossary();
-        },
-        onRename: () {
-          Navigator.of(ctx).pop();
-          _renameCurrent();
-        },
-        onPlayVideo: () {
-          Navigator.of(ctx).pop();
-          _playCurrentVideo();
-        },
-        onMoveVideoToFolder: () {
-          Navigator.of(ctx).pop();
-          _moveVideoToAppFolder();
-        },
-        onOpenFolder: () {
-          Navigator.of(ctx).pop();
-          _openFolder(photo);
+      builder: (ctx) => StatefulBuilder(
+        builder: (sheetCtx, setSheetState) {
+          _refreshDetailsSheet = () {
+            if (sheetActive && sheetCtx.mounted) {
+              setSheetState(() {});
+            }
+          };
+          final latestPhoto = _photos.firstWhere(
+            (e) => e.photoId == targetPhotoId,
+            orElse: () => _currentPhoto ?? photo,
+          );
+          return _PhotoMetaSheet(
+            photo: latestPhoto,
+            namingTemplate: template,
+            reclassifying: _reclassifying,
+            reclassifyFeedback: _lastReclassifyMessage,
+            reclassifyOk: _lastReclassifyOk,
+            onRequeueAi: _requeueForAi,
+            onAddToGlossary: () {
+              Navigator.of(ctx).pop();
+              _addCurrentToCharacterGlossary();
+            },
+            onRename: () {
+              Navigator.of(ctx).pop();
+              _renameCurrent();
+            },
+            onPlayVideo: () {
+              Navigator.of(ctx).pop();
+              _playCurrentVideo();
+            },
+            onMoveVideoToFolder: () {
+              Navigator.of(ctx).pop();
+              _moveVideoToAppFolder();
+            },
+            onOpenFolder: () {
+              Navigator.of(ctx).pop();
+              _openFolder(latestPhoto);
+            },
+          );
         },
       ),
     );
+    sheetActive = false;
+    _refreshDetailsSheet = null;
+    _lastReclassifyMessage = null;
+    _lastReclassifyOk = null;
+  }
+
+  void _onPointerDown(PointerDownEvent event) {
+    final wasMultiTouch = _pointerCount >= 2;
+    _activePointers.add(event.pointer);
+    final nextCount = _activePointers.length;
+    final isMultiTouch = nextCount >= 2;
+    if (wasMultiTouch != isMultiTouch || (isMultiTouch && _dragOffsetY != 0)) {
+      setState(() {
+        _pointerCount = nextCount;
+        if (isMultiTouch && _dragOffsetY != 0) {
+          _dragOffsetY = 0.0;
+        }
+      });
+    } else {
+      _pointerCount = nextCount;
+    }
+  }
+
+  void _onPointerUpOrCancel(PointerEvent event) {
+    final wasMultiTouch = _pointerCount >= 2;
+    _activePointers.remove(event.pointer);
+    final nextCount = _activePointers.length;
+    final isMultiTouch = nextCount >= 2;
+    if (wasMultiTouch != isMultiTouch) {
+      setState(() => _pointerCount = nextCount);
+    } else {
+      _pointerCount = nextCount;
+    }
   }
 
   void _onVerticalDragUpdate(DragUpdateDetails details) {
-    if (_isZoomed) return;
+    if (_isZoomed || _pointerCount >= 2) return;
     if (details.delta.dy > 0 || _dragOffsetY > 0) {
       setState(() {
         _dragOffsetY = (_dragOffsetY + details.delta.dy).clamp(0.0, 260.0);
@@ -799,7 +895,12 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
   }
 
   void _onVerticalDragEnd(DragEndDetails details) {
-    if (_isZoomed) return;
+    if (_isZoomed || _pointerCount >= 2) {
+      if (_dragOffsetY != 0) {
+        setState(() => _dragOffsetY = 0.0);
+      }
+      return;
+    }
     final velocity = details.primaryVelocity ?? 0;
     if (_dragOffsetY > 110 || velocity > 650) {
       Navigator.of(context).pop();
@@ -813,11 +914,18 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
     }
   }
 
+  void _onVerticalDragCancel() {
+    if (_dragOffsetY != 0) {
+      setState(() => _dragOffsetY = 0.0);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final photo = _currentPhoto;
     final bgOpacity = (1.0 - (_dragOffsetY / 320.0)).clamp(0.35, 1.0);
     final dragScale = (1.0 - (_dragOffsetY / 900.0)).clamp(0.84, 1.0);
+    final lockOuterGestures = _isZoomed || _pointerCount >= 2;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light.copyWith(
@@ -855,61 +963,71 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                       ],
                     ),
                   )
-                : Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      GestureDetector(
-                        behavior: HitTestBehavior.translucent,
-                        onTap: () =>
-                            setState(() => _chromeVisible = !_chromeVisible),
-                        onVerticalDragUpdate: _onVerticalDragUpdate,
-                        onVerticalDragEnd: _onVerticalDragEnd,
-                        child: Transform.translate(
-                          offset: Offset(0, _dragOffsetY),
-                          child: Transform.scale(
-                            scale: dragScale,
-                            child: PageView.builder(
-                              controller: _pageController,
-                              physics: _isZoomed
-                                  ? const NeverScrollableScrollPhysics()
-                                  : const PageScrollPhysics(),
-                              itemCount: _photos.length,
-                              onPageChanged: (idx) {
-                                setState(() {
-                                  _currentIndex = idx;
-                                  _isZoomed = false;
-                                });
-                              },
-                              itemBuilder: (context, idx) {
-                                final item = _photos[idx];
-                                if (item.isVideo) {
-                                  return _VideoPreviewSlide(
+                : Listener(
+                    behavior: HitTestBehavior.translucent,
+                    onPointerDown: _onPointerDown,
+                    onPointerUp: _onPointerUpOrCancel,
+                    onPointerCancel: _onPointerUpOrCancel,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        GestureDetector(
+                          behavior: HitTestBehavior.translucent,
+                          onTap: () =>
+                              setState(() => _chromeVisible = !_chromeVisible),
+                          onVerticalDragUpdate:
+                              lockOuterGestures ? null : _onVerticalDragUpdate,
+                          onVerticalDragEnd:
+                              lockOuterGestures ? null : _onVerticalDragEnd,
+                          onVerticalDragCancel:
+                              lockOuterGestures ? null : _onVerticalDragCancel,
+                          child: Transform.translate(
+                            offset: Offset(0, _dragOffsetY),
+                            child: Transform.scale(
+                              scale: dragScale,
+                              child: PageView.builder(
+                                controller: _pageController,
+                                physics: lockOuterGestures
+                                    ? const NeverScrollableScrollPhysics()
+                                    : const PageScrollPhysics(),
+                                itemCount: _photos.length,
+                                onPageChanged: (idx) {
+                                  setState(() {
+                                    _currentIndex = idx;
+                                    _isZoomed = false;
+                                    _dragOffsetY = 0.0;
+                                  });
+                                },
+                                itemBuilder: (context, idx) {
+                                  final item = _photos[idx];
+                                  if (item.isVideo) {
+                                    return _VideoPreviewSlide(
+                                      key: ValueKey(item.photoId),
+                                      photo: item,
+                                      durationLabel: _formatDuration(
+                                        item.durationMs,
+                                      ),
+                                      playing: _playingVideo &&
+                                          idx == _currentIndex,
+                                      onPlayTap: _playCurrentVideo,
+                                    );
+                                  }
+                                  return _ZoomablePhotoSlide(
                                     key: ValueKey(item.photoId),
                                     photo: item,
-                                    durationLabel: _formatDuration(
-                                      item.durationMs,
-                                    ),
-                                    playing: _playingVideo &&
-                                        idx == _currentIndex,
-                                    onPlayTap: _playCurrentVideo,
+                                    isGif: _isGifPhoto(item),
+                                    onZoomChanged: (zoomed) {
+                                      if (idx == _currentIndex &&
+                                          _isZoomed != zoomed) {
+                                        setState(() => _isZoomed = zoomed);
+                                      }
+                                    },
                                   );
-                                }
-                                return _ZoomablePhotoSlide(
-                                  key: ValueKey(item.photoId),
-                                  photo: item,
-                                  isGif: _isGifPhoto(item),
-                                  onZoomChanged: (zoomed) {
-                                    if (idx == _currentIndex &&
-                                        _isZoomed != zoomed) {
-                                      setState(() => _isZoomed = zoomed);
-                                    }
-                                  },
-                                );
-                              },
+                                },
+                              ),
                             ),
                           ),
                         ),
-                      ),
                       // 顶部悬浮栏
                       AnimatedPositioned(
                         duration: const Duration(milliseconds: 200),
@@ -972,6 +1090,41 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                                       ],
                                     ),
                                   ),
+                                  if (_reclassifying)
+                                    Container(
+                                      margin: const EdgeInsets.only(right: 4),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white
+                                            .withValues(alpha: 0.16),
+                                        borderRadius: BorderRadius.circular(99),
+                                      ),
+                                      child: const Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          SizedBox(
+                                            width: 11,
+                                            height: 11,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 1.8,
+                                              color: Colors.white,
+                                            ),
+                                          ),
+                                          SizedBox(width: 5),
+                                          Text(
+                                            '识别中…',
+                                            style: TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
                                   if (!photo.isTrashed)
                                     IconButton(
                                       tooltip: '重命名',
@@ -1035,6 +1188,7 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                       ),
                     ],
                   ),
+                ),
       ),
     );
   }
@@ -1274,29 +1428,76 @@ class _ZoomablePhotoSlide extends StatefulWidget {
 class _ZoomablePhotoSlideState extends State<_ZoomablePhotoSlide> {
   final TransformationController _transformCtrl = TransformationController();
   TapDownDetails? _doubleTapDetails;
+  bool _isZoomed = false;
+  bool _isMultiTouch = false;
+  bool _lastReportedZoomed = false;
 
   @override
   void initState() {
     super.initState();
-    _transformCtrl.addListener(_notifyZoom);
+    _transformCtrl.addListener(_onTransformChanged);
   }
 
   @override
   void dispose() {
-    _transformCtrl.removeListener(_notifyZoom);
+    _transformCtrl.removeListener(_onTransformChanged);
     _transformCtrl.dispose();
     super.dispose();
   }
 
-  void _notifyZoom() {
+  void _onTransformChanged() {
+    _syncZoomState();
+  }
+
+  void _syncZoomState({bool? multiTouch}) {
     final scale = _transformCtrl.value.getMaxScaleOnAxis();
-    widget.onZoomChanged(scale > 1.02);
+    final nextMultiTouch = multiTouch ?? _isMultiTouch;
+    final nextZoomed = scale > 1.02 || nextMultiTouch;
+    if (_isZoomed != nextZoomed || _isMultiTouch != nextMultiTouch) {
+      if (mounted) {
+        setState(() {
+          _isMultiTouch = nextMultiTouch;
+          _isZoomed = nextZoomed;
+        });
+      } else {
+        _isMultiTouch = nextMultiTouch;
+        _isZoomed = nextZoomed;
+      }
+    }
+    if (_lastReportedZoomed != nextZoomed) {
+      _lastReportedZoomed = nextZoomed;
+      widget.onZoomChanged(nextZoomed);
+    }
+  }
+
+  void _onInteractionStart(ScaleStartDetails details) {
+    _syncZoomState(multiTouch: details.pointerCount >= 2);
+  }
+
+  void _onInteractionUpdate(ScaleUpdateDetails details) {
+    _syncZoomState(multiTouch: details.pointerCount >= 2);
+  }
+
+  void _onInteractionEnd(ScaleEndDetails details) {
+    final scale = _transformCtrl.value.getMaxScaleOnAxis();
+    final stillMultiTouch = details.pointerCount >= 2;
+    if (!stillMultiTouch &&
+        scale <= 1.02 &&
+        _transformCtrl.value != Matrix4.identity()) {
+      _isMultiTouch = false;
+      _transformCtrl.value = Matrix4.identity();
+      _syncZoomState(multiTouch: false);
+      return;
+    }
+    _syncZoomState(multiTouch: stillMultiTouch);
   }
 
   void _handleDoubleTap() {
     final scale = _transformCtrl.value.getMaxScaleOnAxis();
     if (scale > 1.05) {
+      _isMultiTouch = false;
       _transformCtrl.value = Matrix4.identity();
+      _syncZoomState(multiTouch: false);
       return;
     }
     final pos = _doubleTapDetails?.localPosition ?? Offset.zero;
@@ -1313,8 +1514,14 @@ class _ZoomablePhotoSlideState extends State<_ZoomablePhotoSlide> {
       onDoubleTap: _handleDoubleTap,
       child: InteractiveViewer(
         transformationController: _transformCtrl,
+        scaleEnabled: true,
+        panEnabled: _isZoomed,
         minScale: 1.0,
-        maxScale: 4.5,
+        maxScale: 5.0,
+        clipBehavior: Clip.none,
+        onInteractionStart: _onInteractionStart,
+        onInteractionUpdate: _onInteractionUpdate,
+        onInteractionEnd: _onInteractionEnd,
         child: Center(
           child: Hero(
             tag: 'photo_${widget.photo.photoId}',
@@ -1391,6 +1598,9 @@ class _PhotoMetaSheet extends StatelessWidget {
   const _PhotoMetaSheet({
     required this.photo,
     required this.namingTemplate,
+    required this.reclassifying,
+    this.reclassifyFeedback,
+    this.reclassifyOk,
     required this.onRequeueAi,
     required this.onAddToGlossary,
     required this.onRename,
@@ -1401,6 +1611,9 @@ class _PhotoMetaSheet extends StatelessWidget {
 
   final PhotoWithClassification photo;
   final String namingTemplate;
+  final bool reclassifying;
+  final String? reclassifyFeedback;
+  final bool? reclassifyOk;
   final VoidCallback onRequeueAi;
   final VoidCallback onAddToGlossary;
   final VoidCallback onRename;
@@ -1412,6 +1625,13 @@ class _PhotoMetaSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final isVideo = photo.isVideo;
     final isTrashed = photo.isTrashed;
+    final trimmedPrivacyReason = photo.privacyHitReason.trim();
+    final showPrivacyReason = trimmedPrivacyReason.isNotEmpty ||
+        photo.status == PhotoStatus.excluded ||
+        photo.status == PhotoStatus.sensitive;
+    final privacyReasonText = trimmedPrivacyReason.isNotEmpty
+        ? trimmedPrivacyReason
+        : '命中系统路径或排除相册规则';
     final renamedPreview = isVideo
         ? photo.displayName
         : NamingFormatter.formatFileName(
@@ -1613,10 +1833,21 @@ class _PhotoMetaSheet extends StatelessWidget {
                             vertical: 8,
                           ),
                         ),
-                        onPressed: onRequeueAi,
-                        icon: const Icon(Icons.auto_awesome_outlined, size: 16),
-                        label: const Text(
-                          '重新 AI 分类',
+                        onPressed: reclassifying ? null : onRequeueAi,
+                        icon: reclassifying
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(
+                                Icons.auto_awesome_outlined,
+                                size: 16,
+                              ),
+                        label: Text(
+                          reclassifying ? '识别中…' : '重新 AI 分类',
                           maxLines: 1,
                           softWrap: false,
                           overflow: TextOverflow.ellipsis,
@@ -1702,6 +1933,136 @@ class _PhotoMetaSheet extends StatelessWidget {
                     ),
                   ],
                 ],
+              ),
+            ],
+            if (reclassifyFeedback != null &&
+                reclassifyFeedback!.trim().isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Builder(
+                builder: (context) {
+                  final scheme = Theme.of(context).colorScheme;
+                  final isOk = reclassifyOk ?? true;
+                  final accent = isOk ? scheme.primary : scheme.error;
+                  final isDark =
+                      Theme.of(context).brightness == Brightness.dark;
+                  return Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 11,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: isDark ? 0.16 : 0.08),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: accent.withValues(alpha: isDark ? 0.34 : 0.22),
+                        width: 0.8,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          isOk
+                              ? Icons.check_circle_outline_rounded
+                              : Icons.info_outline_rounded,
+                          size: 15,
+                          color: accent,
+                        ),
+                        const SizedBox(width: 7),
+                        Expanded(
+                          child: Text(
+                            reclassifyFeedback!.trim(),
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(
+                                  color: scheme.onSurface.withValues(
+                                    alpha: 0.88,
+                                  ),
+                                ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ],
+            if (showPrivacyReason) ...[
+              const SizedBox(height: 12),
+              Builder(
+                builder: (context) {
+                  final scheme = Theme.of(context).colorScheme;
+                  final isDark =
+                      Theme.of(context).brightness == Brightness.dark;
+                  final isSensitive =
+                      photo.status == PhotoStatus.sensitive ||
+                          photo.privacyFlag;
+                  final accent = Color(
+                    isSensitive
+                        ? SystemCategories.duplicatesColor
+                        : SystemCategories.excludedColor,
+                  );
+                  return Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: isDark ? 0.16 : 0.09),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: accent.withValues(alpha: isDark ? 0.34 : 0.24),
+                        width: 0.9,
+                      ),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(top: 1),
+                          child: Icon(
+                            isSensitive
+                                ? Icons.privacy_tip_outlined
+                                : Icons.visibility_off_outlined,
+                            size: 17,
+                            color: accent,
+                          ),
+                        ),
+                        const SizedBox(width: 9),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '隐私/排除原因',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .labelMedium
+                                    ?.copyWith(
+                                      color: accent,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                              ),
+                              const SizedBox(height: 3),
+                              SelectableText(
+                                privacyReasonText,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(
+                                      color: scheme.onSurface.withValues(
+                                        alpha: 0.88,
+                                      ),
+                                      height: 1.35,
+                                    ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
               ),
             ],
             const SizedBox(height: 14),
