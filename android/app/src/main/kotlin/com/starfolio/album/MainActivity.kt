@@ -69,7 +69,28 @@ open class MainActivity : FlutterActivity() {
                     .ifEmpty { "验证生物识别或系统锁屏密码以继续" }
                 val negativeText = call.argument<String>("negativeButtonText")?.trim().orEmpty()
                     .ifEmpty { "改用 PIN 码" }
-                authenticateDeviceUser(title, subtitle, negativeText, result)
+                authenticateDeviceUser(
+                    title = title,
+                    subtitle = subtitle,
+                    negativeText = negativeText,
+                    preferDeviceCredential = false,
+                    result = result,
+                )
+            }
+            "authenticateWithDeviceCredential" -> {
+                val title = call.argument<String>("title")?.trim().orEmpty()
+                    .ifEmpty { "验证机主身份以重置隐私锁" }
+                val subtitle = call.argument<String>("subtitle")?.trim().orEmpty()
+                    .ifEmpty { "验证手机指纹、面容或锁屏密码后即可重置或关闭隐私锁" }
+                val negativeText = call.argument<String>("negativeButtonText")?.trim().orEmpty()
+                    .ifEmpty { "取消" }
+                authenticateDeviceUser(
+                    title = title,
+                    subtitle = subtitle,
+                    negativeText = negativeText,
+                    preferDeviceCredential = true,
+                    result = result,
+                )
             }
             else -> result.notImplemented()
         }
@@ -103,8 +124,13 @@ open class MainActivity : FlutterActivity() {
         title: String,
         subtitle: String,
         negativeText: String,
+        preferDeviceCredential: Boolean,
         result: MethodChannel.Result,
     ) {
+        if (preferDeviceCredential && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            launchKeyguardCredentialFallback(title, subtitle, result)
+            return
+        }
         if (canUseBiometricPrompt() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val replied = AtomicBoolean(false)
             try {
@@ -121,6 +147,13 @@ open class MainActivity : FlutterActivity() {
                         BiometricManager.Authenticators.BIOMETRIC_WEAK or
                             BiometricManager.Authenticators.DEVICE_CREDENTIAL,
                     )
+                } else if (
+                    preferDeviceCredential &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                    canUseKeyguardCredential()
+                ) {
+                    @Suppress("DEPRECATION")
+                    builder.setDeviceCredentialAllowed(true)
                 } else {
                     builder.setNegativeButton(negativeText, mainExecutor) { _, _ ->
                         if (replied.compareAndSet(false, true)) {

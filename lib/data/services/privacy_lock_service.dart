@@ -99,6 +99,10 @@ abstract class BiometricAuthBridge {
     required String subtitle,
     required String negativeButtonText,
   });
+  Future<BiometricAuthOutcome> authenticateWithDeviceCredential({
+    required String title,
+    required String subtitle,
+  });
 }
 
 /// 通过 `com.starfolio.album/privacy_lock` 通道调用 Android 原生 `BiometricPrompt` / `KeyguardManager`。
@@ -131,19 +135,46 @@ class MethodChannelBiometricAuthBridge implements BiometricAuthBridge {
     required String subtitle,
     required String negativeButtonText,
   }) async {
+    return _invokeAuthMethod(
+      method: 'authenticate',
+      args: <String, dynamic>{
+        'title': title,
+        'subtitle': subtitle,
+        'negativeButtonText': negativeButtonText,
+      },
+      fallbackHint: '请使用 PIN 码解锁',
+    );
+  }
+
+  @override
+  Future<BiometricAuthOutcome> authenticateWithDeviceCredential({
+    required String title,
+    required String subtitle,
+  }) async {
+    return _invokeAuthMethod(
+      method: 'authenticateWithDeviceCredential',
+      args: <String, dynamic>{
+        'title': title,
+        'subtitle': subtitle,
+      },
+      fallbackHint: '请改用恢复码重置',
+    );
+  }
+
+  Future<BiometricAuthOutcome> _invokeAuthMethod({
+    required String method,
+    required Map<String, dynamic> args,
+    required String fallbackHint,
+  }) async {
     try {
       final raw = await _channel.invokeMapMethod<dynamic, dynamic>(
-        'authenticate',
-        <String, dynamic>{
-          'title': title,
-          'subtitle': subtitle,
-          'negativeButtonText': negativeButtonText,
-        },
+        method,
+        args,
       );
       if (raw == null) {
-        return const BiometricAuthOutcome(
+        return BiometricAuthOutcome(
           status: BiometricAuthStatus.unavailable,
-          message: '当前设备暂不支持快捷解锁，请使用 PIN 码',
+          message: '当前设备暂不支持系统安全验证，$fallbackHint',
         );
       }
       if (raw['ok'] == true) {
@@ -154,7 +185,7 @@ class MethodChannelBiometricAuthBridge implements BiometricAuthBridge {
       if (raw['cancelled'] == true) {
         return const BiometricAuthOutcome(
           status: BiometricAuthStatus.cancelled,
-          message: '已取消快捷解锁',
+          message: '已取消系统验证',
         );
       }
       if (raw['unavailable'] == true) {
@@ -162,31 +193,31 @@ class MethodChannelBiometricAuthBridge implements BiometricAuthBridge {
           status: BiometricAuthStatus.unavailable,
           message: (raw['error'] as String?)?.trim().isNotEmpty == true
               ? (raw['error'] as String).trim()
-              : '设备未启用生物识别或锁屏密码，请使用 PIN 码',
+              : '设备未启用生物识别或锁屏密码，$fallbackHint',
         );
       }
       return BiometricAuthOutcome(
         status: BiometricAuthStatus.failed,
         message: (raw['error'] as String?)?.trim().isNotEmpty == true
             ? (raw['error'] as String).trim()
-            : '验证未通过，请使用 PIN 码解锁',
+            : '验证未通过，$fallbackHint',
       );
     } on MissingPluginException {
-      return const BiometricAuthOutcome(
+      return BiometricAuthOutcome(
         status: BiometricAuthStatus.unavailable,
-        message: '当前平台暂不支持快捷解锁，请使用 PIN 码',
+        message: '当前平台暂不支持系统安全验证，$fallbackHint',
       );
     } on PlatformException catch (e) {
       return BiometricAuthOutcome(
         status: BiometricAuthStatus.failed,
         message: e.message?.trim().isNotEmpty == true
             ? e.message!.trim()
-            : '快捷解锁失败，请使用 PIN 码',
+            : '系统验证失败，$fallbackHint',
       );
     } catch (_) {
-      return const BiometricAuthOutcome(
+      return BiometricAuthOutcome(
         status: BiometricAuthStatus.failed,
-        message: '快捷解锁异常，请使用 PIN 码',
+        message: '系统验证异常，$fallbackHint',
       );
     }
   }
@@ -198,7 +229,11 @@ enum PinVerifyStatus {
   notConfigured,
   invalidFormat,
   wrongPin,
+  wrongRecoveryCode,
   lockedOut,
+  deviceAuthCancelled,
+  deviceAuthUnavailable,
+  deviceAuthFailed,
 }
 
 class PinVerifyResult {
@@ -207,12 +242,16 @@ class PinVerifyResult {
     this.remainingCooldown = Duration.zero,
     this.remainingAttemptsBeforeLockout = 0,
     this.message = '',
+    this.recoveryCode,
   });
 
   final PinVerifyStatus status;
   final Duration remainingCooldown;
   final int remainingAttemptsBeforeLockout;
   final String message;
+
+  /// 仅在首次设置 PIN 或重置 PIN 成功时一次性返回新生成的明文恢复码，永不落盘明文。
+  final String? recoveryCode;
 
   bool get isSuccess => status == PinVerifyStatus.success;
   bool get isLockedOut => status == PinVerifyStatus.lockedOut;
@@ -238,8 +277,17 @@ class PrivacyLockService {
   static const int maxAttemptsBeforeCooldown = 5;
   static const int _hashIterations = 4096;
 
+  /// 避开易混淆字符 `0/O/1/I` 的 32 字符集（8 位 = 40 bit 加密随机熵）。
+  static const String _recoveryAlphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+  static const String resetDeviceAuthTitle = '验证机主身份以重置隐私锁';
+  static const String resetDeviceAuthSubtitle =
+      '验证手机指纹、面容或锁屏密码后即可重置或关闭隐私锁';
+
   static const String _kPinHash = 'starfolio_privacy_pin_hash_v1';
   static const String _kPinSalt = 'starfolio_privacy_pin_salt_v1';
+  static const String _kRecoveryHash = 'starfolio_privacy_recovery_hash_v1';
+  static const String _kRecoverySalt = 'starfolio_privacy_recovery_salt_v1';
   static const String _kFailedAttempts = 'starfolio_privacy_failed_attempts_v1';
   static const String _kLockoutUntilMs = 'starfolio_privacy_lockout_until_v1';
   static const String _kBiometricEnabled =
@@ -254,6 +302,7 @@ class PrivacyLockService {
   bool _isSessionUnlocked = false;
   bool _biometricAvailable = false;
   bool _biometricEnabled = false;
+  bool _hasRecoveryCode = false;
   int _failedAttempts = 0;
   DateTime? _lockoutUntil;
 
@@ -261,7 +310,9 @@ class PrivacyLockService {
   bool get isLockEnabled => _isLockEnabled;
   bool get isSessionUnlocked => _isSessionUnlocked;
   bool get biometricAvailable => _biometricAvailable;
+  bool get canUseBiometrics => _biometricAvailable;
   bool get biometricEnabled => _biometricEnabled;
+  bool get hasRecoveryCode => _hasRecoveryCode;
   int get failedAttempts => _failedAttempts;
   DateTime? get lockoutUntil => _lockoutUntil;
 
@@ -312,10 +363,70 @@ class PrivacyLockService {
   }) {
     if (salt.isEmpty || expectedHash.isEmpty) return false;
     final actual = hashPin(pin, salt);
-    if (actual.length != expectedHash.length) return false;
+    return _constantTimeEquals(actual, expectedHash);
+  }
+
+  /// 生成一次性高熵恢复码（格式 `SF-XXXX-XXXX`，避开易混淆字符 `0/O/1/I`）。
+  static String generateRecoveryCode() {
+    final rng = Random.secure();
+    final chars = List<String>.generate(
+      8,
+      (_) => _recoveryAlphabet[rng.nextInt(_recoveryAlphabet.length)],
+    );
+    return 'SF-${chars.sublist(0, 4).join()}-${chars.sublist(4, 8).join()}';
+  }
+
+  /// 规范化恢复码输入（忽略大小写、空格与横杠差异）。
+  static String normalizeRecoveryCode(String raw) {
+    final cleaned = raw
+        .trim()
+        .toUpperCase()
+        .replaceAll(RegExp(r'[\s\-—–_]+'), '');
+    if (cleaned.length == 10 && cleaned.startsWith('SF')) {
+      return 'SF-${cleaned.substring(2, 6)}-${cleaned.substring(6, 10)}';
+    }
+    return cleaned;
+  }
+
+  /// 校验恢复码格式是否为 `SF-XXXX-XXXX`（且不含易混淆字符 `0/O/1/I`）。
+  static bool isValidRecoveryCodeFormat(String code) {
+    final normalized = normalizeRecoveryCode(code);
+    if (normalized.length != 12) return false;
+    if (!normalized.startsWith('SF-') || normalized[7] != '-') return false;
+    for (final idx in const [3, 4, 5, 6, 8, 9, 10, 11]) {
+      if (!_recoveryAlphabet.contains(normalized[idx])) return false;
+    }
+    return true;
+  }
+
+  /// 使用 16 字节随机盐 + 4096 轮 SHA-256 计算恢复码摘要。
+  static String hashRecoveryCode(String recoveryCode, String salt) {
+    final normalized = normalizeRecoveryCode(recoveryCode);
+    final saltBytes = utf8.encode('starfolio_privacy_recovery_v1:$salt:');
+    final codeBytes = utf8.encode(normalized);
+    var digest = sha256.convert(<int>[...saltBytes, ...codeBytes]).bytes;
+    for (var i = 1; i < _hashIterations; i++) {
+      digest = sha256.convert(<int>[...digest, ...saltBytes]).bytes;
+    }
+    return base64UrlEncode(digest);
+  }
+
+  /// 常量时间校验恢复码哈希，防止计时侧信道。
+  static bool verifyRecoveryCodeHash({
+    required String recoveryCode,
+    required String salt,
+    required String expectedHash,
+  }) {
+    if (salt.isEmpty || expectedHash.isEmpty) return false;
+    final actual = hashRecoveryCode(recoveryCode, salt);
+    return _constantTimeEquals(actual, expectedHash);
+  }
+
+  static bool _constantTimeEquals(String a, String b) {
+    if (a.length != b.length) return false;
     var diff = 0;
-    for (var i = 0; i < actual.length; i++) {
-      diff |= actual.codeUnitAt(i) ^ expectedHash.codeUnitAt(i);
+    for (var i = 0; i < a.length; i++) {
+      diff |= a.codeUnitAt(i) ^ b.codeUnitAt(i);
     }
     return diff == 0;
   }
@@ -343,6 +454,11 @@ class PrivacyLockService {
     _isLockEnabled = (hash != null && hash.isNotEmpty) &&
         (salt != null && salt.isNotEmpty);
 
+    final recHash = await _storage.read(_kRecoveryHash);
+    final recSalt = await _storage.read(_kRecoverySalt);
+    _hasRecoveryCode = (recHash != null && recHash.isNotEmpty) &&
+        (recSalt != null && recSalt.isNotEmpty);
+
     final rawFails = await _storage.read(_kFailedAttempts);
     _failedAttempts = int.tryParse(rawFails ?? '') ?? 0;
 
@@ -365,7 +481,14 @@ class PrivacyLockService {
     _initialized = true;
   }
 
-  /// 首次设置 PIN 码（已设置时请改用 [changePin]）。
+  /// 首次设置 PIN 码（语义别名，内部委派至 [setPin]），并返回一次性恢复码。
+  Future<PinVerifyResult> setupPin(
+    String pin, {
+    bool? enableBiometric,
+  }) =>
+      setPin(pin, enableBiometric: enableBiometric);
+
+  /// 首次设置 PIN 码（已设置时请改用 [changePin]），同时生成并加盐哈希存储一次性恢复码。
   Future<PinVerifyResult> setPin(
     String pin, {
     bool? enableBiometric,
@@ -382,6 +505,7 @@ class PrivacyLockService {
     final hash = hashPin(normalized, salt);
     await _storage.write(_kPinSalt, salt);
     await _storage.write(_kPinHash, hash);
+    final recoveryCode = await _rotateRecoveryCode();
     await _resetFailureCounters();
 
     final wantBio = enableBiometric ?? _biometricAvailable;
@@ -391,9 +515,10 @@ class PrivacyLockService {
     _isLockEnabled = true;
     _biometricEnabled = effectiveBio;
     _isSessionUnlocked = true;
-    return const PinVerifyResult(
+    return PinVerifyResult(
       status: PinVerifyStatus.success,
       message: '已开启隐私相册本地锁',
+      recoveryCode: recoveryCode,
     );
   }
 
@@ -443,26 +568,184 @@ class PrivacyLockService {
       );
     }
 
-    _failedAttempts += 1;
-    await _storage.write(_kFailedAttempts, '$_failedAttempts');
-    final nextCooldown = cooldownDurationForFailures(_failedAttempts);
-    if (nextCooldown > Duration.zero) {
-      final until = _clock().add(nextCooldown);
-      _lockoutUntil = until;
-      await _storage.write(_kLockoutUntilMs, '${until.millisecondsSinceEpoch}');
-      return PinVerifyResult(
-        status: PinVerifyStatus.lockedOut,
-        remainingCooldown: nextCooldown,
-        message: '连续输错 $_failedAttempts 次，请 ${nextCooldown.inSeconds} 秒后再试',
+    return _recordFailedAttempt(
+      wrongStatus: PinVerifyStatus.wrongPin,
+      wrongLabel: 'PIN 码',
+    );
+  }
+
+  /// 常量时间校验一次性恢复码（受同一防暴力试错冷却保护），不直接修改 PIN/轮换恢复码。
+  Future<PinVerifyResult> verifyRecoveryCode(String recoveryCode) async {
+    await ensureInitialized();
+    if (!_isLockEnabled) {
+      return const PinVerifyResult(
+        status: PinVerifyStatus.notConfigured,
+        message: '尚未开启隐私锁',
+      );
+    }
+    if (!_hasRecoveryCode) {
+      return const PinVerifyResult(
+        status: PinVerifyStatus.notConfigured,
+        message: '当前隐私锁尚未生成恢复码，请使用手机生物识别或锁屏密码重置',
       );
     }
 
-    final left =
-        (maxAttemptsBeforeCooldown - _failedAttempts).clamp(1, maxAttemptsBeforeCooldown);
+    final cooldown = remainingCooldown;
+    if (cooldown > Duration.zero) {
+      final secs = cooldown.inSeconds.clamp(1, 9999);
+      return PinVerifyResult(
+        status: PinVerifyStatus.lockedOut,
+        remainingCooldown: cooldown,
+        message: '输错次数过多，请 $secs 秒后再试',
+      );
+    }
+
+    final normalized = normalizeRecoveryCode(recoveryCode);
+    if (!isValidRecoveryCodeFormat(normalized)) {
+      return const PinVerifyResult(
+        status: PinVerifyStatus.invalidFormat,
+        message: '恢复码格式应为 SF-XXXX-XXXX（不含 0/O/1/I）',
+      );
+    }
+
+    final salt = await _storage.read(_kRecoverySalt) ?? '';
+    final expectedHash = await _storage.read(_kRecoveryHash) ?? '';
+    final matched = verifyRecoveryCodeHash(
+      recoveryCode: normalized,
+      salt: salt,
+      expectedHash: expectedHash,
+    );
+
+    if (matched) {
+      await _resetFailureCounters();
+      return const PinVerifyResult(
+        status: PinVerifyStatus.success,
+        message: '恢复码验证通过',
+      );
+    }
+
+    return _recordFailedAttempt(
+      wrongStatus: PinVerifyStatus.wrongRecoveryCode,
+      wrongLabel: '恢复码',
+    );
+  }
+
+  /// 通过原生系统生物识别 / 锁屏凭据验证机主身份后重设新 PIN，并轮换全新恢复码。
+  /// 严禁在原生鉴权未通过时写入任何新凭据。
+  Future<PinVerifyResult> resetPinWithDeviceAuth(String newPin) async {
+    await ensureInitialized();
+    if (!_isLockEnabled) {
+      return const PinVerifyResult(
+        status: PinVerifyStatus.notConfigured,
+        message: '尚未开启隐私锁',
+      );
+    }
+    final normalizedNew = newPin.trim();
+    if (!isValidPinFormat(normalizedNew)) {
+      return const PinVerifyResult(
+        status: PinVerifyStatus.invalidFormat,
+        message: '新 PIN 码需为 4~6 位数字',
+      );
+    }
+
+    final authFailure = await _verifyDeviceOwnerForReset(
+      subtitle: '验证手机指纹、面容或锁屏密码以重设隐私锁 PIN',
+    );
+    if (authFailure != null) return authFailure;
+
+    final salt = generateSalt();
+    final hash = hashPin(normalizedNew, salt);
+    await _storage.write(_kPinSalt, salt);
+    await _storage.write(_kPinHash, hash);
+    final newRecoveryCode = await _rotateRecoveryCode();
+    await _resetFailureCounters();
+    _isLockEnabled = true;
+    _isSessionUnlocked = true;
     return PinVerifyResult(
-      status: PinVerifyStatus.wrongPin,
-      remainingAttemptsBeforeLockout: left,
-      message: 'PIN 码不正确，还可尝试 $left 次',
+      status: PinVerifyStatus.success,
+      message: '已重置隐私锁 PIN 码',
+      recoveryCode: newRecoveryCode,
+    );
+  }
+
+  /// 通过原生系统生物识别 / 锁屏凭据验证机主身份后关闭隐私相册本地锁。
+  /// 严禁在原生鉴权未通过时关闭锁。
+  Future<PinVerifyResult> disablePinWithDeviceAuth() async {
+    await ensureInitialized();
+    if (!_isLockEnabled) {
+      return const PinVerifyResult(
+        status: PinVerifyStatus.success,
+        message: '隐私锁已关闭',
+      );
+    }
+
+    final authFailure = await _verifyDeviceOwnerForReset(
+      subtitle: '验证手机指纹、面容或锁屏密码以关闭隐私相册锁',
+    );
+    if (authFailure != null) return authFailure;
+
+    await _clearAllLockData();
+    return const PinVerifyResult(
+      status: PinVerifyStatus.success,
+      message: '已关闭隐私相册本地锁',
+    );
+  }
+
+  /// 通过一次性恢复码验证后重设新 PIN，并立即轮换全新恢复码（旧恢复码失效）。
+  Future<PinVerifyResult> resetPinWithRecoveryCode(
+    String recoveryCode,
+    String newPin,
+  ) async {
+    await ensureInitialized();
+    if (!_isLockEnabled) {
+      return const PinVerifyResult(
+        status: PinVerifyStatus.notConfigured,
+        message: '尚未开启隐私锁',
+      );
+    }
+    final normalizedNew = newPin.trim();
+    if (!isValidPinFormat(normalizedNew)) {
+      return const PinVerifyResult(
+        status: PinVerifyStatus.invalidFormat,
+        message: '新 PIN 码需为 4~6 位数字',
+      );
+    }
+
+    final check = await verifyRecoveryCode(recoveryCode);
+    if (!check.isSuccess) return check;
+
+    final salt = generateSalt();
+    final hash = hashPin(normalizedNew, salt);
+    await _storage.write(_kPinSalt, salt);
+    await _storage.write(_kPinHash, hash);
+    final newRecoveryCode = await _rotateRecoveryCode();
+    await _resetFailureCounters();
+    _isLockEnabled = true;
+    _isSessionUnlocked = true;
+    return PinVerifyResult(
+      status: PinVerifyStatus.success,
+      message: '已通过恢复码重置 PIN 码',
+      recoveryCode: newRecoveryCode,
+    );
+  }
+
+  /// 通过一次性恢复码验证后关闭隐私相册本地锁，并清除全部锁凭据。
+  Future<PinVerifyResult> disablePinWithRecoveryCode(String recoveryCode) async {
+    await ensureInitialized();
+    if (!_isLockEnabled) {
+      return const PinVerifyResult(
+        status: PinVerifyStatus.success,
+        message: '隐私锁已关闭',
+      );
+    }
+
+    final check = await verifyRecoveryCode(recoveryCode);
+    if (!check.isSuccess) return check;
+
+    await _clearAllLockData();
+    return const PinVerifyResult(
+      status: PinVerifyStatus.success,
+      message: '已通过恢复码关闭隐私相册本地锁',
     );
   }
 
@@ -487,12 +770,17 @@ class PrivacyLockService {
     final hash = hashPin(normalizedNew, salt);
     await _storage.write(_kPinSalt, salt);
     await _storage.write(_kPinHash, hash);
+    String? newlyGeneratedRecovery;
+    if (!_hasRecoveryCode) {
+      newlyGeneratedRecovery = await _rotateRecoveryCode();
+    }
     await _resetFailureCounters();
     _isLockEnabled = true;
     _isSessionUnlocked = true;
-    return const PinVerifyResult(
+    return PinVerifyResult(
       status: PinVerifyStatus.success,
       message: 'PIN 码已更新',
+      recoveryCode: newlyGeneratedRecovery,
     );
   }
 
@@ -508,16 +796,7 @@ class PrivacyLockService {
     final check = await verifyPin(currentPin);
     if (!check.isSuccess) return check;
 
-    await _storage.delete(_kPinHash);
-    await _storage.delete(_kPinSalt);
-    await _storage.delete(_kFailedAttempts);
-    await _storage.delete(_kLockoutUntilMs);
-    await _storage.delete(_kBiometricEnabled);
-    _isLockEnabled = false;
-    _isSessionUnlocked = false;
-    _biometricEnabled = false;
-    _failedAttempts = 0;
-    _lockoutUntil = null;
+    await _clearAllLockData();
     return const PinVerifyResult(
       status: PinVerifyStatus.success,
       message: '已关闭隐私相册本地锁',
@@ -574,6 +853,97 @@ class PrivacyLockService {
     _isSessionUnlocked = false;
   }
 
+  Future<String> _rotateRecoveryCode() async {
+    final code = generateRecoveryCode();
+    final salt = generateSalt();
+    final hash = hashRecoveryCode(code, salt);
+    await _storage.write(_kRecoverySalt, salt);
+    await _storage.write(_kRecoveryHash, hash);
+    _hasRecoveryCode = true;
+    return code;
+  }
+
+  Future<PinVerifyResult> _recordFailedAttempt({
+    required PinVerifyStatus wrongStatus,
+    required String wrongLabel,
+  }) async {
+    _failedAttempts += 1;
+    await _storage.write(_kFailedAttempts, '$_failedAttempts');
+    final nextCooldown = cooldownDurationForFailures(_failedAttempts);
+    if (nextCooldown > Duration.zero) {
+      final until = _clock().add(nextCooldown);
+      _lockoutUntil = until;
+      await _storage.write(_kLockoutUntilMs, '${until.millisecondsSinceEpoch}');
+      return PinVerifyResult(
+        status: PinVerifyStatus.lockedOut,
+        remainingCooldown: nextCooldown,
+        message: '连续输错 $_failedAttempts 次，请 ${nextCooldown.inSeconds} 秒后再试',
+      );
+    }
+
+    final left = (maxAttemptsBeforeCooldown - _failedAttempts)
+        .clamp(1, maxAttemptsBeforeCooldown);
+    return PinVerifyResult(
+      status: wrongStatus,
+      remainingAttemptsBeforeLockout: left,
+      message: '$wrongLabel不正确，还可尝试 $left 次',
+    );
+  }
+
+  Future<PinVerifyResult?> _verifyDeviceOwnerForReset({
+    required String subtitle,
+  }) async {
+    final available = await _biometricBridge.isAvailable();
+    _biometricAvailable = available;
+    if (!available) {
+      return const PinVerifyResult(
+        status: PinVerifyStatus.deviceAuthUnavailable,
+        message: '设备未启用生物识别或锁屏密码，请改用恢复码重置',
+      );
+    }
+    final outcome = await _biometricBridge.authenticateWithDeviceCredential(
+      title: resetDeviceAuthTitle,
+      subtitle: subtitle,
+    );
+    if (outcome.isAuthenticated) return null;
+    if (outcome.isCancelled) {
+      return const PinVerifyResult(
+        status: PinVerifyStatus.deviceAuthCancelled,
+        message: '已取消机主身份验证，未修改隐私锁',
+      );
+    }
+    if (outcome.isUnavailable) {
+      return PinVerifyResult(
+        status: PinVerifyStatus.deviceAuthUnavailable,
+        message: outcome.message.isNotEmpty
+            ? outcome.message
+            : '设备暂不支持系统锁屏验证，请改用恢复码重置',
+      );
+    }
+    return PinVerifyResult(
+      status: PinVerifyStatus.deviceAuthFailed,
+      message: outcome.message.isNotEmpty
+          ? outcome.message
+          : '机主身份验证未通过，未修改隐私锁',
+    );
+  }
+
+  Future<void> _clearAllLockData() async {
+    await _storage.delete(_kPinHash);
+    await _storage.delete(_kPinSalt);
+    await _storage.delete(_kRecoveryHash);
+    await _storage.delete(_kRecoverySalt);
+    await _storage.delete(_kFailedAttempts);
+    await _storage.delete(_kLockoutUntilMs);
+    await _storage.delete(_kBiometricEnabled);
+    _isLockEnabled = false;
+    _isSessionUnlocked = false;
+    _biometricEnabled = false;
+    _hasRecoveryCode = false;
+    _failedAttempts = 0;
+    _lockoutUntil = null;
+  }
+
   Future<void> _resetFailureCounters() async {
     _failedAttempts = 0;
     _lockoutUntil = null;
@@ -590,6 +960,7 @@ class PrivacyLockState {
     this.isSessionUnlocked = false,
     this.biometricAvailable = false,
     this.biometricEnabled = false,
+    this.hasRecoveryCode = false,
     this.failedAttempts = 0,
     this.lockoutUntil,
   });
@@ -599,11 +970,18 @@ class PrivacyLockState {
   final bool isSessionUnlocked;
   final bool biometricAvailable;
   final bool biometricEnabled;
+  final bool hasRecoveryCode;
   final int failedAttempts;
   final DateTime? lockoutUntil;
 
   /// 是否需要拦截访问隐私相册。
   bool get requiresUnlock => isLockEnabled && !isSessionUnlocked;
+
+  /// 设备是否支持生物识别或系统锁屏凭据。
+  bool get canUseBiometrics => biometricAvailable;
+
+  /// 用户已开启快捷解锁且设备支持生物识别/锁屏凭据。
+  bool get shouldPreferBiometric => biometricAvailable && biometricEnabled;
 
   Duration remainingCooldownAt(DateTime now) {
     final until = lockoutUntil;
@@ -620,6 +998,8 @@ class PrivacyLockNotifier extends StateNotifier<PrivacyLockState> {
 
   final PrivacyLockService _service;
 
+  bool get isInCooldown => _service.isInCooldown;
+
   PrivacyLockState _snapshot() {
     return PrivacyLockState(
       initialized: _service.isInitialized,
@@ -627,6 +1007,7 @@ class PrivacyLockNotifier extends StateNotifier<PrivacyLockState> {
       isSessionUnlocked: _service.isSessionUnlocked,
       biometricAvailable: _service.biometricAvailable,
       biometricEnabled: _service.biometricEnabled,
+      hasRecoveryCode: _service.hasRecoveryCode,
       failedAttempts: _service.failedAttempts,
       lockoutUntil: _service.lockoutUntil,
     );
@@ -640,6 +1021,12 @@ class PrivacyLockNotifier extends StateNotifier<PrivacyLockState> {
     return state;
   }
 
+  Future<PinVerifyResult> setupPin(
+    String pin, {
+    bool? enableBiometric,
+  }) =>
+      setPin(pin, enableBiometric: enableBiometric);
+
   Future<PinVerifyResult> setPin(
     String pin, {
     bool? enableBiometric,
@@ -652,6 +1039,46 @@ class PrivacyLockNotifier extends StateNotifier<PrivacyLockState> {
 
   Future<PinVerifyResult> verifyPin(String pin) async {
     final res = await _service.verifyPin(pin);
+    if (!mounted) return res;
+    state = _snapshot();
+    return res;
+  }
+
+  Future<PinVerifyResult> verifyRecoveryCode(String recoveryCode) async {
+    final res = await _service.verifyRecoveryCode(recoveryCode);
+    if (!mounted) return res;
+    state = _snapshot();
+    return res;
+  }
+
+  Future<PinVerifyResult> resetPinWithDeviceAuth(String newPin) async {
+    final res = await _service.resetPinWithDeviceAuth(newPin);
+    if (!mounted) return res;
+    state = _snapshot();
+    return res;
+  }
+
+  Future<PinVerifyResult> disablePinWithDeviceAuth() async {
+    final res = await _service.disablePinWithDeviceAuth();
+    if (!mounted) return res;
+    state = _snapshot();
+    return res;
+  }
+
+  Future<PinVerifyResult> resetPinWithRecoveryCode(
+    String recoveryCode,
+    String newPin,
+  ) async {
+    final res = await _service.resetPinWithRecoveryCode(recoveryCode, newPin);
+    if (!mounted) return res;
+    state = _snapshot();
+    return res;
+  }
+
+  Future<PinVerifyResult> disablePinWithRecoveryCode(
+    String recoveryCode,
+  ) async {
+    final res = await _service.disablePinWithRecoveryCode(recoveryCode);
     if (!mounted) return res;
     state = _snapshot();
     return res;
