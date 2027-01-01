@@ -10,6 +10,7 @@ abstract final class PromptBuilder {
   static const int maxOcrSummaryRunes = 200;
   static const int maxFileNameHintRunes = 40;
   static const int maxRefVerifyOcrCompactChars = 80;
+  static const int maxReasonRunes = 600;
 
   static final RegExp _noiseFileNamePattern = RegExp(
     r'^(?:img|pxl|vid|dcim|dsc|mvimg|screenshot|screenshots|mmexport|wx_camera|micromsg|photo|save|image|pic)(?:[_-].*|\d.*)?$'
@@ -405,7 +406,7 @@ abstract final class PromptBuilder {
     final rawReason = (decoded['reason'] as String?)?.trim() ?? '';
     final reason = _takeRunes(
       rawReason.replaceAll(RegExp(r'[\r\n]+'), ' '),
-      160,
+      maxReasonRunes,
     ).trim();
 
     final tags = <String>[];

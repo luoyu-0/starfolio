@@ -433,5 +433,33 @@ void main() {
       );
       expect(parsedSecondary.confidence, lessThanOrEqualTo(0.78));
     });
+
+    test('parseAiClassificationJson preserves detailed reason up to maxReasonRunes',
+        () {
+      final detailedReason =
+          '画面为二次元风格插画，角色名为AURELIS。经与参考样图逐项核对：1.发色瞳色不符；2.标志特征不符；3.角形差异。${'补充对比说明' * 35}';
+      expect(detailedReason.runes.length, greaterThan(160));
+      expect(detailedReason.runes.length, lessThan(PromptBuilder.maxReasonRunes));
+
+      final parsedDetailed = PromptBuilder.parseAiClassificationJson(
+        rawContent:
+            '{"category_id":"cat-a","reason":"$detailedReason","confidence":0.8,"suggested_name":"测试","tags":["测试"]}',
+        validEnabledCategoryIds: {'cat-a', 'cat-b'},
+        confidenceThreshold: 0.65,
+      );
+      expect(parsedDetailed.reason, detailedReason);
+
+      final overlyLongReason = '长' * (PromptBuilder.maxReasonRunes + 80);
+      final parsedTruncated = PromptBuilder.parseAiClassificationJson(
+        rawContent:
+            '{"category_id":"cat-a","reason":"$overlyLongReason","confidence":0.8,"suggested_name":"测试","tags":["测试"]}',
+        validEnabledCategoryIds: {'cat-a', 'cat-b'},
+        confidenceThreshold: 0.65,
+      );
+      expect(
+        parsedTruncated.reason.runes.length,
+        PromptBuilder.maxReasonRunes,
+      );
+    });
   });
 }

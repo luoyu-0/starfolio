@@ -1817,10 +1817,10 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                                   borderRadius: BorderRadius.circular(20),
                                   blurSigma: 16,
                                   padding: const EdgeInsets.fromLTRB(
-                                    12,
+                                    14,
+                                    10,
                                     8,
-                                    6,
-                                    8,
+                                    10,
                                   ),
                                   child: Row(
                                     children: [
@@ -1848,12 +1848,12 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                                       const SizedBox(width: 6),
                                       FilledButton.tonal(
                                         style: FilledButton.styleFrom(
-                                          visualDensity: VisualDensity.compact,
+                                          minimumSize: const Size(0, 34),
                                           padding: const EdgeInsets.symmetric(
-                                            horizontal: 10,
-                                            vertical: 6,
+                                            horizontal: 14,
+                                            vertical: 8,
                                           ),
-                                          minimumSize: Size.zero,
+                                          shape: const StadiumBorder(),
                                           tapTargetSize:
                                               MaterialTapTargetSize.shrinkWrap,
                                         ),
@@ -1863,8 +1863,8 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                                         child: Text(
                                           _teachAiPrompt!.actionLabel,
                                           style: const TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w700,
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w600,
                                           ),
                                         ),
                                       ),
