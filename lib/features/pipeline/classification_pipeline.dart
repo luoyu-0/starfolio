@@ -132,6 +132,8 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
   int _generation = 0;
   Timer? _revisionThrottleTimer;
   DateTime _lastRevisionBump = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _silentSyncing = false;
+  DateTime _lastSilentSyncAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   @override
   void dispose() {
@@ -177,6 +179,39 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
         _ref.read(dataRevisionProvider.notifier).state++;
       },
     );
+  }
+
+  /// 纯本地无感增量同步（冷启/回前台/MediaStore 变动触发）：
+  /// - 仅在已授权时静默运行，绝不弹出权限窗、不展示顶部横幅、不重算去重哈希、不消耗 AI Token；
+  /// - 仅在检出新增、修改或外部删除媒体时才刷新界面。
+  Future<void> silentSyncNewMedia({bool force = false}) async {
+    if (_silentSyncing || state.isBusy) return;
+    final now = DateTime.now();
+    if (!force &&
+        now.difference(_lastSilentSyncAt) < const Duration(seconds: 8)) {
+      return;
+    }
+    _silentSyncing = true;
+    try {
+      final hasPerm = await _scanner.hasPermissionSilently();
+      if (!hasPerm || !mounted || state.isBusy) return;
+      _lastSilentSyncAt = DateTime.now();
+
+      final summary = await _scanner.incrementalScan(
+        excludedAlbumNames: _settings.excludedAlbums.toSet(),
+        excludeAppResources: _settings.excludeAppResourceDirs,
+        onlyUserPhotoDirs: _settings.scanUserDirsOnly,
+        computeDuplicateHashes: false,
+      );
+      if (!mounted) return;
+      if (summary.newOrModifiedCount > 0 || summary.removedCount > 0) {
+        _bumpDataRevision(immediate: true);
+      }
+    } catch (_) {
+      // 静默同步异常不影响前台正常浏览，手动扫描可兜底。
+    } finally {
+      _silentSyncing = false;
+    }
   }
 
   /// 仅执行增量扫描（图片 + 视频 + 重复聚类），绝不自动触发 AI 分类。

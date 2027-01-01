@@ -662,7 +662,7 @@ class AppDatabase extends _$AppDatabase {
     });
   }
 
-  Future<void> markMissingPhotosNotIn(Set<String> activeMediaStoreIds) async {
+  Future<int> markMissingPhotosNotIn(Set<String> activeMediaStoreIds) async {
     final rows = await customSelect(
       "SELECT id, media_store_id FROM photos WHERE status != 'missing'",
     ).get();
@@ -673,7 +673,7 @@ class AppDatabase extends _$AppDatabase {
         missingIds.add(r.read<String>('id'));
       }
     }
-    if (missingIds.isEmpty) return;
+    if (missingIds.isEmpty) return 0;
     final now = DateTime.now().millisecondsSinceEpoch;
     await batch((b) {
       for (final id in missingIds) {
@@ -688,6 +688,7 @@ class AppDatabase extends _$AppDatabase {
         );
       }
     });
+    return missingIds.length;
   }
 
   /// 读取「待归类（uncategorized）」中待自动分类上传的照片（排除回收站与视频）。

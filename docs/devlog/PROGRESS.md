@@ -28,23 +28,26 @@
 - **第 21 轮：多选点图放大与角标热区分离、视频播放旋转校正、深色底栏对比度与精简播放条**：已完成。
 - **第 22 轮：顶部搜索框点击热区扩大与用量页精简（移除两项柱状对比卡片）**：已完成。
 - **第 23 轮：多选删除零闪白、带撤销 SnackBar 1.5s 准时关闭与全应用灵动微动效升级**：已完成。
-- **第 24 轮：冷启动性能优化、AOT Release 正式包落地、编辑器悬浮条形变与多选删除 FLIP 补位**：**已完成代码、测试、Release 打包覆盖安装与提交**。
+- **第 24 轮：冷启动性能优化、AOT Release 正式包（含 ML Kit R8 修复）、无感自动增量同步、编辑器悬浮条形变与多选删除 FLIP 补位**：**已完成代码、测试、真机冷启动 321ms/120Hz 满帧实测与提交**。
 
 ## 本轮完成清单
 
-- [x] 根治冷启动及前几十秒交互迟滞（方案 C）：
+- [x] 根治冷启动及前几十秒交互迟滞（方案 C + ML Kit R8 修复）：
   - `main.dart` 将 `BackgroundSyncService.initialize()` 延后至首帧后异步执行，消除冷启首屏前主线程阻塞；
   - `AppDatabase.beforeOpen` 开启 `WAL + synchronous=NORMAL`、幂等创建 5 个高频复合二级索引、合并 v4/v5 列检查并仅在建库/升级执行、系统类与孤儿自愈改为只读先行探测（无缺项零写盘），并将 `getCategorySummaries()` 的 N+1 循环合并为 2 条单遍聚合 SQL；
-  - `android/app/proguard-rules.pro` 补齐 `com.starfolio.album.**` 与 WorkManager R8 防混淆规则，产出全量 ABI AOT Release APK（94.5MB，较 Debug 包 215MB 缩减 56%）并覆盖安装至真机 `2710407a`（保留本地数据与配置）
+  - `android/app/proguard-rules.pro` 全面保留 `com.google.mlkit.**`、`com.google.android.gms.internal.mlkit_**`、`com.google.firebase.components.**`（含 `ComponentRegistrar`）、`com.starfolio.album.**` 与 WorkManager，根治首次 Release 包 `MlKitInitProvider` 依赖被 R8 混淆导致的启动闪退
+- [x] 纯本地无感自动增量同步（手动扫描转为兜底）：
+  - `MediaScanService` 新增无弹窗 `hasPermissionSilently()` 与 `removedCount` 返回；`ClassificationPipelineNotifier` 新增 `silentSyncNewMedia()`（重入锁 + 8s 冷却 + 跳过 dHash 聚类 + 零 AI 扣费 + 仅在确有增删时刷新 UI）；
+  - `AppShell` 在首帧后 600ms、切回前台（`resumed`）及前台运行期间常驻 `PhotoManager` 变更监听自动触发无感同步，体验贴近原生系统相册
 - [x] 打磨图片编辑器标记模块悬浮参数条切换动效：`ImageEditorPage._buildFloatingPanel` 合并裁切与标记为同一底边锚定的 `AnimatedContainer` + `ClipRRect` + `AnimatedSize(alignment: Alignment.bottomCenter)` 容器，内部 `AnimatedSwitcher` 改为底部对齐与非对称快速淡出/柔和上浮，消除切换子工具时的高度跳变与居中叠影
 - [x] 升级多选删除自动补位为同帧零闪跳 FLIP 二维滑行动画：`CategoryPhotosPage` 在移除项同帧基于当前视口与分组槽位预计算留存瓦片二维位移差，通过 `AnimationController`（280ms）+ GPU `Transform.translate` 平滑滑入新坑位，彻底消除 `SliverGrid` 删除后的瞬移闪跳感
 
 ## 最新验证基线
 
-- `flutter analyze`：`No issues found!`（7.3s）
+- `flutter analyze`：`No issues found!`（4.9s）
 - `flutter test --no-pub`：138/138 全部通过（含 4 视口响应式布局、编辑器与多选删除回归测试）
-- APK 构建：`build/app/outputs/flutter-apk/app-release.apk` 成功（94.5MB，AOT + R8 + 图标裁剪 98.9%）
-- 真机安装：`2710407a`（`24129PN74C`）无损覆盖安装成功（非 DEBUGGABLE，含 `libapp.so`）
+- APK 构建：`build/app/outputs/flutter-apk/app-release.apk` 成功（94.6MB，AOT + R8 + 图标裁剪 98.9%）
+- 真机实测（`2710407a`）：冷启动 `TotalTime` 从 `977ms` 降至 **`321ms`**，`Choreographer` 从 `Skipped 62 frames` 降至 **0 丢帧**，冷启后首次滑屏从 `405ms / moveCount: 4` 提升至连续 4 次稳定 **`220ms / moveCount: 26`**（120Hz 满帧，零崩溃）
 
 ## 下一步建议
 

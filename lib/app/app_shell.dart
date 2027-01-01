@@ -29,18 +29,20 @@ class _AppShellState extends ConsumerState<AppShell>
   int _selectedIndex = 0;
   bool _observingMediaChanges = false;
   Timer? _realtimeDebounceTimer;
+  Timer? _silentSyncTimer;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    // 首帧渲染后预热其他 Tab 依赖的数据，避免首次滑到右侧「规则/设置」Tab 时卡顿。
+    // 首帧渲染后预热其他 Tab 依赖的数据，避免首次滑到右侧「规则/设置」Tab 时卡顿；
+    // 同时错峰启动前台 MediaStore 监听与一次纯本地无感增量同步（不弹窗、零 AI 扣费）。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final settings = ref.read(settingsProvider);
       ref.read(customCategoriesProvider);
       ref.read(libraryStatsProvider);
-      _syncRealtimeObserver(settings.backgroundAutoClassifyMode);
+      _registerMediaObserver();
+      _scheduleSilentSync(delay: const Duration(milliseconds: 600));
     });
   }
 
@@ -49,6 +51,8 @@ class _AppShellState extends ConsumerState<AppShell>
     WidgetsBinding.instance.removeObserver(this);
     _realtimeDebounceTimer?.cancel();
     _realtimeDebounceTimer = null;
+    _silentSyncTimer?.cancel();
+    _silentSyncTimer = null;
     _unregisterMediaObserver();
     _pageController.dispose();
     super.dispose();
@@ -57,6 +61,10 @@ class _AppShellState extends ConsumerState<AppShell>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      _scheduleSilentSync(
+        delay: const Duration(milliseconds: 400),
+        force: true,
+      );
       final mode = ref.read(settingsProvider).backgroundAutoClassifyMode;
       if (mode == BackgroundAutoClassifyMode.realtime) {
         _scheduleRealtimeAutoOrganize();
@@ -64,20 +72,14 @@ class _AppShellState extends ConsumerState<AppShell>
     }
   }
 
-  void _syncRealtimeObserver(String mode) {
-    if (mode == BackgroundAutoClassifyMode.realtime) {
-      if (_observingMediaChanges) return;
-      try {
-        PhotoManager.addChangeCallback(_onMediaStoreChanged);
-        PhotoManager.startChangeNotify();
-        _observingMediaChanges = true;
-      } catch (_) {
-        // 单元测试或无原生通道环境忽略注册失败。
-      }
-    } else {
-      _realtimeDebounceTimer?.cancel();
-      _realtimeDebounceTimer = null;
-      _unregisterMediaObserver();
+  void _registerMediaObserver() {
+    if (_observingMediaChanges) return;
+    try {
+      PhotoManager.addChangeCallback(_onMediaStoreChanged);
+      PhotoManager.startChangeNotify();
+      _observingMediaChanges = true;
+    } catch (_) {
+      // 单元测试或无原生通道环境忽略注册失败。
     }
   }
 
@@ -92,7 +94,29 @@ class _AppShellState extends ConsumerState<AppShell>
 
   void _onMediaStoreChanged(MethodCall _) {
     if (!mounted) return;
-    _scheduleRealtimeAutoOrganize();
+    _scheduleSilentSync(
+      delay: const Duration(milliseconds: 700),
+      force: true,
+    );
+    final mode = ref.read(settingsProvider).backgroundAutoClassifyMode;
+    if (mode == BackgroundAutoClassifyMode.realtime) {
+      _scheduleRealtimeAutoOrganize();
+    }
+  }
+
+  void _scheduleSilentSync({
+    Duration delay = const Duration(milliseconds: 500),
+    bool force = false,
+  }) {
+    _silentSyncTimer?.cancel();
+    _silentSyncTimer = Timer(delay, () {
+      if (!mounted) return;
+      unawaited(
+        ref
+            .read(classificationPipelineProvider.notifier)
+            .silentSyncNewMedia(force: force),
+      );
+    });
   }
 
   void _scheduleRealtimeAutoOrganize() {
@@ -144,7 +168,12 @@ class _AppShellState extends ConsumerState<AppShell>
   Widget build(BuildContext context) {
     ref.listen<String>(
       settingsProvider.select((s) => s.backgroundAutoClassifyMode),
-      (_, next) => _syncRealtimeObserver(next),
+      (_, next) {
+        if (next != BackgroundAutoClassifyMode.realtime) {
+          _realtimeDebounceTimer?.cancel();
+          _realtimeDebounceTimer = null;
+        }
+      },
     );
     final width = MediaQuery.sizeOf(context).width;
     final useRail = width >= 720;

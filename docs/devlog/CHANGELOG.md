@@ -12,7 +12,10 @@
   - `ImageEditorPage._buildFloatingPanel` 将裁切比例条与标记参数面板统一至同一底边锚定的 `AnimatedContainer` + `ClipRRect` + `AnimatedSize(alignment: Alignment.bottomCenter)` 容器，内部 `AnimatedSwitcher` 改为底部对齐与非对称快速淡出/轻上浮淡入，消除切换子工具时的高度跳变与居中重影。
 - **多选删除同帧零闪跳 FLIP 二维滑行补位**：
   - `CategoryPhotosPage` 在目标项原位缩小淡出（165ms）后，移除列表的同一帧基于当前视口坐标与月份分组槽位预计算留存瓦片二维位移差，通过 `AnimationController`（280ms）与 GPU `Transform.translate` 平滑滑行补位，彻底消除 `SliverGrid` 瞬移闪跳感。
-- **验证**：`flutter analyze` 0 issues；`flutter test --no-pub` 138/138 全部通过；Release APK（94.5MB）成功覆盖安装至真机 `2710407a`。
+- **R8 闪退根治与纯本地无感自动同步（第 24 轮补充）**：
+  - 修复首次 Release 包启动时因缺少 `com.google.mlkit.common.**` / `com.google.firebase.components.**` 保留规则导致 `MlKitInitProvider` 抛出 `Unsatisfied dependency` 闪退的问题，在 `proguard-rules.pro` 完整保留 ML Kit 与 Firebase Components DI 框架。
+  - 新增纯本地无感自动同步：`MediaScanService.hasPermissionSilently()`（不弹权限窗）+ `markMissingPhotosNotIn()` 返回删失计数；`ClassificationPipelineNotifier.silentSyncNewMedia()`（重入锁 + 8s 冷却 + 跳过去重聚类 + 零 AI 扣费 + 仅在有增删时刷新 UI）；`AppShell` 在首帧后 600ms、切回前台（`resumed`）及前台运行期间常驻 `PhotoManager` 变更监听自动同步，手动扫描退居兜底与全量去重聚类入口。
+- **验证**：`flutter analyze` 0 issues；`flutter test --no-pub` 138/138 全部通过；Release APK（94.6MB）覆盖安装真机 `2710407a` 实测冷启 `321ms`（原 `977ms`）、0 丢帧、首滑 `220ms / moveCount: 26`（120Hz 满帧）且零崩溃。
 
 ## 2027-01-01（第二十三轮）— 多选删除零闪白、SnackBar 准时关闭与全应用灵动动效升级
 

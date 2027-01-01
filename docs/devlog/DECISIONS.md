@@ -206,4 +206,5 @@
   - **AOT Release + 冷启轻量化**：延后 `BackgroundSyncService.initialize()` 至首帧后；SQLite 开启 `WAL + NORMAL`、补齐 5 个复合二级索引、将冷启系统类/孤儿检查改为只读先行探测、将 `getCategorySummaries` 合并为 2 条聚合 SQL；完善 `proguard-rules.pro` 产出全 ABI AOT Release APK（94.5MB）无损覆盖真机。
   - **底边锚定液态形变悬浮条**：`ImageEditorPage._buildFloatingPanel` 统一为 `AnimatedContainer` + `ClipRRect` + `AnimatedSize(alignment: Alignment.bottomCenter)`，内部采用底部对齐非对称淡出/上浮淡入，保证底边稳贴工具栏、顶边丝滑伸缩。
   - **同帧零闪跳 FLIP 二维滑行补位**：`CategoryPhotosPage` 在列表移除同帧预计算留存可见瓦片的二维槽位偏移（涵盖同行左移、跨行折行与前序分组行数变化上移），首帧即带 `Transform.translate` 停在原坐标，随后由 280ms GPU 合成层动画平滑滑入新坑位。
-- **状态**：已采纳并由 `flutter analyze`、`flutter test`（138/138）及 Release 真机包校验守护。
+  - **无感自动增量同步**：`AppShell` 在首帧后 600ms、切回前台及前台 `PhotoManager` 变更时自动触发纯本地 `silentSyncNewMedia`（无权限窗、跳过 dHash 聚类、零 AI 扣费、无变动不刷新 UI），将手动扫描定位为全量兜底与去重聚类入口；同步在 `proguard-rules.pro` 完整保留 `com.google.mlkit.**` 与 `com.google.firebase.components.**` 避免 Release R8 误裁 `MlKitInitProvider` 依赖。
+- **状态**：已采纳并由 `flutter analyze`、`flutter test`（138/138）及 Release 真机冷启 `321ms / 120Hz` 实测守护。

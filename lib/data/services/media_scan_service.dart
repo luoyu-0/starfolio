@@ -37,6 +37,7 @@ class MediaScanSummary {
     required this.duplicatePhotoCount,
     required this.totalPendingCount,
     this.videoCount = 0,
+    this.removedCount = 0,
   });
 
   final int scannedCount;
@@ -45,6 +46,7 @@ class MediaScanSummary {
   final int duplicatePhotoCount;
   final int totalPendingCount;
   final int videoCount;
+  final int removedCount;
 }
 
 /// 基于 photo_manager 的增量 MediaStore 扫描器：
@@ -58,15 +60,30 @@ class MediaScanService {
   static const int _pageSize = 120;
   static const int _hashChunkBytes = 64 * 1024;
 
+  static const PermissionRequestOption _mediaPermissionOption =
+      PermissionRequestOption(
+    androidPermission: AndroidPermission(
+      type: RequestType.common,
+      mediaLocation: true,
+    ),
+  );
+
   Future<PermissionState> requestPermission() {
     return PhotoManager.requestPermissionExtend(
-      requestOption: const PermissionRequestOption(
-        androidPermission: AndroidPermission(
-          type: RequestType.common,
-          mediaLocation: true,
-        ),
-      ),
+      requestOption: _mediaPermissionOption,
     );
+  }
+
+  /// 静默检查当前是否已获得相册读取权限（绝不弹出系统授权对话框）。
+  Future<bool> hasPermissionSilently() async {
+    try {
+      final state = await PhotoManager.getPermissionState(
+        requestOption: _mediaPermissionOption,
+      );
+      return state.hasAccess;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<List<AlbumFolderInfo>> fetchAlbums() async {
@@ -120,7 +137,7 @@ class MediaScanService {
       hasAll: true,
     );
     if (paths.isEmpty) {
-      await _db.markMissingPhotosNotIn(const {});
+      final removedCount = await _db.markMissingPhotosNotIn(const {});
       return MediaScanSummary(
         scannedCount: 0,
         newOrModifiedCount: 0,
@@ -128,6 +145,7 @@ class MediaScanService {
         duplicatePhotoCount: 0,
         totalPendingCount: await _db.countPendingPhotos(),
         videoCount: await _db.countVideoPhotos(),
+        removedCount: removedCount,
       );
     }
 
@@ -382,7 +400,7 @@ class MediaScanService {
       onPageSynced?.call();
     }
 
-    await _db.markMissingPhotosNotIn(activeIds);
+    final removedCount = await _db.markMissingPhotosNotIn(activeIds);
 
     var duplicatePhotoCount = 0;
     if (computeDuplicateHashes) {
@@ -396,6 +414,7 @@ class MediaScanService {
       duplicatePhotoCount: duplicatePhotoCount,
       totalPendingCount: await _db.countPendingPhotos(),
       videoCount: videoCount,
+      removedCount: removedCount,
     );
   }
 
