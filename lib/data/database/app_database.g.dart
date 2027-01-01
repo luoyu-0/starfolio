@@ -192,6 +192,41 @@ class $PhotosTable extends Photos with TableInfo<$PhotosTable, Photo> {
     requiredDuringInsert: false,
     defaultValue: const Constant('image/jpeg'),
   );
+  static const VerificationMeta _mediaTypeMeta = const VerificationMeta(
+    'mediaType',
+  );
+  @override
+  late final GeneratedColumn<String> mediaType = GeneratedColumn<String>(
+    'media_type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('image'),
+  );
+  static const VerificationMeta _durationMsMeta = const VerificationMeta(
+    'durationMs',
+  );
+  @override
+  late final GeneratedColumn<int> durationMs = GeneratedColumn<int>(
+    'duration_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _deletedAtMeta = const VerificationMeta(
+    'deletedAt',
+  );
+  @override
+  late final GeneratedColumn<int> deletedAt = GeneratedColumn<int>(
+    'deleted_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _ocrTextMeta = const VerificationMeta(
     'ocrText',
   );
@@ -281,6 +316,9 @@ class $PhotosTable extends Photos with TableInfo<$PhotosTable, Photo> {
     width,
     height,
     mimeType,
+    mediaType,
+    durationMs,
+    deletedAt,
     ocrText,
     privacyFlag,
     privacyHitReason,
@@ -425,6 +463,24 @@ class $PhotosTable extends Photos with TableInfo<$PhotosTable, Photo> {
         mimeType.isAcceptableOrUnknown(data['mime_type']!, _mimeTypeMeta),
       );
     }
+    if (data.containsKey('media_type')) {
+      context.handle(
+        _mediaTypeMeta,
+        mediaType.isAcceptableOrUnknown(data['media_type']!, _mediaTypeMeta),
+      );
+    }
+    if (data.containsKey('duration_ms')) {
+      context.handle(
+        _durationMsMeta,
+        durationMs.isAcceptableOrUnknown(data['duration_ms']!, _durationMsMeta),
+      );
+    }
+    if (data.containsKey('deleted_at')) {
+      context.handle(
+        _deletedAtMeta,
+        deletedAt.isAcceptableOrUnknown(data['deleted_at']!, _deletedAtMeta),
+      );
+    }
     if (data.containsKey('ocr_text')) {
       context.handle(
         _ocrTextMeta,
@@ -545,6 +601,18 @@ class $PhotosTable extends Photos with TableInfo<$PhotosTable, Photo> {
         DriftSqlType.string,
         data['${effectivePrefix}mime_type'],
       )!,
+      mediaType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}media_type'],
+      )!,
+      durationMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}duration_ms'],
+      )!,
+      deletedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}deleted_at'],
+      ),
       ocrText: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}ocr_text'],
@@ -595,6 +663,9 @@ class Photo extends DataClass implements Insertable<Photo> {
   final int width;
   final int height;
   final String mimeType;
+  final String mediaType;
+  final int durationMs;
+  final int? deletedAt;
   final String ocrText;
   final bool privacyFlag;
   final String privacyHitReason;
@@ -618,6 +689,9 @@ class Photo extends DataClass implements Insertable<Photo> {
     required this.width,
     required this.height,
     required this.mimeType,
+    required this.mediaType,
+    required this.durationMs,
+    this.deletedAt,
     required this.ocrText,
     required this.privacyFlag,
     required this.privacyHitReason,
@@ -648,6 +722,11 @@ class Photo extends DataClass implements Insertable<Photo> {
     map['width'] = Variable<int>(width);
     map['height'] = Variable<int>(height);
     map['mime_type'] = Variable<String>(mimeType);
+    map['media_type'] = Variable<String>(mediaType);
+    map['duration_ms'] = Variable<int>(durationMs);
+    if (!nullToAbsent || deletedAt != null) {
+      map['deleted_at'] = Variable<int>(deletedAt);
+    }
     map['ocr_text'] = Variable<String>(ocrText);
     map['privacy_flag'] = Variable<bool>(privacyFlag);
     map['privacy_hit_reason'] = Variable<String>(privacyHitReason);
@@ -681,6 +760,11 @@ class Photo extends DataClass implements Insertable<Photo> {
       width: Value(width),
       height: Value(height),
       mimeType: Value(mimeType),
+      mediaType: Value(mediaType),
+      durationMs: Value(durationMs),
+      deletedAt: deletedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(deletedAt),
       ocrText: Value(ocrText),
       privacyFlag: Value(privacyFlag),
       privacyHitReason: Value(privacyHitReason),
@@ -714,6 +798,9 @@ class Photo extends DataClass implements Insertable<Photo> {
       width: serializer.fromJson<int>(json['width']),
       height: serializer.fromJson<int>(json['height']),
       mimeType: serializer.fromJson<String>(json['mimeType']),
+      mediaType: serializer.fromJson<String>(json['mediaType']),
+      durationMs: serializer.fromJson<int>(json['durationMs']),
+      deletedAt: serializer.fromJson<int?>(json['deletedAt']),
       ocrText: serializer.fromJson<String>(json['ocrText']),
       privacyFlag: serializer.fromJson<bool>(json['privacyFlag']),
       privacyHitReason: serializer.fromJson<String>(json['privacyHitReason']),
@@ -742,6 +829,9 @@ class Photo extends DataClass implements Insertable<Photo> {
       'width': serializer.toJson<int>(width),
       'height': serializer.toJson<int>(height),
       'mimeType': serializer.toJson<String>(mimeType),
+      'mediaType': serializer.toJson<String>(mediaType),
+      'durationMs': serializer.toJson<int>(durationMs),
+      'deletedAt': serializer.toJson<int?>(deletedAt),
       'ocrText': serializer.toJson<String>(ocrText),
       'privacyFlag': serializer.toJson<bool>(privacyFlag),
       'privacyHitReason': serializer.toJson<String>(privacyHitReason),
@@ -768,6 +858,9 @@ class Photo extends DataClass implements Insertable<Photo> {
     int? width,
     int? height,
     String? mimeType,
+    String? mediaType,
+    int? durationMs,
+    Value<int?> deletedAt = const Value.absent(),
     String? ocrText,
     bool? privacyFlag,
     String? privacyHitReason,
@@ -793,6 +886,9 @@ class Photo extends DataClass implements Insertable<Photo> {
     width: width ?? this.width,
     height: height ?? this.height,
     mimeType: mimeType ?? this.mimeType,
+    mediaType: mediaType ?? this.mediaType,
+    durationMs: durationMs ?? this.durationMs,
+    deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
     ocrText: ocrText ?? this.ocrText,
     privacyFlag: privacyFlag ?? this.privacyFlag,
     privacyHitReason: privacyHitReason ?? this.privacyHitReason,
@@ -836,6 +932,11 @@ class Photo extends DataClass implements Insertable<Photo> {
       width: data.width.present ? data.width.value : this.width,
       height: data.height.present ? data.height.value : this.height,
       mimeType: data.mimeType.present ? data.mimeType.value : this.mimeType,
+      mediaType: data.mediaType.present ? data.mediaType.value : this.mediaType,
+      durationMs: data.durationMs.present
+          ? data.durationMs.value
+          : this.durationMs,
+      deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
       ocrText: data.ocrText.present ? data.ocrText.value : this.ocrText,
       privacyFlag: data.privacyFlag.present
           ? data.privacyFlag.value
@@ -870,6 +971,9 @@ class Photo extends DataClass implements Insertable<Photo> {
           ..write('width: $width, ')
           ..write('height: $height, ')
           ..write('mimeType: $mimeType, ')
+          ..write('mediaType: $mediaType, ')
+          ..write('durationMs: $durationMs, ')
+          ..write('deletedAt: $deletedAt, ')
           ..write('ocrText: $ocrText, ')
           ..write('privacyFlag: $privacyFlag, ')
           ..write('privacyHitReason: $privacyHitReason, ')
@@ -898,6 +1002,9 @@ class Photo extends DataClass implements Insertable<Photo> {
     width,
     height,
     mimeType,
+    mediaType,
+    durationMs,
+    deletedAt,
     ocrText,
     privacyFlag,
     privacyHitReason,
@@ -925,6 +1032,9 @@ class Photo extends DataClass implements Insertable<Photo> {
           other.width == this.width &&
           other.height == this.height &&
           other.mimeType == this.mimeType &&
+          other.mediaType == this.mediaType &&
+          other.durationMs == this.durationMs &&
+          other.deletedAt == this.deletedAt &&
           other.ocrText == this.ocrText &&
           other.privacyFlag == this.privacyFlag &&
           other.privacyHitReason == this.privacyHitReason &&
@@ -950,6 +1060,9 @@ class PhotosCompanion extends UpdateCompanion<Photo> {
   final Value<int> width;
   final Value<int> height;
   final Value<String> mimeType;
+  final Value<String> mediaType;
+  final Value<int> durationMs;
+  final Value<int?> deletedAt;
   final Value<String> ocrText;
   final Value<bool> privacyFlag;
   final Value<String> privacyHitReason;
@@ -974,6 +1087,9 @@ class PhotosCompanion extends UpdateCompanion<Photo> {
     this.width = const Value.absent(),
     this.height = const Value.absent(),
     this.mimeType = const Value.absent(),
+    this.mediaType = const Value.absent(),
+    this.durationMs = const Value.absent(),
+    this.deletedAt = const Value.absent(),
     this.ocrText = const Value.absent(),
     this.privacyFlag = const Value.absent(),
     this.privacyHitReason = const Value.absent(),
@@ -999,6 +1115,9 @@ class PhotosCompanion extends UpdateCompanion<Photo> {
     this.width = const Value.absent(),
     this.height = const Value.absent(),
     this.mimeType = const Value.absent(),
+    this.mediaType = const Value.absent(),
+    this.durationMs = const Value.absent(),
+    this.deletedAt = const Value.absent(),
     this.ocrText = const Value.absent(),
     this.privacyFlag = const Value.absent(),
     this.privacyHitReason = const Value.absent(),
@@ -1028,6 +1147,9 @@ class PhotosCompanion extends UpdateCompanion<Photo> {
     Expression<int>? width,
     Expression<int>? height,
     Expression<String>? mimeType,
+    Expression<String>? mediaType,
+    Expression<int>? durationMs,
+    Expression<int>? deletedAt,
     Expression<String>? ocrText,
     Expression<bool>? privacyFlag,
     Expression<String>? privacyHitReason,
@@ -1053,6 +1175,9 @@ class PhotosCompanion extends UpdateCompanion<Photo> {
       if (width != null) 'width': width,
       if (height != null) 'height': height,
       if (mimeType != null) 'mime_type': mimeType,
+      if (mediaType != null) 'media_type': mediaType,
+      if (durationMs != null) 'duration_ms': durationMs,
+      if (deletedAt != null) 'deleted_at': deletedAt,
       if (ocrText != null) 'ocr_text': ocrText,
       if (privacyFlag != null) 'privacy_flag': privacyFlag,
       if (privacyHitReason != null) 'privacy_hit_reason': privacyHitReason,
@@ -1080,6 +1205,9 @@ class PhotosCompanion extends UpdateCompanion<Photo> {
     Value<int>? width,
     Value<int>? height,
     Value<String>? mimeType,
+    Value<String>? mediaType,
+    Value<int>? durationMs,
+    Value<int?>? deletedAt,
     Value<String>? ocrText,
     Value<bool>? privacyFlag,
     Value<String>? privacyHitReason,
@@ -1105,6 +1233,9 @@ class PhotosCompanion extends UpdateCompanion<Photo> {
       width: width ?? this.width,
       height: height ?? this.height,
       mimeType: mimeType ?? this.mimeType,
+      mediaType: mediaType ?? this.mediaType,
+      durationMs: durationMs ?? this.durationMs,
+      deletedAt: deletedAt ?? this.deletedAt,
       ocrText: ocrText ?? this.ocrText,
       privacyFlag: privacyFlag ?? this.privacyFlag,
       privacyHitReason: privacyHitReason ?? this.privacyHitReason,
@@ -1166,6 +1297,15 @@ class PhotosCompanion extends UpdateCompanion<Photo> {
     if (mimeType.present) {
       map['mime_type'] = Variable<String>(mimeType.value);
     }
+    if (mediaType.present) {
+      map['media_type'] = Variable<String>(mediaType.value);
+    }
+    if (durationMs.present) {
+      map['duration_ms'] = Variable<int>(durationMs.value);
+    }
+    if (deletedAt.present) {
+      map['deleted_at'] = Variable<int>(deletedAt.value);
+    }
     if (ocrText.present) {
       map['ocr_text'] = Variable<String>(ocrText.value);
     }
@@ -1209,6 +1349,9 @@ class PhotosCompanion extends UpdateCompanion<Photo> {
           ..write('width: $width, ')
           ..write('height: $height, ')
           ..write('mimeType: $mimeType, ')
+          ..write('mediaType: $mediaType, ')
+          ..write('durationMs: $durationMs, ')
+          ..write('deletedAt: $deletedAt, ')
           ..write('ocrText: $ocrText, ')
           ..write('privacyFlag: $privacyFlag, ')
           ..write('privacyHitReason: $privacyHitReason, ')
@@ -3486,6 +3629,9 @@ typedef $$PhotosTableCreateCompanionBuilder =
       Value<int> width,
       Value<int> height,
       Value<String> mimeType,
+      Value<String> mediaType,
+      Value<int> durationMs,
+      Value<int?> deletedAt,
       Value<String> ocrText,
       Value<bool> privacyFlag,
       Value<String> privacyHitReason,
@@ -3512,6 +3658,9 @@ typedef $$PhotosTableUpdateCompanionBuilder =
       Value<int> width,
       Value<int> height,
       Value<String> mimeType,
+      Value<String> mediaType,
+      Value<int> durationMs,
+      Value<int?> deletedAt,
       Value<String> ocrText,
       Value<bool> privacyFlag,
       Value<String> privacyHitReason,
@@ -3607,6 +3756,21 @@ class $$PhotosTableFilterComposer
 
   ColumnFilters<String> get mimeType => $composableBuilder(
     column: $table.mimeType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get mediaType => $composableBuilder(
+    column: $table.mediaType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get durationMs => $composableBuilder(
+    column: $table.durationMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -3730,6 +3894,21 @@ class $$PhotosTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get mediaType => $composableBuilder(
+    column: $table.mediaType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get durationMs => $composableBuilder(
+    column: $table.durationMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get ocrText => $composableBuilder(
     column: $table.ocrText,
     builder: (column) => ColumnOrderings(column),
@@ -3836,6 +4015,17 @@ class $$PhotosTableAnnotationComposer
   GeneratedColumn<String> get mimeType =>
       $composableBuilder(column: $table.mimeType, builder: (column) => column);
 
+  GeneratedColumn<String> get mediaType =>
+      $composableBuilder(column: $table.mediaType, builder: (column) => column);
+
+  GeneratedColumn<int> get durationMs => $composableBuilder(
+    column: $table.durationMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get deletedAt =>
+      $composableBuilder(column: $table.deletedAt, builder: (column) => column);
+
   GeneratedColumn<String> get ocrText =>
       $composableBuilder(column: $table.ocrText, builder: (column) => column);
 
@@ -3905,6 +4095,9 @@ class $$PhotosTableTableManager
                 Value<int> width = const Value.absent(),
                 Value<int> height = const Value.absent(),
                 Value<String> mimeType = const Value.absent(),
+                Value<String> mediaType = const Value.absent(),
+                Value<int> durationMs = const Value.absent(),
+                Value<int?> deletedAt = const Value.absent(),
                 Value<String> ocrText = const Value.absent(),
                 Value<bool> privacyFlag = const Value.absent(),
                 Value<String> privacyHitReason = const Value.absent(),
@@ -3929,6 +4122,9 @@ class $$PhotosTableTableManager
                 width: width,
                 height: height,
                 mimeType: mimeType,
+                mediaType: mediaType,
+                durationMs: durationMs,
+                deletedAt: deletedAt,
                 ocrText: ocrText,
                 privacyFlag: privacyFlag,
                 privacyHitReason: privacyHitReason,
@@ -3955,6 +4151,9 @@ class $$PhotosTableTableManager
                 Value<int> width = const Value.absent(),
                 Value<int> height = const Value.absent(),
                 Value<String> mimeType = const Value.absent(),
+                Value<String> mediaType = const Value.absent(),
+                Value<int> durationMs = const Value.absent(),
+                Value<int?> deletedAt = const Value.absent(),
                 Value<String> ocrText = const Value.absent(),
                 Value<bool> privacyFlag = const Value.absent(),
                 Value<String> privacyHitReason = const Value.absent(),
@@ -3979,6 +4178,9 @@ class $$PhotosTableTableManager
                 width: width,
                 height: height,
                 mimeType: mimeType,
+                mediaType: mediaType,
+                durationMs: durationMs,
+                deletedAt: deletedAt,
                 ocrText: ocrText,
                 privacyFlag: privacyFlag,
                 privacyHitReason: privacyHitReason,

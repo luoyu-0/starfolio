@@ -36,6 +36,7 @@ class MediaScanSummary {
     required this.excludedCount,
     required this.duplicatePhotoCount,
     required this.totalPendingCount,
+    this.videoCount = 0,
   });
 
   final int scannedCount;
@@ -43,6 +44,7 @@ class MediaScanSummary {
   final int excludedCount;
   final int duplicatePhotoCount;
   final int totalPendingCount;
+  final int videoCount;
 }
 
 /// 基于 photo_manager 的增量 MediaStore 扫描器：
@@ -60,7 +62,7 @@ class MediaScanService {
     return PhotoManager.requestPermissionExtend(
       requestOption: const PermissionRequestOption(
         androidPermission: AndroidPermission(
-          type: RequestType.image,
+          type: RequestType.common,
           mediaLocation: true,
         ),
       ),
@@ -114,7 +116,7 @@ class MediaScanService {
     void Function()? onPageSynced,
   }) async {
     final paths = await PhotoManager.getAssetPathList(
-      type: RequestType.image,
+      type: RequestType.common,
       hasAll: true,
     );
     if (paths.isEmpty) {
@@ -125,6 +127,7 @@ class MediaScanService {
         excludedCount: 0,
         duplicatePhotoCount: 0,
         totalPendingCount: await _db.countPendingPhotos(),
+        videoCount: await _db.countVideoPhotos(),
       );
     }
 
@@ -136,6 +139,7 @@ class MediaScanService {
     var scanned = 0;
     var changed = 0;
     var excluded = 0;
+    var videoCount = 0;
     final normalizedExcluded = excludedAlbumNames
         .map((e) => e.trim().toLowerCase())
         .where((e) => e.isNotEmpty)
@@ -149,6 +153,10 @@ class MediaScanService {
       );
       if (assets.isEmpty) break;
       for (final asset in assets) {
+        final isVideo = asset.type == AssetType.video;
+        if (!isVideo && asset.type != AssetType.image) {
+          continue;
+        }
         scanned++;
         if (scanned % 30 == 0) {
           await Future<void>.delayed(Duration.zero);
@@ -157,6 +165,12 @@ class MediaScanService {
         final relativePath = asset.relativePath ?? '';
         final albumName = _extractAlbumName(relativePath);
         final existing = existingIndex[asset.id];
+
+        // 回收站中的照片/视频在增量扫描时保持软删除状态，绝不自动复活或重新入队。
+        if (existing != null && existing.isTrashed) {
+          continue;
+        }
+
         final isExcluded = MediaPathGuard.shouldExcludeFromScan(
           relativePath: relativePath,
           contentUri: existing?.contentUri ?? '',
@@ -167,6 +181,72 @@ class MediaScanService {
         );
         final dateModifiedMs = asset.modifiedDateTime.millisecondsSinceEpoch;
         final dateTakenMs = asset.createDateTime.millisecondsSinceEpoch;
+
+        // 视频独立归入虚拟「视频」相册：绝不进入待归类 AI 队列、不跑 OCR、不算去重哈希。
+        if (isVideo) {
+          if (isExcluded) {
+            excluded++;
+            continue;
+          }
+          videoCount++;
+          final durationMs = asset.duration * 1000;
+          final videoDisplayName = asset.title?.trim().isNotEmpty == true
+              ? asset.title!.trim()
+              : '${asset.id}.mp4';
+          final videoMime = asset.mimeType?.trim().isNotEmpty == true
+              ? asset.mimeType!.trim()
+              : 'video/mp4';
+
+          if (existing != null &&
+              existing.isVideo &&
+              existing.dateModified == dateModifiedMs &&
+              existing.durationMs == durationMs &&
+              existing.status == PhotoStatus.video &&
+              existing.contentUri.isNotEmpty) {
+            continue;
+          }
+
+          final file = await asset.file;
+          final fileSize = (file != null && await file.exists())
+              ? await file.length()
+              : (existing?.fileSize ?? 0);
+
+          if (existing != null &&
+              existing.isVideo &&
+              existing.dateModified == dateModifiedMs &&
+              existing.durationMs == durationMs &&
+              existing.fileSize == fileSize &&
+              existing.status == PhotoStatus.video) {
+            continue;
+          }
+
+          changed++;
+          final videoId = existing?.id ?? _uuid.v4();
+          await _db.upsertScannedVideo(
+            photoId: videoId,
+            photoCompanion: PhotosCompanion.insert(
+              id: videoId,
+              mediaStoreId: asset.id,
+              contentUri: Value(file?.path ?? existing?.contentUri ?? ''),
+              relativePath: Value(relativePath),
+              displayName: videoDisplayName,
+              fileHash: const Value(''),
+              perceptualHash: const Value(''),
+              fileSize: Value(fileSize),
+              dateTaken: Value(dateTakenMs > 0 ? dateTakenMs : null),
+              dateModified: dateModifiedMs,
+              width: Value(asset.width),
+              height: Value(asset.height),
+              mimeType: Value(videoMime),
+              mediaType: const Value(MediaTypes.video),
+              durationMs: Value(durationMs),
+              status: const Value(PhotoStatus.video),
+              updatedAt: now,
+            ),
+          );
+          continue;
+        }
+
         final displayName = asset.title?.trim().isNotEmpty == true
             ? asset.title!.trim()
             : '${asset.id}.jpg';
@@ -189,6 +269,8 @@ class MediaScanService {
                 width: Value(asset.width),
                 height: Value(asset.height),
                 mimeType: Value(asset.mimeType ?? 'image/jpeg'),
+                mediaType: const Value(MediaTypes.image),
+                durationMs: const Value(0),
                 status: const Value(PhotoStatus.excluded),
                 updatedAt: now,
               ),
@@ -260,6 +342,8 @@ class MediaScanService {
             width: Value(asset.width),
             height: Value(asset.height),
             mimeType: Value(asset.mimeType ?? 'image/jpeg'),
+            mediaType: const Value(MediaTypes.image),
+            durationMs: const Value(0),
             status: const Value(PhotoStatus.pending),
             updatedAt: now,
           ),
@@ -281,11 +365,16 @@ class MediaScanService {
       excludedCount: excluded,
       duplicatePhotoCount: duplicatePhotoCount,
       totalPendingCount: await _db.countPendingPhotos(),
+      videoCount: videoCount,
     );
   }
 
   /// 在后台 Isolate 重新聚类全库完全相同（fileHash）与极其接近（dHash 汉明距离 <= 5）的照片。
-  Future<int> rebuildDuplicateClusters() async {
+  /// 当 [includeIgnored] 为 true 时，会先清除所有非回收站图片的去重忽略标记（全局重算）。
+  Future<int> rebuildDuplicateClusters({bool includeIgnored = false}) async {
+    if (includeIgnored) {
+      await _db.clearDuplicateIgnoring();
+    }
     final candidates = await _db.getDuplicateCandidates();
     const maxHamming = AppDefaults.nearDuplicateMaxHamming;
     final assignments = await Isolate.run(

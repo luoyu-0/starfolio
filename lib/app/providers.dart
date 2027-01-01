@@ -120,3 +120,25 @@ final pendingCountProvider = FutureProvider<int>((ref) async {
   ref.watch(dataRevisionProvider);
   return ref.watch(appDatabaseProvider).countPendingPhotos();
 });
+
+final trashCountProvider = FutureProvider<int>((ref) async {
+  ref.watch(dataRevisionProvider);
+  return ref.watch(appDatabaseProvider).countTrashPhotos();
+});
+
+final videoCountProvider = FutureProvider<int>((ref) async {
+  ref.watch(dataRevisionProvider);
+  return ref.watch(appDatabaseProvider).countVideoPhotos();
+});
+
+final trashPhotosProvider =
+    FutureProvider<List<PhotoWithClassification>>((ref) async {
+  ref.watch(dataRevisionProvider);
+  return ref.watch(appDatabaseProvider).getTrashPhotos();
+});
+
+final videoPhotosProvider =
+    FutureProvider<List<PhotoWithClassification>>((ref) async {
+  ref.watch(dataRevisionProvider);
+  return ref.watch(appDatabaseProvider).getVideoPhotos();
+});

@@ -3,10 +3,58 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:starfolio/core/constants/system_categories.dart';
 import 'package:starfolio/core/utils/perceptual_hash.dart';
 import 'package:starfolio/data/database/app_database.dart';
 import 'package:starfolio/data/models/domain_models.dart';
+import 'package:starfolio/data/services/native_file_ops_service.dart';
+import 'package:starfolio/data/services/physical_organizer_service.dart';
+
+class _FakeNativeFileOpsService extends NativeFileOpsService {
+  _FakeNativeFileOpsService({
+    required this.storageRoot,
+    this.allFilesAccess = true,
+  });
+
+  final String storageRoot;
+  bool allFilesAccess;
+  final List<FileOpRequest> recordedRequests = [];
+
+  @override
+  Future<bool> hasAllFilesAccess() async => allFilesAccess;
+
+  @override
+  Future<String> getExternalStorageRoot() async => storageRoot;
+
+  @override
+  Future<List<FileOpOutcome>> executeBatchOperations(
+    List<FileOpRequest> ops,
+  ) async {
+    recordedRequests.addAll(ops);
+    final outcomes = <FileOpOutcome>[];
+    for (var i = 0; i < ops.length; i++) {
+      final op = ops[i];
+      final dstDir = Directory(op.dstDir);
+      if (!dstDir.existsSync()) {
+        dstDir.createSync(recursive: true);
+      }
+      final dstPath = p.join(op.dstDir, op.dstFileName);
+      File(op.srcPath).renameSync(dstPath);
+      outcomes.add(
+        FileOpOutcome(
+          photoId: op.photoId,
+          ok: true,
+          srcPath: op.srcPath,
+          dstPath: dstPath,
+          originalMtime: op.originalMtime,
+          newMediaStoreId: 'new_ms_${op.photoId}_$i',
+        ),
+      );
+    }
+    return outcomes;
+  }
+}
 
 void main() {
   late AppDatabase db;
@@ -534,5 +582,468 @@ void main() {
       'SELECT COUNT(*) AS cnt FROM classifications',
     ).getSingle();
     expect(afterRepeat.read<int>('cnt'), 2);
+  });
+
+  test('Drift v4 migrates idempotently from v3 and keeps only 3 built-in system categories',
+      () async {
+    final tempDir = await Directory.systemTemp.createTemp('starfolio_v3_mig_');
+    addTearDown(() async {
+      if (await tempDir.exists()) {
+        await tempDir.delete(recursive: true);
+      }
+    });
+    final dbPath = p.join(tempDir.path, 'legacy_v3.sqlite');
+    final migrated = AppDatabase(
+      NativeDatabase(
+        File(dbPath),
+        setup: (raw) {
+          raw.execute('''
+            CREATE TABLE photos (
+              id TEXT NOT NULL PRIMARY KEY,
+              media_store_id TEXT NOT NULL UNIQUE,
+              content_uri TEXT NOT NULL DEFAULT '',
+              relative_path TEXT NOT NULL DEFAULT '',
+              display_name TEXT NOT NULL,
+              file_hash TEXT NOT NULL DEFAULT '',
+              perceptual_hash TEXT NOT NULL DEFAULT '',
+              duplicate_group_id TEXT NULL,
+              duplicate_kind TEXT NOT NULL DEFAULT '',
+              duplicate_ignored INTEGER NOT NULL DEFAULT 0,
+              file_size INTEGER NOT NULL DEFAULT 0,
+              date_taken INTEGER NULL,
+              date_modified INTEGER NOT NULL,
+              width INTEGER NOT NULL DEFAULT 0,
+              height INTEGER NOT NULL DEFAULT 0,
+              mime_type TEXT NOT NULL DEFAULT 'image/jpeg',
+              ocr_text TEXT NOT NULL DEFAULT '',
+              privacy_flag INTEGER NOT NULL DEFAULT 0,
+              privacy_hit_reason TEXT NOT NULL DEFAULT '',
+              status TEXT NOT NULL DEFAULT 'pending',
+              error_message TEXT NULL,
+              updated_at INTEGER NOT NULL
+            );
+            CREATE TABLE categories (
+              id TEXT NOT NULL PRIMARY KEY,
+              name TEXT NOT NULL,
+              description TEXT NOT NULL DEFAULT '',
+              negative_hint TEXT NOT NULL DEFAULT '',
+              priority INTEGER NOT NULL DEFAULT 100,
+              reference_images_json TEXT NOT NULL DEFAULT '[]',
+              visual_anchor_summary TEXT NOT NULL DEFAULT '',
+              target_folder TEXT NOT NULL DEFAULT '',
+              color_value INTEGER NOT NULL,
+              enabled INTEGER NOT NULL DEFAULT 1,
+              is_system INTEGER NOT NULL DEFAULT 0,
+              pinned INTEGER NOT NULL DEFAULT 0,
+              cover_media_store_id TEXT NOT NULL DEFAULT '',
+              sort_order INTEGER NOT NULL DEFAULT 0,
+              updated_at INTEGER NOT NULL
+            );
+            CREATE TABLE classifications (
+              photo_id TEXT NOT NULL PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+              category_id TEXT NOT NULL REFERENCES categories(id),
+              confidence REAL NOT NULL DEFAULT 0.0,
+              secondary_category_id TEXT NULL,
+              suggested_name TEXT NOT NULL DEFAULT '',
+              reason TEXT NOT NULL DEFAULT '',
+              tags_json TEXT NOT NULL DEFAULT '[]',
+              is_manual_override INTEGER NOT NULL DEFAULT 0,
+              rule_set_hash TEXT NOT NULL DEFAULT '',
+              model_name TEXT NOT NULL DEFAULT '',
+              prompt_tokens INTEGER NOT NULL DEFAULT 0,
+              completion_tokens INTEGER NOT NULL DEFAULT 0,
+              updated_at INTEGER NOT NULL
+            );
+            CREATE TABLE move_ledger (
+              id TEXT NOT NULL PRIMARY KEY,
+              batch_id TEXT NOT NULL,
+              photo_id TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+              action_type TEXT NOT NULL,
+              src_path TEXT NOT NULL,
+              dst_path TEXT NOT NULL,
+              original_mtime INTEGER NOT NULL,
+              moved_at INTEGER NOT NULL,
+              reverted_at INTEGER NULL
+            );
+            CREATE VIRTUAL TABLE photos_fts USING fts5(
+              photo_id UNINDEXED,
+              suggested_name,
+              tags,
+              ocr_text,
+              reason,
+              display_name,
+              tokenize='trigram'
+            );
+            INSERT INTO photos (id, media_store_id, display_name, date_modified, updated_at)
+            VALUES ('legacy_1', 'ms_legacy_1', 'legacy.jpg', 1700000000000, 1700000000000);
+            PRAGMA user_version = 3;
+          ''');
+        },
+      ),
+    );
+    addTearDown(migrated.close);
+
+    final cats = await migrated.getAllCategories(includeSystem: true);
+    expect(cats.map((e) => e.id).toSet(), {
+      SystemCategories.uncategorized,
+      SystemCategories.duplicates,
+      SystemCategories.excluded,
+    });
+    expect(SystemCategories.trash, '__trash__');
+    expect(SystemCategories.videos, '__videos__');
+    expect(AppDefaults.defaultVideoFolder, 'Movies/Starfolio');
+
+    final legacy = await migrated.getPhotoDetail('legacy_1');
+    expect(legacy, isNotNull);
+    expect(legacy!.mediaType, MediaTypes.image);
+    expect(legacy.durationMs, 0);
+    expect(legacy.deletedAt, isNull);
+    expect(legacy.isVideo, isFalse);
+    expect(legacy.isTrashed, isFalse);
+  });
+
+  test('trash lifecycle filters out normal views/search/AI queue and supports restore & permanent delete',
+      () async {
+    final now = DateTime(2027, 1, 2).millisecondsSinceEpoch;
+    await db.upsertCategory(
+      CategoryRuleModel(
+        id: 'cat-travel',
+        name: '旅行',
+        description: '风景照',
+        priority: 1,
+        colorValue: 0xFF3B5BFF,
+        sortOrder: 1,
+        updatedAt: DateTime(2027, 1, 2),
+      ),
+    );
+
+    await db.upsertScannedPhotoAsUncategorized(
+      photoId: 'img_active',
+      photoCompanion: PhotosCompanion.insert(
+        id: 'img_active',
+        mediaStoreId: 'ms_img_active',
+        displayName: 'kyoto_keep.jpg',
+        dateModified: now,
+        updatedAt: now,
+      ),
+    );
+    await db.upsertScannedPhotoAsUncategorized(
+      photoId: 'img_trash',
+      photoCompanion: PhotosCompanion.insert(
+        id: 'img_trash',
+        mediaStoreId: 'ms_img_trash',
+        displayName: 'kyoto_trash.jpg',
+        fileHash: const Value('dup_hash_t'),
+        dateModified: now + 1000,
+        updatedAt: now + 1000,
+      ),
+    );
+    await db.saveClassificationResult(
+      photoId: 'img_trash',
+      categoryId: 'cat-travel',
+      confidence: 0.92,
+      suggestedName: '京都红叶',
+      reason: '风景',
+      tags: ['京都', '红叶'],
+      ruleSetHash: 'r1',
+      modelName: 'qwen3.5-flash',
+    );
+    await db.upsertScannedVideo(
+      photoId: 'vid_trash',
+      photoCompanion: PhotosCompanion.insert(
+        id: 'vid_trash',
+        mediaStoreId: 'ms_vid_trash',
+        displayName: 'clip_trash.mp4',
+        mimeType: const Value('video/mp4'),
+        mediaType: const Value(MediaTypes.video),
+        durationMs: const Value(12000),
+        status: const Value(PhotoStatus.video),
+        dateModified: now + 2000,
+        updatedAt: now + 2000,
+      ),
+    );
+
+    // 移入回收站
+    final trashedCount = await db.movePhotosToTrash(['img_trash', 'vid_trash']);
+    expect(trashedCount, 2);
+
+    // 回收站包含图片和视频
+    final trashList = await db.getTrashPhotos();
+    expect(trashList.map((e) => e.photoId).toSet(), {'img_trash', 'vid_trash'});
+    expect(trashList.every((e) => e.isTrashed), isTrue);
+    expect(
+      (await db.getPhotosByCategory(SystemCategories.trash))
+          .map((e) => e.photoId)
+          .toSet(),
+      {'img_trash', 'vid_trash'},
+    );
+
+    // 常规相册、全部照片、搜索、视频相册、待归类队列均排除已回收项
+    expect(
+      (await db.getAllIndexedPhotos()).map((e) => e.photoId).toList(),
+      ['img_active'],
+    );
+    expect(await db.getPhotosByCategory('cat-travel'), isEmpty);
+    expect(await db.searchPhotos('京都红叶'), isEmpty);
+    expect(await db.getVideoPhotos(), isEmpty);
+
+    // 扫描快照保留 deletedAt，防止增量扫描复活已回收项
+    final scanIndex = await db.getPhotoScanIndex();
+    expect(scanIndex['ms_img_trash']?.isTrashed, isTrue);
+    expect(scanIndex['ms_vid_trash']?.isTrashed, isTrue);
+
+    final statsTrashed = await db.getLibraryStats();
+    expect(statsTrashed.totalPhotos, 1);
+    expect(statsTrashed.videoCount, 0);
+    expect(statsTrashed.trashCount, 2);
+
+    // 恢复回收站
+    final restored = await db.restorePhotosFromTrash(['img_trash', 'vid_trash']);
+    expect(restored, 2);
+    expect(await db.getTrashPhotos(), isEmpty);
+    expect((await db.getPhotosByCategory('cat-travel')).length, 1);
+    expect((await db.getVideoPhotos()).length, 1);
+    expect((await db.getLibraryStats()).trashCount, 0);
+    expect((await db.getLibraryStats()).videoCount, 1);
+
+    // 彻底删除
+    await db.movePhotosToTrash(['img_trash']);
+    final deleted = await db.permanentlyDeletePhotos(['img_trash']);
+    expect(deleted, 1);
+    expect(await db.getPhotoDetail('img_trash'), isNull);
+    expect(await db.searchPhotos('京都红叶'), isEmpty);
+  });
+
+  test('videos stay completely isolated from AI queue, duplicate candidates, and orphan healing',
+      () async {
+    final now = DateTime(2027, 1, 2).millisecondsSinceEpoch;
+    await db.upsertScannedVideo(
+      photoId: 'v1',
+      photoCompanion: PhotosCompanion.insert(
+        id: 'v1',
+        mediaStoreId: 'ms_v1',
+        displayName: 'vlog_tokyo.mp4',
+        relativePath: const Value('DCIM/Camera'),
+        fileSize: const Value(5000000),
+        width: const Value(1920),
+        height: const Value(1080),
+        mimeType: const Value('video/mp4'),
+        mediaType: const Value(MediaTypes.video),
+        durationMs: const Value(45000),
+        status: const Value(PhotoStatus.video),
+        dateModified: now,
+        updatedAt: now,
+      ),
+    );
+    await db.upsertScannedVideo(
+      photoId: 'v2',
+      photoCompanion: PhotosCompanion.insert(
+        id: 'v2',
+        mediaStoreId: 'ms_v2',
+        displayName: 'vertical_clip.mp4',
+        relativePath: const Value('Movies/Starfolio'),
+        fileSize: const Value(12000000),
+        width: const Value(1080),
+        height: const Value(1920),
+        mimeType: const Value('video/mp4'),
+        mediaType: const Value(MediaTypes.video),
+        durationMs: const Value(9000),
+        status: const Value(PhotoStatus.video),
+        dateModified: now + 5000,
+        updatedAt: now + 5000,
+      ),
+    );
+
+    // 幂等自愈不会给视频补写 classifications 行
+    await db.healOrphanClassifications();
+    final clsRows = await db.customSelect('SELECT * FROM classifications').get();
+    expect(clsRows, isEmpty);
+
+    // 视频不会进入待归类 AI 队列、全部照片、搜索或去重候选
+    expect(await db.getUncategorizedPendingPhotos(), isEmpty);
+    expect(await db.countPendingPhotos(), 0);
+    expect(await db.getAllIndexedPhotos(), isEmpty);
+    expect(await db.getPhotosByCategory(SystemCategories.uncategorized), isEmpty);
+    expect(await db.getDuplicateCandidates(), isEmpty);
+    expect(await db.searchPhotos('tokyo'), isEmpty);
+
+    // 虚拟视频相册查询、排序与筛选正常
+    final videosNewest = await db.getVideoPhotos();
+    expect(videosNewest.map((e) => e.photoId).toList(), ['v2', 'v1']);
+    expect(videosNewest.first.isVideo, isTrue);
+    expect(videosNewest.first.durationMs, 9000);
+
+    final videosLargest = await db.getVideoPhotos(
+      sortOrder: PhotoSortOrder.largestFirst,
+    );
+    expect(videosLargest.map((e) => e.photoId).toList(), ['v2', 'v1']);
+
+    final videosFiltered = await db.getVideoPhotos(
+      filter: const PhotoSearchFilter(query: 'tokyo', orientation: 'landscape'),
+    );
+    expect(videosFiltered.map((e) => e.photoId).toList(), ['v1']);
+
+    final stats = await db.getLibraryStats();
+    expect(stats.totalPhotos, 0);
+    expect(stats.videoCount, 2);
+  });
+
+  test('clearDuplicateIgnoring restores ignored duplicate groups for global recalculate',
+      () async {
+    final now = DateTime(2027, 1, 2).millisecondsSinceEpoch;
+    for (final id in ['g1', 'g2', 't1', 't2']) {
+      await db.upsertScannedPhotoAsUncategorized(
+        photoId: id,
+        photoCompanion: PhotosCompanion.insert(
+          id: id,
+          mediaStoreId: 'ms_$id',
+          displayName: '$id.jpg',
+          fileHash: Value(id.startsWith('g') ? 'same_hash_g' : 'same_hash_t'),
+          perceptualHash: Value(
+            id.startsWith('g') ? '1111111111111111' : '2222222222222222',
+          ),
+          dateModified: now,
+          updatedAt: now,
+        ),
+      );
+    }
+
+    // 把 t1 移入回收站，验证全局重算不会把回收站图重新拉回重复组
+    await db.movePhotosToTrash(['t1']);
+
+    var assignments =
+        PerceptualHash.clusterDuplicates(await db.getDuplicateCandidates());
+    await db.applyDuplicateAssignments(assignments);
+    final initialGroups = await db.getDuplicateGroups();
+    expect(initialGroups.length, 1);
+    expect(initialGroups.first.photos.map((e) => e.photoId).toSet(), {'g1', 'g2'});
+
+    // 忽略该重复组
+    await db.ignoreDuplicateGroup(initialGroups.first.groupId);
+    expect(await db.getDuplicateGroups(), isEmpty);
+    expect(
+      (await db.getDuplicateCandidates()).map((e) => e.photoId).toSet(),
+      {'t2'},
+    );
+
+    // 全局重算：清除忽略标记并重新聚类
+    final resetCount = await db.clearDuplicateIgnoring();
+    expect(resetCount, 2);
+
+    assignments =
+        PerceptualHash.clusterDuplicates(await db.getDuplicateCandidates());
+    await db.applyDuplicateAssignments(assignments);
+    final restoredGroups = await db.getDuplicateGroups();
+    expect(restoredGroups.length, 1);
+    expect(restoredGroups.first.photos.map((e) => e.photoId).toSet(), {'g1', 'g2'});
+  });
+
+  test('PhysicalOrganizerService renames photo/video preserving extension and moves videos only to Movies/Starfolio',
+      () async {
+    final tempRoot = await Directory.systemTemp.createTemp('starfolio_phys_');
+    addTearDown(() async {
+      if (await tempRoot.exists()) {
+        await tempRoot.delete(recursive: true);
+      }
+    });
+
+    final cameraDir = Directory(p.join(tempRoot.path, 'DCIM', 'Camera'))
+      ..createSync(recursive: true);
+    final imgFile = File(p.join(cameraDir.path, 'IMG_001.jpg'))
+      ..writeAsBytesSync([1, 2, 3, 4]);
+    final vidFile = File(p.join(cameraDir.path, 'VID_001.MP4'))
+      ..writeAsBytesSync([5, 6, 7, 8]);
+
+    final now = DateTime(2027, 1, 2).millisecondsSinceEpoch;
+    await db.upsertScannedPhotoAsUncategorized(
+      photoId: 'phys_img',
+      photoCompanion: PhotosCompanion.insert(
+        id: 'phys_img',
+        mediaStoreId: 'ms_phys_img',
+        contentUri: Value(imgFile.path),
+        relativePath: const Value('DCIM/Camera'),
+        displayName: 'IMG_001.jpg',
+        dateModified: now,
+        updatedAt: now,
+      ),
+    );
+    await db.upsertScannedVideo(
+      photoId: 'phys_vid',
+      photoCompanion: PhotosCompanion.insert(
+        id: 'phys_vid',
+        mediaStoreId: 'ms_phys_vid',
+        contentUri: Value(vidFile.path),
+        relativePath: const Value('DCIM/Camera'),
+        displayName: 'VID_001.MP4',
+        mimeType: const Value('video/mp4'),
+        mediaType: const Value(MediaTypes.video),
+        durationMs: const Value(15000),
+        status: const Value(PhotoStatus.video),
+        dateModified: now,
+        updatedAt: now,
+      ),
+    );
+
+    final fakeNative = _FakeNativeFileOpsService(
+      storageRoot: tempRoot.path,
+      allFilesAccess: false,
+    );
+    final organizer = PhysicalOrganizerService(db, fakeNative);
+
+    // 1. 无权限时拒绝执行并提示权限
+    final imgItem = (await db.getPhotoDetail('phys_img'))!;
+    final noPermRes = await organizer.renamePhotoOrVideo(
+      item: imgItem,
+      newStemName: '海边夕阳',
+    );
+    expect(noPermRes.succeeded, 0);
+    expect(noPermRes.needsAllFilesPermission, isTrue);
+
+    // 2. 授权后重命名图片（清洗非法字符并保留 .jpg）
+    fakeNative.allFilesAccess = true;
+    final renameImgRes = await organizer.renamePhotoOrVideo(
+      item: imgItem,
+      newStemName: '海边:夕阳/2027',
+    );
+    expect(renameImgRes.succeeded, 1);
+    expect(renameImgRes.updatedDisplayName, '海边_夕阳_2027.jpg');
+    final renamedImg = (await db.getPhotoDetail('phys_img'))!;
+    expect(renamedImg.displayName, '海边_夕阳_2027.jpg');
+    expect(renamedImg.mediaStoreId, startsWith('new_ms_phys_img'));
+
+    // 3. 重命名视频（保留原扩展名 .MP4，且不重复叠加）
+    final vidItem = (await db.getPhotoDetail('phys_vid'))!;
+    final renameVidRes = await organizer.renamePhotoOrVideo(
+      item: vidItem,
+      newStemName: '京都 Vlog.mp4',
+    );
+    expect(renameVidRes.succeeded, 1);
+    expect(renameVidRes.updatedDisplayName, '京都 Vlog.MP4');
+
+    // 4. 移动视频仅允许进入 <storage>/Movies/Starfolio，且拒绝非视频
+    final updatedVid = (await db.getPhotoDetail('phys_vid'))!;
+    final moveRes = await organizer.moveVideosToAppFolder(
+      videos: [updatedVid, renamedImg],
+    );
+    expect(moveRes.succeeded, 1);
+    expect(moveRes.failed, 1);
+
+    final movedVid = (await db.getPhotoDetail('phys_vid'))!;
+    expect(movedVid.relativePath, AppDefaults.defaultVideoFolder);
+    expect(
+      movedVid.contentUri.replaceAll('\\', '/'),
+      endsWith('/${AppDefaults.defaultVideoFolder}/京都 Vlog.MP4'),
+    );
+
+    final ledger = await db.getMoveLedgerItems();
+    expect(ledger.length, 3);
+    expect(
+      ledger.where((e) => e.actionType == PhysicalActionType.rename).length,
+      2,
+    );
+    expect(
+      ledger.where((e) => e.actionType == PhysicalActionType.move).length,
+      1,
+    );
   });
 }

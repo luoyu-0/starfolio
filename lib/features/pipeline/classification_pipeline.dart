@@ -260,10 +260,13 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
     }
   }
 
-  /// 仅重新计算全库去重聚类（供「重复与相似」页面手动刷新）。
-  Future<int> rescanDuplicates() async {
-    final count = await _scanner.rebuildDuplicateClusters();
-    _bumpDataRevision();
+  /// 仅重新计算全库去重聚类（供「重复与相似」页面手动全局重算或删除后刷新）。
+  /// 默认 [includeIgnored] 为 true，会先清除历史忽略标记再全量重算。
+  Future<int> rescanDuplicates({bool includeIgnored = true}) async {
+    final count = await _scanner.rebuildDuplicateClusters(
+      includeIgnored: includeIgnored,
+    );
+    _bumpDataRevision(immediate: true);
     return count;
   }
 

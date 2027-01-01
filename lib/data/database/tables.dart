@@ -18,6 +18,9 @@ class Photos extends Table {
   IntColumn get width => integer().withDefault(const Constant(0))();
   IntColumn get height => integer().withDefault(const Constant(0))();
   TextColumn get mimeType => text().withDefault(const Constant('image/jpeg'))();
+  TextColumn get mediaType => text().withDefault(const Constant('image'))();
+  IntColumn get durationMs => integer().withDefault(const Constant(0))();
+  IntColumn get deletedAt => integer().nullable()();
   TextColumn get ocrText => text().withDefault(const Constant(''))();
   BoolColumn get privacyFlag => boolean().withDefault(const Constant(false))();
   TextColumn get privacyHitReason => text().withDefault(const Constant(''))();

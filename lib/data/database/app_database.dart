@@ -18,7 +18,7 @@ class AppDatabase extends _$AppDatabase {
       : super(executor ?? driftDatabase(name: 'starfolio_db'));
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -49,15 +49,41 @@ class AppDatabase extends _$AppDatabase {
             await m.addColumn(categories, categories.pinned);
             await m.addColumn(categories, categories.coverMediaStoreId);
           }
+          if (from < 4) {
+            await _ensurePhotosV4Columns();
+          }
         },
         beforeOpen: (details) async {
           await customStatement('PRAGMA foreign_keys = ON');
+          await _ensurePhotosV4Columns();
           await _seedSystemCategories();
           await healOrphanClassifications();
         },
       );
 
-  /// 幂等自愈 SQL：将历史遗留缺失 classifications 记录的非排除/非缺失/非敏感照片补写至「待归类」。
+  /// 幂等补齐 v4 新增列（支持 v1/v2/v3 升级与异常库自愈）。
+  Future<void> _ensurePhotosV4Columns() async {
+    final info = await customSelect('PRAGMA table_info(photos)').get();
+    final existing = info.map((r) => r.read<String>('name')).toSet();
+    if (!existing.contains('media_type')) {
+      await customStatement(
+        "ALTER TABLE photos ADD COLUMN media_type TEXT NOT NULL DEFAULT 'image'",
+      );
+    }
+    if (!existing.contains('duration_ms')) {
+      await customStatement(
+        'ALTER TABLE photos ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+    if (!existing.contains('deleted_at')) {
+      await customStatement(
+        'ALTER TABLE photos ADD COLUMN deleted_at INTEGER NULL',
+      );
+    }
+  }
+
+  /// 幂等自愈 SQL：将历史遗留缺失 classifications 记录的非排除/非缺失/非敏感/未进回收站的图片补写至「待归类」。
+  /// 视频（media_type != 'image'）严禁写入待归类队列。
   @visibleForTesting
   Future<void> healOrphanClassifications() async {
     await customStatement(
@@ -92,7 +118,9 @@ class AppDatabase extends _$AppDatabase {
       FROM photos p
       LEFT JOIN classifications c ON c.photo_id = p.id
       WHERE c.photo_id IS NULL
-        AND p.status NOT IN ('missing', 'excluded', 'sensitive')
+        AND p.media_type = 'image'
+        AND p.deleted_at IS NULL
+        AND p.status NOT IN ('missing', 'excluded', 'sensitive', 'video')
       ''',
       [SystemCategories.uncategorized],
     );
@@ -340,10 +368,14 @@ class AppDatabase extends _$AppDatabase {
                  (SELECT p2.media_store_id
                     FROM photos p2
                    WHERE p2.status IN ('excluded', 'sensitive')
+                     AND p2.deleted_at IS NULL
+                     AND p2.media_type = 'image'
                    ORDER BY p2.date_modified DESC
                    LIMIT 1) AS cover_id
             FROM photos p
            WHERE p.status IN ('excluded', 'sensitive')
+             AND p.deleted_at IS NULL
+             AND p.media_type = 'image'
           ''',
         ).getSingle();
         result.add(
@@ -362,12 +394,16 @@ class AppDatabase extends _$AppDatabase {
                    WHERE p2.duplicate_group_id IS NOT NULL
                      AND p2.duplicate_ignored = 0
                      AND p2.status != 'missing'
+                     AND p2.deleted_at IS NULL
+                     AND p2.media_type = 'image'
                    ORDER BY p2.date_modified DESC
                    LIMIT 1) AS cover_id
             FROM photos p
            WHERE p.duplicate_group_id IS NOT NULL
              AND p.duplicate_ignored = 0
              AND p.status != 'missing'
+             AND p.deleted_at IS NULL
+             AND p.media_type = 'image'
           ''',
         ).getSingle();
         result.add(
@@ -385,13 +421,17 @@ class AppDatabase extends _$AppDatabase {
                     FROM photos p2
                     LEFT JOIN classifications c2 ON c2.photo_id = p2.id
                    WHERE (c2.photo_id IS NULL OR c2.category_id = ?)
-                     AND p2.status NOT IN ('missing', 'excluded', 'sensitive')
+                     AND p2.status NOT IN ('missing', 'excluded', 'sensitive', 'video')
+                     AND p2.deleted_at IS NULL
+                     AND p2.media_type = 'image'
                    ORDER BY p2.date_modified DESC
                    LIMIT 1) AS cover_id
             FROM photos p
             LEFT JOIN classifications c ON c.photo_id = p.id
            WHERE (c.photo_id IS NULL OR c.category_id = ?)
-             AND p.status NOT IN ('missing', 'excluded', 'sensitive')
+             AND p.status NOT IN ('missing', 'excluded', 'sensitive', 'video')
+             AND p.deleted_at IS NULL
+             AND p.media_type = 'image'
           ''',
           variables: [Variable.withString(cat.id), Variable.withString(cat.id)],
         ).getSingle();
@@ -412,13 +452,17 @@ class AppDatabase extends _$AppDatabase {
                     FROM classifications c2
                     JOIN photos p2 ON p2.id = c2.photo_id
                    WHERE c2.category_id = ?
-                     AND p2.status NOT IN ('missing', 'excluded', 'sensitive')
+                     AND p2.status NOT IN ('missing', 'excluded', 'sensitive', 'video')
+                     AND p2.deleted_at IS NULL
+                     AND p2.media_type = 'image'
                    ORDER BY p2.date_modified DESC
                    LIMIT 1) AS cover_id
             FROM classifications c
             JOIN photos p ON p.id = c.photo_id
            WHERE c.category_id = ?
-             AND p.status NOT IN ('missing', 'excluded', 'sensitive')
+             AND p.status NOT IN ('missing', 'excluded', 'sensitive', 'video')
+             AND p.deleted_at IS NULL
+             AND p.media_type = 'image'
           ''',
           variables: [Variable.withString(cat.id), Variable.withString(cat.id)],
         ).getSingle();
@@ -451,7 +495,10 @@ class AppDatabase extends _$AppDatabase {
              file_hash,
              perceptual_hash,
              status,
-             content_uri
+             content_uri,
+             media_type,
+             duration_ms,
+             deleted_at
         FROM photos
       ''',
     ).get();
@@ -466,6 +513,9 @@ class AppDatabase extends _$AppDatabase {
         perceptualHash: r.read<String>('perceptual_hash'),
         status: r.read<String>('status'),
         contentUri: r.read<String>('content_uri'),
+        mediaType: r.read<String>('media_type'),
+        durationMs: r.read<int>('duration_ms'),
+        deletedAt: r.readNullable<int>('deleted_at'),
       );
       map[snap.mediaStoreId] = snap;
     }
@@ -510,6 +560,19 @@ class AppDatabase extends _$AppDatabase {
     });
   }
 
+  /// 扫描视频入库至虚拟视频相册（绝不写入 classifications，不进入 AI 队列）。
+  Future<void> upsertScannedVideo({
+    required PhotosCompanion photoCompanion,
+    required String photoId,
+  }) async {
+    await transaction(() async {
+      await into(photos).insertOnConflictUpdate(photoCompanion);
+      await (delete(classifications)..where((t) => t.photoId.equals(photoId)))
+          .go();
+      await _syncFtsForPhoto(photoId);
+    });
+  }
+
   Future<void> markMissingPhotosNotIn(Set<String> activeMediaStoreIds) async {
     final rows = await customSelect(
       "SELECT id, media_store_id FROM photos WHERE status != 'missing'",
@@ -538,7 +601,7 @@ class AppDatabase extends _$AppDatabase {
     });
   }
 
-  /// 读取「待归类（uncategorized）」中待自动分类上传的照片。
+  /// 读取「待归类（uncategorized）」中待自动分类上传的照片（排除回收站与视频）。
   Future<List<Photo>> getUncategorizedPendingPhotos({int? limit}) async {
     final sql = '''
       SELECT p.*
@@ -546,6 +609,8 @@ class AppDatabase extends _$AppDatabase {
         LEFT JOIN classifications c ON c.photo_id = p.id
        WHERE p.status = 'pending'
          AND p.privacy_flag = 0
+         AND p.media_type = 'image'
+         AND p.deleted_at IS NULL
          AND (
            c.photo_id IS NULL
            OR (c.category_id = ? AND c.is_manual_override = 0)
@@ -571,6 +636,8 @@ class AppDatabase extends _$AppDatabase {
         LEFT JOIN classifications c ON c.photo_id = p.id
        WHERE p.status = 'pending'
          AND p.privacy_flag = 0
+         AND p.media_type = 'image'
+         AND p.deleted_at IS NULL
          AND (
            c.photo_id IS NULL
            OR (c.category_id = ? AND c.is_manual_override = 0)
@@ -590,7 +657,9 @@ class AppDatabase extends _$AppDatabase {
       '''
       SELECT id, file_hash, perceptual_hash
         FROM photos
-       WHERE status NOT IN ('missing')
+       WHERE status NOT IN ('missing', 'video')
+         AND media_type = 'image'
+         AND deleted_at IS NULL
          AND duplicate_ignored = 0
          AND (file_hash != '' OR perceptual_hash != '')
       ''',
@@ -652,6 +721,8 @@ class AppDatabase extends _$AppDatabase {
        WHERE p.duplicate_group_id IS NOT NULL
          AND p.duplicate_ignored = 0
          AND p.status != 'missing'
+         AND p.deleted_at IS NULL
+         AND p.media_type = 'image'
        ORDER BY p.duplicate_kind ASC, p.date_modified DESC
       ''',
     ).get();
@@ -725,6 +796,21 @@ class AppDatabase extends _$AppDatabase {
     );
   }
 
+  /// 清除所有未进回收站图片的去重忽略标记，供「全局重算」恢复此前忽略的重复组。
+  Future<int> clearDuplicateIgnoring() async {
+    return customUpdate(
+      '''
+      UPDATE photos
+         SET duplicate_ignored = 0
+       WHERE duplicate_ignored = 1
+         AND media_type = 'image'
+         AND deleted_at IS NULL
+         AND status != 'missing'
+      ''',
+      updates: {photos},
+    );
+  }
+
   Future<void> deletePhotoRecords(List<String> photoIds) async {
     if (photoIds.isEmpty) return;
     await transaction(() async {
@@ -733,6 +819,211 @@ class AppDatabase extends _$AppDatabase {
         await (delete(photos)..where((t) => t.id.equals(id))).go();
       }
     });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Trash (回收站) & Virtual Video Album
+  // ---------------------------------------------------------------------------
+
+  Future<int> movePhotosToTrash(List<String> photoIds) async {
+    if (photoIds.isEmpty) return 0;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    return (update(photos)
+          ..where((t) => t.id.isIn(photoIds) & t.deletedAt.isNull()))
+        .write(
+      PhotosCompanion(
+        deletedAt: Value(now),
+        updatedAt: Value(now),
+      ),
+    );
+  }
+
+  Future<int> restorePhotosFromTrash(List<String> photoIds) async {
+    if (photoIds.isEmpty) return 0;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    return (update(photos)
+          ..where((t) => t.id.isIn(photoIds) & t.deletedAt.isNotNull()))
+        .write(
+      PhotosCompanion(
+        deletedAt: const Value(null),
+        updatedAt: Value(now),
+      ),
+    );
+  }
+
+  Future<List<PhotoWithClassification>> getTrashPhotos({
+    PhotoSortOrder? sortOrder,
+  }) async {
+    final String orderClause;
+    switch (sortOrder) {
+      case PhotoSortOrder.oldestFirst:
+        orderClause =
+            'p.deleted_at ASC, COALESCE(p.date_taken, p.date_modified) ASC';
+      case PhotoSortOrder.largestFirst:
+        orderClause = 'p.file_size DESC, p.deleted_at DESC';
+      case PhotoSortOrder.confidenceDesc:
+        orderClause = 'COALESCE(c.confidence, -1.0) DESC, p.deleted_at DESC';
+      case PhotoSortOrder.newestFirst:
+      case null:
+        orderClause = 'p.deleted_at DESC, p.date_modified DESC';
+    }
+    final rows = await customSelect(
+      '''
+      SELECT p.*,
+             c.category_id,
+             cat.name AS category_name,
+             cat.color_value AS category_color_value,
+             c.confidence,
+             c.secondary_category_id,
+             c.suggested_name,
+             c.reason,
+             c.tags_json,
+             c.is_manual_override,
+             c.model_name
+        FROM photos p
+        LEFT JOIN classifications c ON c.photo_id = p.id
+        LEFT JOIN categories cat ON cat.id = c.category_id
+       WHERE p.deleted_at IS NOT NULL
+         AND p.status != 'missing'
+       ORDER BY $orderClause
+      ''',
+    ).get();
+    return rows.map(_mapJoinedPhoto).toList(growable: false);
+  }
+
+  /// 从本地数据库彻底删除指定记录（调用方在系统文件由 PhotoManager 删除后调用）。
+  Future<int> permanentlyDeletePhotos(List<String> photoIds) async {
+    if (photoIds.isEmpty) return 0;
+    var deleted = 0;
+    await transaction(() async {
+      for (final id in photoIds) {
+        await customStatement('DELETE FROM photos_fts WHERE photo_id = ?', [id]);
+        deleted += await (delete(photos)..where((t) => t.id.equals(id))).go();
+      }
+    });
+    return deleted;
+  }
+
+  Future<List<PhotoWithClassification>> getVideoPhotos({
+    PhotoSortOrder sortOrder = PhotoSortOrder.newestFirst,
+    PhotoSearchFilter? filter,
+  }) async {
+    final conditions = <String>[
+      "p.status != 'missing'",
+      'p.deleted_at IS NULL',
+      "p.media_type = 'video'",
+    ];
+    final variables = <Variable<Object>>[];
+
+    if (filter != null) {
+      final trimmed = filter.query.trim();
+      if (trimmed.isNotEmpty) {
+        final tokens = trimmed
+            .split(RegExp(r'\s+'))
+            .where((e) => e.isNotEmpty)
+            .toList(growable: false);
+        for (final token in tokens) {
+          final escaped = token
+              .replaceAll(r'\', r'\\')
+              .replaceAll('%', r'\%')
+              .replaceAll('_', r'\_');
+          final pattern = '%$escaped%';
+          conditions.add(
+            "(p.display_name LIKE ? ESCAPE '\\' OR p.relative_path LIKE ? ESCAPE '\\')",
+          );
+          variables.add(Variable.withString(pattern));
+          variables.add(Variable.withString(pattern));
+        }
+      }
+      if (filter.startTimeMs != null) {
+        conditions.add('COALESCE(p.date_taken, p.date_modified) >= ?');
+        variables.add(Variable.withInt(filter.startTimeMs!));
+      }
+      if (filter.endTimeMs != null) {
+        conditions.add('COALESCE(p.date_taken, p.date_modified) <= ?');
+        variables.add(Variable.withInt(filter.endTimeMs!));
+      }
+      if (filter.orientation == 'portrait') {
+        conditions.add('p.height > p.width AND p.width > 0');
+      } else if (filter.orientation == 'landscape') {
+        conditions.add('p.width > p.height AND p.height > 0');
+      } else if (filter.orientation == 'square') {
+        conditions.add('p.width = p.height AND p.width > 0');
+      }
+      if (filter.sourceAlbum != null && filter.sourceAlbum!.trim().isNotEmpty) {
+        final escaped = filter.sourceAlbum!
+            .trim()
+            .replaceAll(r'\', r'\\')
+            .replaceAll('%', r'\%')
+            .replaceAll('_', r'\_');
+        conditions.add("p.relative_path LIKE ? ESCAPE '\\'");
+        variables.add(Variable.withString('%$escaped%'));
+      }
+    }
+
+    final String orderClause;
+    switch (sortOrder) {
+      case PhotoSortOrder.oldestFirst:
+        orderClause =
+            'COALESCE(p.date_taken, p.date_modified) ASC, p.date_modified ASC';
+      case PhotoSortOrder.largestFirst:
+        orderClause =
+            'p.file_size DESC, COALESCE(p.date_taken, p.date_modified) DESC';
+      case PhotoSortOrder.confidenceDesc:
+        orderClause =
+            'p.duration_ms DESC, COALESCE(p.date_taken, p.date_modified) DESC';
+      case PhotoSortOrder.newestFirst:
+        orderClause =
+            'COALESCE(p.date_taken, p.date_modified) DESC, p.date_modified DESC';
+    }
+
+    final rows = await customSelect(
+      '''
+      SELECT p.*,
+             c.category_id,
+             cat.name AS category_name,
+             cat.color_value AS category_color_value,
+             c.confidence,
+             c.secondary_category_id,
+             c.suggested_name,
+             c.reason,
+             c.tags_json,
+             c.is_manual_override,
+             c.model_name
+        FROM photos p
+        LEFT JOIN classifications c ON c.photo_id = p.id
+        LEFT JOIN categories cat ON cat.id = c.category_id
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY $orderClause
+      ''',
+      variables: variables,
+    ).get();
+    return rows.map(_mapJoinedPhoto).toList(growable: false);
+  }
+
+  Future<int> countTrashPhotos() async {
+    final row = await customSelect(
+      '''
+      SELECT COUNT(*) AS cnt
+        FROM photos
+       WHERE deleted_at IS NOT NULL
+         AND status != 'missing'
+      ''',
+    ).getSingle();
+    return row.read<int>('cnt');
+  }
+
+  Future<int> countVideoPhotos() async {
+    final row = await customSelect(
+      '''
+      SELECT COUNT(*) AS cnt
+        FROM photos
+       WHERE media_type = 'video'
+         AND deleted_at IS NULL
+         AND status != 'missing'
+      ''',
+    ).getSingle();
+    return row.read<int>('cnt');
   }
 
   Future<void> updatePhotoHashes({
@@ -769,6 +1060,8 @@ class AppDatabase extends _$AppDatabase {
          AND c.photo_id != ?
          AND c.is_manual_override = 0
          AND p.status = 'classified'
+         AND p.media_type = 'image'
+         AND p.deleted_at IS NULL
        LIMIT 1
       ''',
       variables: [
@@ -980,6 +1273,8 @@ class AppDatabase extends _$AppDatabase {
              SET status = 'pending', updated_at = ?
            WHERE status = 'classified'
              AND privacy_flag = 0
+             AND media_type = 'image'
+             AND deleted_at IS NULL
              AND id IN (
                SELECT photo_id
                  FROM classifications
@@ -1018,6 +1313,8 @@ class AppDatabase extends _$AppDatabase {
            SET status = 'pending', updated_at = ?
          WHERE status = 'classified'
            AND privacy_flag = 0
+           AND media_type = 'image'
+           AND deleted_at IS NULL
            AND id NOT IN (
              SELECT photo_id FROM classifications WHERE is_manual_override = 1
            )
@@ -1221,6 +1518,8 @@ class AppDatabase extends _$AppDatabase {
         LEFT JOIN classifications c ON c.photo_id = p.id
         LEFT JOIN categories cat ON cat.id = c.category_id
        WHERE p.status != 'missing'
+         AND p.deleted_at IS NULL
+         AND p.media_type = 'image'
        ORDER BY COALESCE(p.date_taken, p.date_modified) DESC, p.date_modified DESC
       ''',
     ).get();
@@ -1232,6 +1531,12 @@ class AppDatabase extends _$AppDatabase {
   ) async {
     if (categoryId == SystemCategories.allPhotos) {
       return getAllIndexedPhotos();
+    }
+    if (categoryId == SystemCategories.trash) {
+      return getTrashPhotos();
+    }
+    if (categoryId == SystemCategories.videos) {
+      return getVideoPhotos();
     }
     final String sql;
     final List<Variable<Object>> vars;
@@ -1252,6 +1557,8 @@ class AppDatabase extends _$AppDatabase {
             LEFT JOIN classifications c ON c.photo_id = p.id
             LEFT JOIN categories cat ON cat.id = c.category_id
            WHERE p.status IN ('excluded', 'sensitive')
+             AND p.deleted_at IS NULL
+             AND p.media_type = 'image'
            ORDER BY COALESCE(p.date_taken, p.date_modified) DESC, p.date_modified DESC
           ''';
       vars = const [];
@@ -1272,7 +1579,9 @@ class AppDatabase extends _$AppDatabase {
             LEFT JOIN classifications c ON c.photo_id = p.id
             LEFT JOIN categories cat ON cat.id = COALESCE(c.category_id, ?)
            WHERE (c.photo_id IS NULL OR c.category_id = ?)
-             AND p.status NOT IN ('missing', 'excluded', 'sensitive')
+             AND p.status NOT IN ('missing', 'excluded', 'sensitive', 'video')
+             AND p.deleted_at IS NULL
+             AND p.media_type = 'image'
            ORDER BY COALESCE(p.date_taken, p.date_modified) DESC, p.date_modified DESC
           ''';
       vars = [
@@ -1299,7 +1608,9 @@ class AppDatabase extends _$AppDatabase {
             JOIN photos p ON p.id = c.photo_id
             LEFT JOIN categories cat ON cat.id = c.category_id
            WHERE c.category_id = ?
-             AND p.status NOT IN ('missing', 'excluded', 'sensitive')
+             AND p.status NOT IN ('missing', 'excluded', 'sensitive', 'video')
+             AND p.deleted_at IS NULL
+             AND p.media_type = 'image'
            ORDER BY COALESCE(p.date_taken, p.date_modified) DESC, p.date_modified DESC
           ''';
       vars = [Variable.withString(categoryId)];
@@ -1316,6 +1627,8 @@ class AppDatabase extends _$AppDatabase {
         FROM classifications c
         JOIN photos p ON p.id = c.photo_id
        WHERE p.status != 'missing'
+         AND p.deleted_at IS NULL
+         AND p.media_type = 'image'
          AND c.tags_json IS NOT NULL
          AND c.tags_json != ''
          AND c.tags_json != '[]'
@@ -1356,7 +1669,11 @@ class AppDatabase extends _$AppDatabase {
   ) async {
     if (!filter.hasAnyCriteria) return const [];
 
-    final conditions = <String>["p.status != 'missing'"];
+    final conditions = <String>[
+      "p.status != 'missing'",
+      'p.deleted_at IS NULL',
+      "p.media_type = 'image'",
+    ];
     final variables = <Variable<Object>>[];
 
     final trimmed = filter.query.trim();
@@ -1499,12 +1816,14 @@ class AppDatabase extends _$AppDatabase {
     final row = await customSelect(
       '''
       SELECT
-        SUM(CASE WHEN p.status != 'missing' THEN 1 ELSE 0 END) AS total_photos,
-        SUM(CASE WHEN p.status = 'classified' THEN 1 ELSE 0 END) AS classified_count,
-        SUM(CASE WHEN p.status = 'pending' AND p.privacy_flag = 0 THEN 1 ELSE 0 END) AS pending_count,
-        SUM(CASE WHEN p.status = 'sensitive' OR p.privacy_flag = 1 THEN 1 ELSE 0 END) AS sensitive_count,
-        SUM(CASE WHEN p.status = 'excluded' THEN 1 ELSE 0 END) AS excluded_count,
-        SUM(CASE WHEN p.duplicate_group_id IS NOT NULL AND p.duplicate_ignored = 0 AND p.status != 'missing' THEN 1 ELSE 0 END) AS duplicate_count,
+        SUM(CASE WHEN p.status != 'missing' AND p.deleted_at IS NULL AND p.media_type = 'image' THEN 1 ELSE 0 END) AS total_photos,
+        SUM(CASE WHEN p.status = 'classified' AND p.deleted_at IS NULL AND p.media_type = 'image' THEN 1 ELSE 0 END) AS classified_count,
+        SUM(CASE WHEN p.status = 'pending' AND p.privacy_flag = 0 AND p.deleted_at IS NULL AND p.media_type = 'image' THEN 1 ELSE 0 END) AS pending_count,
+        SUM(CASE WHEN (p.status = 'sensitive' OR p.privacy_flag = 1) AND p.deleted_at IS NULL AND p.media_type = 'image' THEN 1 ELSE 0 END) AS sensitive_count,
+        SUM(CASE WHEN p.status = 'excluded' AND p.deleted_at IS NULL AND p.media_type = 'image' THEN 1 ELSE 0 END) AS excluded_count,
+        SUM(CASE WHEN p.duplicate_group_id IS NOT NULL AND p.duplicate_ignored = 0 AND p.status != 'missing' AND p.deleted_at IS NULL AND p.media_type = 'image' THEN 1 ELSE 0 END) AS duplicate_count,
+        SUM(CASE WHEN p.deleted_at IS NOT NULL AND p.status != 'missing' THEN 1 ELSE 0 END) AS trash_count,
+        SUM(CASE WHEN p.media_type = 'video' AND p.deleted_at IS NULL AND p.status != 'missing' THEN 1 ELSE 0 END) AS video_count,
         COALESCE(SUM(c.prompt_tokens), 0) AS total_prompt_tokens,
         COALESCE(SUM(c.completion_tokens), 0) AS total_completion_tokens
       FROM photos p
@@ -1519,6 +1838,8 @@ class AppDatabase extends _$AppDatabase {
       sensitiveCount: row.readNullable<int>('sensitive_count') ?? 0,
       excludedCount: row.readNullable<int>('excluded_count') ?? 0,
       duplicateCount: row.readNullable<int>('duplicate_count') ?? 0,
+      trashCount: row.readNullable<int>('trash_count') ?? 0,
+      videoCount: row.readNullable<int>('video_count') ?? 0,
       totalPromptTokens: row.readNullable<int>('total_prompt_tokens') ?? 0,
       totalCompletionTokens:
           row.readNullable<int>('total_completion_tokens') ?? 0,
@@ -1583,6 +1904,7 @@ class AppDatabase extends _$AppDatabase {
       }
     }
     final dateTakenMs = r.readNullable<int>('date_taken');
+    final deletedAtMs = r.readNullable<int>('deleted_at');
     return PhotoWithClassification(
       photoId: r.read<String>('id'),
       mediaStoreId: r.read<String>('media_store_id'),
@@ -1598,6 +1920,11 @@ class AppDatabase extends _$AppDatabase {
       width: r.read<int>('width'),
       height: r.read<int>('height'),
       mimeType: r.read<String>('mime_type'),
+      mediaType: r.read<String>('media_type'),
+      durationMs: r.read<int>('duration_ms'),
+      deletedAt: deletedAtMs != null
+          ? DateTime.fromMillisecondsSinceEpoch(deletedAtMs)
+          : null,
       ocrText: r.read<String>('ocr_text'),
       privacyFlag: r.read<int>('privacy_flag') != 0,
       privacyHitReason: r.read<String>('privacy_hit_reason'),

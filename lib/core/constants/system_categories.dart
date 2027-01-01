@@ -3,15 +3,21 @@ abstract final class SystemCategories {
   static const String duplicates = 'duplicates';
   static const String excluded = 'excluded';
   static const String allPhotos = '__all__';
+  static const String trash = '__trash__';
+  static const String videos = '__videos__';
 
   static const String uncategorizedName = '待归类';
   static const String duplicatesName = '重复与相似';
   static const String excludedName = '隐私与排除';
   static const String allPhotosName = '全部照片';
+  static const String trashName = '回收站';
+  static const String videosName = '视频';
 
   static const int uncategorizedColor = 0xFF3B5BFF;
   static const int duplicatesColor = 0xFFD97706;
   static const int excludedColor = 0xFF64748B;
+  static const int trashColor = 0xFFEF4444;
+  static const int videosColor = 0xFF0EA5E9;
 
   static const Set<String> builtInIds = {uncategorized, duplicates, excluded};
 
@@ -54,6 +60,7 @@ abstract final class AppDefaults {
   static const int maxVerifyRefImagesPerCandidate = 4;
   static const String defaultNamingTemplate = '{YYYYMMDD}_{分类}_{AI标题}';
   static const String defaultTargetFolderRoot = 'Pictures/Sorted';
+  static const String defaultVideoFolder = 'Movies/Starfolio';
 
   /// 估算单价（元 / 百万 Tokens），仅用于界面预算预估与展示，实际费用以平台账单为准。
   static const double flashInputPricePerMillionCny = 0.2;
@@ -114,6 +121,12 @@ abstract final class PhotoStatus {
   static const String sensitive = 'sensitive';
   static const String excluded = 'excluded';
   static const String missing = 'missing';
+  static const String video = 'video';
+}
+
+abstract final class MediaTypes {
+  static const String image = 'image';
+  static const String video = 'video';
 }
 
 abstract final class DuplicateKind {

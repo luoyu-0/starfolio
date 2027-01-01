@@ -114,6 +114,9 @@ class PhotoScanSnapshot {
     required this.perceptualHash,
     required this.status,
     required this.contentUri,
+    this.mediaType = 'image',
+    this.durationMs = 0,
+    this.deletedAt,
   });
 
   final String id;
@@ -124,6 +127,12 @@ class PhotoScanSnapshot {
   final String perceptualHash;
   final String status;
   final String contentUri;
+  final String mediaType;
+  final int durationMs;
+  final int? deletedAt;
+
+  bool get isVideo => mediaType == 'video';
+  bool get isTrashed => deletedAt != null;
 }
 
 class PhotoWithClassification {
@@ -139,6 +148,9 @@ class PhotoWithClassification {
     required this.width,
     required this.height,
     required this.mimeType,
+    this.mediaType = 'image',
+    this.durationMs = 0,
+    this.deletedAt,
     required this.ocrText,
     required this.privacyFlag,
     required this.privacyHitReason,
@@ -170,6 +182,9 @@ class PhotoWithClassification {
   final int width;
   final int height;
   final String mimeType;
+  final String mediaType;
+  final int durationMs;
+  final DateTime? deletedAt;
   final String ocrText;
   final bool privacyFlag;
   final String privacyHitReason;
@@ -189,6 +204,9 @@ class PhotoWithClassification {
   final List<String> tags;
   final bool isManualOverride;
   final String? modelName;
+
+  bool get isVideo => mediaType == 'video';
+  bool get isTrashed => deletedAt != null;
 
   String get displayTitle {
     final trimmed = suggestedName?.trim() ?? '';
@@ -300,6 +318,8 @@ class LibraryStats {
     required this.sensitiveCount,
     required this.excludedCount,
     required this.duplicateCount,
+    this.trashCount = 0,
+    this.videoCount = 0,
     required this.totalPromptTokens,
     required this.totalCompletionTokens,
   });
@@ -310,6 +330,8 @@ class LibraryStats {
   final int sensitiveCount;
   final int excludedCount;
   final int duplicateCount;
+  final int trashCount;
+  final int videoCount;
   final int totalPromptTokens;
   final int totalCompletionTokens;
 }
