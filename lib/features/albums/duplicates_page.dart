@@ -9,7 +9,8 @@ import '../../shared/widgets/liquid_glass.dart';
 import '../../shared/widgets/photo_selection_badge.dart';
 import '../../shared/widgets/section_card.dart';
 import '../pipeline/classification_pipeline.dart';
-
+
+import '../../shared/widgets/app_toast.dart';
 /// 重复与相似图虚拟相册：展示完全相同与感知极其接近的照片分组，由用户自主决定删除或忽略。
 class DuplicatesPage extends ConsumerStatefulWidget {
   const DuplicatesPage({super.key});
@@ -136,20 +137,12 @@ class _DuplicatesPageState extends ConsumerState<DuplicatesPage> {
           .rescanDuplicates();
       _selectedToDelete.clear();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            count > 0
+      showAppSnackBar(context, count > 0
                 ? '全局重算完成（已恢复已忽略分组），共发现 $count 张重复/相似照片'
-                : '全局重算完成（已恢复已忽略分组），未发现重复或相似照片',
-          ),
-        ),
-      );
+                : '全局重算完成（已恢复已忽略分组），未发现重复或相似照片');
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('全局重算失败：$e')),
-      );
+      showAppSnackBar(context, '全局重算失败：$e');
     } finally {
       if (mounted) setState(() => _rescanning = false);
     }
@@ -208,19 +201,13 @@ class _DuplicatesPageState extends ConsumerState<DuplicatesPage> {
         revNotifier.state++;
         if (!mounted) return;
         final messenger = ScaffoldMessenger.of(context);
-        messenger.hideCurrentSnackBar();
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text('已移入回收站（${idsToDelete.length} 张），可在回收站彻底清空'),
-            action: SnackBarAction(
+        showAppSnackBarWithMessenger(messenger, '已移入回收站（${idsToDelete.length} 张），可在回收站彻底清空', action: SnackBarAction(
               label: '撤销',
               onPressed: () async {
                 await db.restorePhotosFromTrash(idsToDelete);
                 revNotifier.state++;
               },
-            ),
-          ),
-        );
+            ));
         return;
       }
 
@@ -228,9 +215,7 @@ class _DuplicatesPageState extends ConsumerState<DuplicatesPage> {
           await PhotoManager.editor.deleteWithIds(mediaIdsToDelete);
       if (deletedMediaIds.isEmpty) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('未删除任何照片（可能已取消系统授权）')),
-          );
+          showAppSnackBar(context, '未删除任何照片（可能已取消系统授权）');
         }
         return;
       }
@@ -246,14 +231,10 @@ class _DuplicatesPageState extends ConsumerState<DuplicatesPage> {
       await ref.read(classificationPipelineProvider.notifier).rescanDuplicates();
       _selectedToDelete.clear();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已彻底删除 ${deletedPhotoIds.length} 张重复照片')),
-      );
+      showAppSnackBar(context, '已彻底删除 ${deletedPhotoIds.length} 张重复照片');
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('操作失败：$e')),
-      );
+      showAppSnackBar(context, '操作失败：$e');
     } finally {
       if (mounted) setState(() => _deleting = false);
     }

@@ -9,6 +9,7 @@ import '../../data/models/domain_models.dart';
 import '../pipeline/classification_pipeline.dart';
 import '../rules/gallery_picker_dialog.dart';
 
+import '../../shared/widgets/app_toast.dart';
 /// 打开「常驻角色词典」管理底部弹窗（列表、手动添加、选图 AI 提取、编辑、删除）。
 Future<void> showCharacterGlossarySheet(BuildContext context) {
   return showModalBottomSheet<void>(
@@ -448,9 +449,7 @@ class _CharacterProfileEditorDialogState
       await ref.read(settingsProvider.notifier).upsertCharacterProfile(profile);
       if (!mounted) return;
       Navigator.of(context).pop(true);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已保存角色「${profile.name}」到词典')),
-      );
+      showAppSnackBar(context, '已保存角色「${profile.name}」到词典');
     } finally {
       if (mounted) setState(() => _saving = false);
     }

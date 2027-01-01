@@ -32,8 +32,10 @@ class AppSettings {
     this.cameraVirtualOnly = true,
     this.cameraRiskConfirmed = false,
     this.backgroundScanEnabled = false,
-    this.backgroundAutoClassify = false,
-    this.backgroundIntervalHours = 6,
+    this.backgroundAutoClassifyMode = BackgroundAutoClassifyMode.off,
+    this.backgroundScanIntervalMinutes =
+        AppDefaults.defaultBackgroundScanIntervalMinutes,
+    this.savedSignaturesJson = const [],
     this.searchHistory = const [],
     this.aiDiagnosticLogEnabled = false,
     this.excludeAppResourceDirs = true,
@@ -65,9 +67,16 @@ class AppSettings {
   final bool cameraVirtualOnly;
   final bool cameraRiskConfirmed;
   final bool backgroundScanEnabled;
-  final bool backgroundAutoClassify;
-  final int backgroundIntervalHours;
+  final String backgroundAutoClassifyMode;
+  final int backgroundScanIntervalMinutes;
+  final List<String> savedSignaturesJson;
   final List<String> searchHistory;
+
+  bool get backgroundAutoClassify =>
+      backgroundAutoClassifyMode != BackgroundAutoClassifyMode.off;
+
+  int get backgroundIntervalHours =>
+      (backgroundScanIntervalMinutes / 60).round().clamp(1, 24);
   final bool aiDiagnosticLogEnabled;
   final bool excludeAppResourceDirs;
   final bool scanUserDirsOnly;
@@ -129,8 +138,9 @@ class AppSettings {
     bool? cameraVirtualOnly,
     bool? cameraRiskConfirmed,
     bool? backgroundScanEnabled,
-    bool? backgroundAutoClassify,
-    int? backgroundIntervalHours,
+    String? backgroundAutoClassifyMode,
+    int? backgroundScanIntervalMinutes,
+    List<String>? savedSignaturesJson,
     List<String>? searchHistory,
     bool? aiDiagnosticLogEnabled,
     bool? excludeAppResourceDirs,
@@ -166,10 +176,11 @@ class AppSettings {
       cameraRiskConfirmed: cameraRiskConfirmed ?? this.cameraRiskConfirmed,
       backgroundScanEnabled:
           backgroundScanEnabled ?? this.backgroundScanEnabled,
-      backgroundAutoClassify:
-          backgroundAutoClassify ?? this.backgroundAutoClassify,
-      backgroundIntervalHours:
-          backgroundIntervalHours ?? this.backgroundIntervalHours,
+      backgroundAutoClassifyMode:
+          backgroundAutoClassifyMode ?? this.backgroundAutoClassifyMode,
+      backgroundScanIntervalMinutes:
+          backgroundScanIntervalMinutes ?? this.backgroundScanIntervalMinutes,
+      savedSignaturesJson: savedSignaturesJson ?? this.savedSignaturesJson,
       searchHistory: searchHistory ?? this.searchHistory,
       aiDiagnosticLogEnabled:
           aiDiagnosticLogEnabled ?? this.aiDiagnosticLogEnabled,
@@ -216,7 +227,10 @@ class SettingsRepository {
   static const _kCameraRiskConfirmed = 'camera_risk_confirmed';
   static const _kBgScanEnabled = 'background_scan_enabled';
   static const _kBgAutoClassify = 'background_auto_classify';
+  static const _kBgAutoClassifyMode = 'background_auto_classify_mode';
   static const _kBgIntervalHours = 'background_interval_hours';
+  static const _kBgIntervalMinutes = 'background_scan_interval_minutes';
+  static const _kSavedSignatures = 'saved_signatures_json';
   static const _kSearchHistory = 'search_history';
   static const _kAiDiagnosticLogEnabled = 'ai_diagnostic_log_enabled';
   static const _kExcludeAppResourceDirs = 'exclude_app_resource_dirs';
@@ -276,6 +290,20 @@ class SettingsRepository {
       await prefs.setBool(_kScanUserDirsOnlyMigratedV2, true);
     }
 
+    final rawClassifyMode = prefs.getString(_kBgAutoClassifyMode);
+    final migratedClassifyMode = rawClassifyMode != null
+        ? BackgroundAutoClassifyMode.normalize(rawClassifyMode)
+        : ((prefs.getBool(_kBgAutoClassify) ?? false)
+            ? BackgroundAutoClassifyMode.chargingWifi
+            : BackgroundAutoClassifyMode.off);
+
+    final rawIntervalMinutes = prefs.getInt(_kBgIntervalMinutes);
+    final migratedIntervalMinutes = (rawIntervalMinutes ??
+            ((prefs.getInt(_kBgIntervalHours) != null)
+                ? prefs.getInt(_kBgIntervalHours)! * 60
+                : AppDefaults.defaultBackgroundScanIntervalMinutes))
+        .clamp(15, 1440);
+
     return AppSettings(
       baseUrl: baseUrl,
       apiKey: apiKey,
@@ -309,9 +337,10 @@ class SettingsRepository {
       cameraVirtualOnly: prefs.getBool(_kCameraVirtualOnly) ?? true,
       cameraRiskConfirmed: prefs.getBool(_kCameraRiskConfirmed) ?? false,
       backgroundScanEnabled: prefs.getBool(_kBgScanEnabled) ?? false,
-      backgroundAutoClassify: prefs.getBool(_kBgAutoClassify) ?? false,
-      backgroundIntervalHours:
-          (prefs.getInt(_kBgIntervalHours) ?? 6).clamp(1, 24),
+      backgroundAutoClassifyMode: migratedClassifyMode,
+      backgroundScanIntervalMinutes: migratedIntervalMinutes,
+      savedSignaturesJson:
+          _decodeStringList(prefs.getString(_kSavedSignatures)),
       searchHistory: _decodeStringList(prefs.getString(_kSearchHistory)),
       aiDiagnosticLogEnabled:
           prefs.getBool(_kAiDiagnosticLogEnabled) ?? false,
@@ -359,7 +388,19 @@ class SettingsRepository {
     await prefs.setBool(_kCameraRiskConfirmed, settings.cameraRiskConfirmed);
     await prefs.setBool(_kBgScanEnabled, settings.backgroundScanEnabled);
     await prefs.setBool(_kBgAutoClassify, settings.backgroundAutoClassify);
+    await prefs.setString(
+      _kBgAutoClassifyMode,
+      BackgroundAutoClassifyMode.normalize(settings.backgroundAutoClassifyMode),
+    );
+    await prefs.setInt(
+      _kBgIntervalMinutes,
+      settings.backgroundScanIntervalMinutes.clamp(15, 1440),
+    );
     await prefs.setInt(_kBgIntervalHours, settings.backgroundIntervalHours);
+    await prefs.setString(
+      _kSavedSignatures,
+      jsonEncode(settings.savedSignaturesJson),
+    );
     await prefs.setString(_kSearchHistory, jsonEncode(settings.searchHistory));
     await prefs.setBool(
       _kAiDiagnosticLogEnabled,

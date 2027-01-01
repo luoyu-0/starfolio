@@ -7,6 +7,7 @@ import '../../data/models/domain_models.dart';
 import '../../shared/widgets/liquid_glass.dart';
 import '../../shared/widgets/section_card.dart';
 
+import '../../shared/widgets/app_toast.dart';
 /// 物理移动/重命名事务账本与一键撤销页面（Milestone 2）。
 class MoveLedgerPage extends ConsumerStatefulWidget {
   const MoveLedgerPage({super.key});
@@ -47,14 +48,8 @@ class _MoveLedgerPageState extends ConsumerState<MoveLedgerPage> {
           await ref.read(physicalOrganizerServiceProvider).revertItems(active);
       ref.read(dataRevisionProvider.notifier).state++;
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '已还原 ${res.reverted} 项'
-            '${res.failed > 0 ? ' · 失败 ${res.failed} 项' : ''}',
-          ),
-        ),
-      );
+      showAppSnackBar(context, '已还原 ${res.reverted} 项'
+            '${res.failed > 0 ? ' · 失败 ${res.failed} 项' : ''}');
     } finally {
       if (mounted) setState(() => _reverting = false);
     }

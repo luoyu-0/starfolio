@@ -7,6 +7,7 @@ import '../../app/providers.dart';
 import '../../core/utils/usage_chart_data.dart';
 import '../../shared/widgets/liquid_glass.dart';
 
+import '../../shared/widgets/app_toast.dart';
 /// 克制的色盲友好统计图色板（参考 Okabe-Ito 衍生规范）。
 abstract final class _ChartPalette {
   static const Color promptBlue = Color(0xFF2563EB);
@@ -85,9 +86,7 @@ class _UsageStatsPageState extends ConsumerState<UsageStatsPage> {
     ref.invalidate(libraryStatsProvider);
     ref.invalidate(dbModelUsageProvider);
     ref.invalidate(dbDailyUsageProvider);
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('已刷新最新统计')),
-    );
+    showAppSnackBar(context, '已刷新最新统计');
   }
 
   @override

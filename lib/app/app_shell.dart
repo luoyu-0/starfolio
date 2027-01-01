@@ -1,10 +1,15 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:photo_manager/photo_manager.dart';
 
+import '../core/constants/system_categories.dart';
 import '../core/theme/app_theme.dart';
 import '../features/albums/albums_page.dart';
+import '../features/pipeline/classification_pipeline.dart';
 import '../features/rules/rules_page.dart';
 import '../features/settings/settings_page.dart';
 import '../shared/widgets/liquid_glass.dart';
@@ -17,27 +22,97 @@ class AppShell extends ConsumerStatefulWidget {
   ConsumerState<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends ConsumerState<AppShell> {
+class _AppShellState extends ConsumerState<AppShell>
+    with WidgetsBindingObserver {
   final PageController _pageController = PageController();
   final GlobalKey _pageViewKey = GlobalKey();
   int _selectedIndex = 0;
+  bool _observingMediaChanges = false;
+  Timer? _realtimeDebounceTimer;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // 首帧渲染后预热其他 Tab 依赖的数据，避免首次滑到右侧「规则/设置」Tab 时卡顿。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      ref.read(settingsProvider);
+      final settings = ref.read(settingsProvider);
       ref.read(customCategoriesProvider);
       ref.read(libraryStatsProvider);
+      _syncRealtimeObserver(settings.backgroundAutoClassifyMode);
     });
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _realtimeDebounceTimer?.cancel();
+    _realtimeDebounceTimer = null;
+    _unregisterMediaObserver();
     _pageController.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      final mode = ref.read(settingsProvider).backgroundAutoClassifyMode;
+      if (mode == BackgroundAutoClassifyMode.realtime) {
+        _scheduleRealtimeAutoOrganize();
+      }
+    }
+  }
+
+  void _syncRealtimeObserver(String mode) {
+    if (mode == BackgroundAutoClassifyMode.realtime) {
+      if (_observingMediaChanges) return;
+      try {
+        PhotoManager.addChangeCallback(_onMediaStoreChanged);
+        PhotoManager.startChangeNotify();
+        _observingMediaChanges = true;
+      } catch (_) {
+        // 单元测试或无原生通道环境忽略注册失败。
+      }
+    } else {
+      _realtimeDebounceTimer?.cancel();
+      _realtimeDebounceTimer = null;
+      _unregisterMediaObserver();
+    }
+  }
+
+  void _unregisterMediaObserver() {
+    if (!_observingMediaChanges) return;
+    _observingMediaChanges = false;
+    try {
+      PhotoManager.removeChangeCallback(_onMediaStoreChanged);
+      PhotoManager.stopChangeNotify();
+    } catch (_) {}
+  }
+
+  void _onMediaStoreChanged(MethodCall _) {
+    if (!mounted) return;
+    _scheduleRealtimeAutoOrganize();
+  }
+
+  void _scheduleRealtimeAutoOrganize() {
+    _realtimeDebounceTimer?.cancel();
+    _realtimeDebounceTimer = Timer(const Duration(milliseconds: 2500), () {
+      if (!mounted) return;
+      final settings = ref.read(settingsProvider);
+      if (settings.backgroundAutoClassifyMode !=
+              BackgroundAutoClassifyMode.realtime ||
+          !settings.hasApiKey) {
+        return;
+      }
+      final pipelineState = ref.read(classificationPipelineProvider);
+      if (pipelineState.isBusy || pipelineState.phase == PipelinePhase.paused) {
+        return;
+      }
+      unawaited(
+        ref.read(classificationPipelineProvider.notifier).scanAndPrepare(),
+      );
+    });
   }
 
   void _navigateTo(int index) {
@@ -67,6 +142,10 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<String>(
+      settingsProvider.select((s) => s.backgroundAutoClassifyMode),
+      (_, next) => _syncRealtimeObserver(next),
+    );
     final width = MediaQuery.sizeOf(context).width;
     final useRail = width >= 720;
 

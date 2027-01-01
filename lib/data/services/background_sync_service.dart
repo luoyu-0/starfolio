@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:workmanager/workmanager.dart';
 
+import '../../core/constants/system_categories.dart';
 import '../../core/utils/privacy_guard.dart';
 import '../../core/utils/prompt_builder.dart';
 import '../database/app_database.dart';
@@ -15,6 +16,8 @@ import 'ocr_service.dart';
 
 const String kBackgroundScanTaskName = 'starfolio_periodic_incremental_scan';
 const String kBackgroundScanUniqueName = 'starfolio_bg_scan_unique';
+const String kBackgroundClassifyTaskName = 'starfolio_periodic_auto_classify';
+const String kBackgroundClassifyUniqueName = 'starfolio_bg_classify_unique';
 
 /// 后台定时任务每轮最多自动分类张数，防止未知耗电或意外高额费用。
 const int _kBackgroundMaxClassifyPerRun = 20;
@@ -22,25 +25,42 @@ const int _kBackgroundMaxClassifyPerRun = 20;
 @pragma('vm:entry-point')
 void starfolioWorkmanagerDispatcher() {
   Workmanager().executeTask((taskName, inputData) async {
-    if (taskName != kBackgroundScanTaskName) return true;
+    if (taskName != kBackgroundScanTaskName &&
+        taskName != kBackgroundClassifyTaskName) {
+      return true;
+    }
     WidgetsFlutterBinding.ensureInitialized();
     final db = AppDatabase();
     final ocr = OcrService();
     try {
       final repo = SettingsRepository();
       final settings = await repo.load();
-      if (!settings.backgroundScanEnabled) return true;
       final scanner = MediaScanService(db);
+
+      if (taskName == kBackgroundScanTaskName) {
+        if (!settings.backgroundScanEnabled) return true;
+        await scanner.incrementalScan(
+          excludedAlbumNames: settings.excludedAlbums.toSet(),
+          excludeAppResources: settings.excludeAppResourceDirs,
+          onlyUserPhotoDirs: settings.scanUserDirsOnly,
+          computeDuplicateHashes: true,
+        );
+        return true;
+      }
+
+      // 独立后台自动 AI 整理任务（充电+Wi-Fi 或 实时兜底）
+      if (settings.backgroundAutoClassifyMode ==
+              BackgroundAutoClassifyMode.off ||
+          !settings.hasApiKey) {
+        return true;
+      }
+
       await scanner.incrementalScan(
         excludedAlbumNames: settings.excludedAlbums.toSet(),
         excludeAppResources: settings.excludeAppResourceDirs,
         onlyUserPhotoDirs: settings.scanUserDirsOnly,
         computeDuplicateHashes: true,
       );
-
-      if (!settings.backgroundAutoClassify || !settings.hasApiKey) {
-        return true;
-      }
 
       final enabledRules = await db.getEnabledCustomCategories();
       if (enabledRules.isEmpty) return true;
@@ -207,7 +227,7 @@ void starfolioWorkmanagerDispatcher() {
   });
 }
 
-/// 充电 + Wi-Fi 后台定时增量扫描调度服务（默认仅入库「待归类」与查重，可按需开启自动 AI 分类）。
+/// 后台定时本地扫描（无需充电/Wi-Fi）与独立自动 AI 整理（关闭 / 充电+Wi-Fi / 实时）调度服务。
 class BackgroundSyncService {
   const BackgroundSyncService();
 
@@ -220,24 +240,61 @@ class BackgroundSyncService {
     }
   }
 
+  /// 统一同步定时本地扫描与三档后台自动 AI 整理任务。
+  Future<void> syncSchedules({
+    required bool scanEnabled,
+    required int scanIntervalMinutes,
+    required String autoClassifyMode,
+  }) async {
+    if (kIsWeb) return;
+    if (!scanEnabled) {
+      await Workmanager().cancelByUniqueName(kBackgroundScanUniqueName);
+    } else {
+      await Workmanager().registerPeriodicTask(
+        kBackgroundScanUniqueName,
+        kBackgroundScanTaskName,
+        frequency: Duration(minutes: scanIntervalMinutes.clamp(15, 1440)),
+        existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
+        constraints: Constraints(),
+      );
+    }
+
+    final normalizedMode = BackgroundAutoClassifyMode.normalize(autoClassifyMode);
+    if (normalizedMode == BackgroundAutoClassifyMode.off) {
+      await Workmanager().cancelByUniqueName(kBackgroundClassifyUniqueName);
+    } else if (normalizedMode == BackgroundAutoClassifyMode.chargingWifi) {
+      await Workmanager().registerPeriodicTask(
+        kBackgroundClassifyUniqueName,
+        kBackgroundClassifyTaskName,
+        frequency: const Duration(hours: 1),
+        existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
+        constraints: Constraints(
+          networkType: NetworkType.unmetered,
+          requiresCharging: true,
+        ),
+      );
+    } else {
+      await Workmanager().registerPeriodicTask(
+        kBackgroundClassifyUniqueName,
+        kBackgroundClassifyTaskName,
+        frequency: const Duration(minutes: 15),
+        existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
+        constraints: Constraints(
+          networkType: NetworkType.connected,
+        ),
+      );
+    }
+  }
+
+  /// 兼容旧调用签名：转发至 [syncSchedules]。
   Future<void> syncSchedule({
     required bool enabled,
     int intervalHours = 6,
-  }) async {
-    if (kIsWeb) return;
-    if (!enabled) {
-      await Workmanager().cancelByUniqueName(kBackgroundScanUniqueName);
-      return;
-    }
-    await Workmanager().registerPeriodicTask(
-      kBackgroundScanUniqueName,
-      kBackgroundScanTaskName,
-      frequency: Duration(hours: intervalHours.clamp(1, 24)),
-      existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
-      constraints: Constraints(
-        networkType: NetworkType.unmetered,
-        requiresCharging: true,
-      ),
+  }) {
+    return syncSchedules(
+      scanEnabled: enabled,
+      scanIntervalMinutes: (intervalHours * 60).clamp(15, 1440),
+      autoClassifyMode: BackgroundAutoClassifyMode.off,
     );
   }
 }

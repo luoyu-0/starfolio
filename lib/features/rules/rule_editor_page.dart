@@ -12,7 +12,8 @@ import '../../data/models/domain_models.dart';
 import '../../shared/widgets/liquid_glass.dart';
 import '../pipeline/classification_pipeline.dart';
 import 'gallery_picker_dialog.dart';
-
+
+import '../../shared/widgets/app_toast.dart';
 class RuleEditorPage extends ConsumerStatefulWidget {
   const RuleEditorPage({super.key, this.existing});
 
@@ -90,13 +91,7 @@ class _RuleEditorPageState extends ConsumerState<RuleEditorPage> {
     final remaining =
         AppDefaults.maxReferenceImagesPerRule - _referenceImages.length;
     if (remaining <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            '每个分类最多添加 ${AppDefaults.maxReferenceImagesPerRule} 张参考样图',
-          ),
-        ),
-      );
+      showAppSnackBar(context, '每个分类最多添加 ${AppDefaults.maxReferenceImagesPerRule} 张参考样图');
       return;
     }
     final assets = await showGalleryAssetPicker(
@@ -139,20 +134,12 @@ class _RuleEditorPageState extends ConsumerState<RuleEditorPage> {
 
   Future<void> _extractAnchorSummary() async {
     if (_referenceImages.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            '请先添加 1~${AppDefaults.maxReferenceImagesPerRule} 张参考样图',
-          ),
-        ),
-      );
+      showAppSnackBar(context, '请先添加 1~${AppDefaults.maxReferenceImagesPerRule} 张参考样图');
       return;
     }
     final name = _nameController.text.trim();
     if (name.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('请先填写分类名称')),
-      );
+      showAppSnackBar(context, '请先填写分类名称');
       return;
     }
     setState(() => _extractingAnchor = true);
@@ -166,14 +153,10 @@ class _RuleEditorPageState extends ConsumerState<RuleEditorPage> {
           );
       if (!mounted) return;
       setState(() => _anchorController.text = summary);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('已提炼视觉特征，请核对后保存')),
-      );
+      showAppSnackBar(context, '已提炼视觉特征，请核对后保存');
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('提炼失败：$e')),
-      );
+      showAppSnackBar(context, '提炼失败：$e');
     } finally {
       if (mounted) setState(() => _extractingAnchor = false);
     }

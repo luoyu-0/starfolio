@@ -15,6 +15,7 @@ import 'character_glossary_sheet.dart';
 import 'move_ledger_page.dart';
 import 'usage_stats_page.dart';
 
+import '../../shared/widgets/app_toast.dart';
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key});
 
@@ -159,9 +160,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
     final albums = await ref.read(mediaScanServiceProvider).fetchAlbums();
     if (!mounted) return;
     if (albums.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('未读取到相册目录，请先授权相册读取权限')),
-      );
+      showAppSnackBar(context, '未读取到相册目录，请先授权相册读取权限');
       return;
     }
     final current = ref.read(settingsProvider);
@@ -211,14 +210,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                                       ClipboardData(text: pathToOpen),
                                     );
                                     if (mounted) {
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(
-                                        const SnackBar(
-                                          content: Text(
-                                            '未找到可用的文件管理器，已复制文件夹路径',
-                                          ),
-                                        ),
-                                      );
+                                      showAppSnackBar(context, '未找到可用的文件管理器，已复制文件夹路径');
                                     }
                                   }
                                 },
@@ -374,22 +366,46 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
         .update(current.copyWith(autoPhysicalOrganize: enabled));
   }
 
-  Future<void> _toggleBackgroundScan(bool enabled) async {
+  Future<void> _syncBackgroundSchedules({
+    bool? scanEnabled,
+    int? scanIntervalMinutes,
+    String? autoClassifyMode,
+  }) async {
     final current = ref.read(settingsProvider);
-    await ref.read(settingsProvider.notifier).update(
-          current.copyWith(
-            backgroundScanEnabled: enabled,
-            backgroundAutoClassify:
-                enabled ? current.backgroundAutoClassify : false,
-          ),
-        );
+    final next = current.copyWith(
+      backgroundScanEnabled: scanEnabled ?? current.backgroundScanEnabled,
+      backgroundScanIntervalMinutes:
+          scanIntervalMinutes ?? current.backgroundScanIntervalMinutes,
+      backgroundAutoClassifyMode:
+          autoClassifyMode ?? current.backgroundAutoClassifyMode,
+    );
+    await ref.read(settingsProvider.notifier).update(next);
     try {
-      await ref.read(backgroundSyncServiceProvider).syncSchedule(
-            enabled: enabled,
-            intervalHours: current.backgroundIntervalHours,
+      await ref.read(backgroundSyncServiceProvider).syncSchedules(
+            scanEnabled: next.backgroundScanEnabled,
+            scanIntervalMinutes: next.backgroundScanIntervalMinutes,
+            autoClassifyMode: next.backgroundAutoClassifyMode,
           );
     } catch (_) {
       // 忽略测试环境无平台通道
+    }
+  }
+
+  String _formatScanInterval(int minutes) {
+    if (minutes >= 60 && minutes % 60 == 0) {
+      return '${minutes ~/ 60} 小时';
+    }
+    return '$minutes 分钟';
+  }
+
+  String _autoClassifyModeHint(String mode) {
+    switch (mode) {
+      case BackgroundAutoClassifyMode.chargingWifi:
+        return '仅在充电且连接 Wi-Fi 时后台自动整理新图（每小时检查，每轮最多 20 张）';
+      case BackgroundAutoClassifyMode.realtime:
+        return '前台感知新图自动整理，后台每 15 分钟兜底（消耗网络流量，每轮最多 20 张）';
+      default:
+        return '仅在你手动点击「AI 整理」时调用云端模型';
     }
   }
 
@@ -414,9 +430,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
     if (ok == true && mounted) {
       await ref.read(settingsProvider.notifier).resetUsageStats();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('已清零累计花费统计')),
-      );
+      showAppSnackBar(context, '已清零累计花费统计');
     }
   }
 
@@ -975,21 +989,108 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                           ),
                           SwitchListTile(
                             contentPadding: EdgeInsets.zero,
-                            title: const Text('充电 + Wi-Fi 定时扫描'),
-                            subtitle: const Text('自动将新图扫入「待归类」并查重'),
+                            title: const Text('后台定时自动扫描'),
+                            subtitle: Text(
+                              '每 ${_formatScanInterval(settings.backgroundScanIntervalMinutes)} 扫描新图入「待归类」并查重（无需充电和 Wi-Fi）',
+                            ),
                             value: settings.backgroundScanEnabled,
-                            onChanged: _toggleBackgroundScan,
+                            onChanged: (v) =>
+                                _syncBackgroundSchedules(scanEnabled: v),
                           ),
                           if (settings.backgroundScanEnabled)
-                            SwitchListTile(
-                              contentPadding: EdgeInsets.zero,
-                              title: const Text('后台同时自动 AI 分类'),
-                              subtitle: const Text('每轮最多处理 20 张，受本地隐私保护'),
-                              value: settings.backgroundAutoClassify,
-                              onChanged: (v) => notifier.update(
-                                settings.copyWith(backgroundAutoClassify: v),
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                children: [
+                                  for (final mins in AppDefaults
+                                      .backgroundScanIntervalOptionsMinutes)
+                                    ChoiceChip(
+                                      label: Text(_formatScanInterval(mins)),
+                                      selected: settings
+                                              .backgroundScanIntervalMinutes ==
+                                          mins,
+                                      onSelected: (_) =>
+                                          _syncBackgroundSchedules(
+                                        scanIntervalMinutes: mins,
+                                      ),
+                                    ),
+                                ],
                               ),
                             ),
+                          const Divider(height: 12),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 6, bottom: 8),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Text(
+                                  '后台自动整理（AI 分类）',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .bodyLarge
+                                      ?.copyWith(fontWeight: FontWeight.w500),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  _autoClassifyModeHint(
+                                    settings.backgroundAutoClassifyMode,
+                                  ),
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .bodySmall
+                                      ?.copyWith(
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onSurfaceVariant,
+                                      ),
+                                ),
+                                const SizedBox(height: 10),
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: SegmentedButton<String>(
+                                    showSelectedIcon: false,
+                                    segments: const [
+                                      ButtonSegment(
+                                        value: BackgroundAutoClassifyMode.off,
+                                        label: Text(
+                                          '关闭',
+                                          maxLines: 1,
+                                          softWrap: false,
+                                        ),
+                                      ),
+                                      ButtonSegment(
+                                        value: BackgroundAutoClassifyMode
+                                            .chargingWifi,
+                                        label: Text(
+                                          '充电+Wi-Fi',
+                                          maxLines: 1,
+                                          softWrap: false,
+                                        ),
+                                      ),
+                                      ButtonSegment(
+                                        value:
+                                            BackgroundAutoClassifyMode.realtime,
+                                        label: Text(
+                                          '实时',
+                                          maxLines: 1,
+                                          softWrap: false,
+                                        ),
+                                      ),
+                                    ],
+                                    selected: {
+                                      settings.backgroundAutoClassifyMode,
+                                    },
+                                    onSelectionChanged: (next) =>
+                                        _syncBackgroundSchedules(
+                                      autoClassifyMode: next.first,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ],
                       ],
                     ),
@@ -1702,16 +1803,12 @@ class _AiDiagnosticLogSheetState extends ConsumerState<_AiDiagnosticLogSheet> {
     final raw = await ref.read(aiTraceLoggerProvider).readRawJsonl();
     if (!mounted) return;
     if (raw.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('当前没有可复制的诊断日志')),
-      );
+      showAppSnackBar(context, '当前没有可复制的诊断日志');
       return;
     }
     await Clipboard.setData(ClipboardData(text: raw));
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('已复制全部 JSONL 诊断日志到剪贴板')),
-    );
+    showAppSnackBar(context, '已复制全部 JSONL 诊断日志到剪贴板');
   }
 
   Future<void> _clearAll() async {
@@ -1720,9 +1817,7 @@ class _AiDiagnosticLogSheetState extends ConsumerState<_AiDiagnosticLogSheet> {
     setState(() => _loading = true);
     await _reload();
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('已清空诊断日志')),
-    );
+    showAppSnackBar(context, '已清空诊断日志');
   }
 
   String _formatBytes(int bytes) {

@@ -3,6 +3,7 @@ abstract final class SystemCategories {
   static const String duplicates = 'duplicates';
   static const String excluded = 'excluded';
   static const String allPhotos = '__all__';
+  static const String favorites = '__favorites__';
   static const String trash = '__trash__';
   static const String videos = '__videos__';
 
@@ -10,12 +11,14 @@ abstract final class SystemCategories {
   static const String duplicatesName = '重复与相似';
   static const String excludedName = '隐私与排除';
   static const String allPhotosName = '全部照片';
+  static const String favoritesName = '我的收藏';
   static const String trashName = '回收站';
   static const String videosName = '视频';
 
   static const int uncategorizedColor = 0xFF3B5BFF;
   static const int duplicatesColor = 0xFFD97706;
   static const int excludedColor = 0xFF64748B;
+  static const int favoritesColor = 0xFFE11D48;
   static const int trashColor = 0xFFEF4444;
   static const int videosColor = 0xFF0EA5E9;
 
@@ -61,6 +64,9 @@ abstract final class AppDefaults {
   static const String defaultNamingTemplate = '{YYYYMMDD}_{分类}_{AI标题}';
   static const String defaultTargetFolderRoot = 'Pictures/Sorted';
   static const String defaultVideoFolder = 'Movies/Starfolio';
+  static const Duration snackBarDuration = Duration(milliseconds: 1500);
+  static const int defaultBackgroundScanIntervalMinutes = 60;
+  static const List<int> backgroundScanIntervalOptionsMinutes = [15, 60, 360];
 
   /// 估算单价（元 / 百万 Tokens），仅用于界面预算预估与展示，实际费用以平台账单为准。
   static const double flashInputPricePerMillionCny = 0.2;
@@ -148,6 +154,36 @@ abstract final class PhysicalActionType {
         return '仅重命名';
       default:
         return '移动并重命名';
+    }
+  }
+}
+
+abstract final class BackgroundAutoClassifyMode {
+  static const String off = 'off';
+  static const String chargingWifi = 'charging_wifi';
+  static const String realtime = 'realtime';
+
+  static const List<String> values = [off, chargingWifi, realtime];
+
+  static String label(String mode) {
+    switch (mode) {
+      case chargingWifi:
+        return '充电+Wi-Fi';
+      case realtime:
+        return '实时';
+      default:
+        return '关闭';
+    }
+  }
+
+  static String normalize(String? raw) {
+    switch (raw) {
+      case chargingWifi:
+      case realtime:
+      case off:
+        return raw!;
+      default:
+        return off;
     }
   }
 }

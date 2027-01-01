@@ -9,6 +9,7 @@ import '../../shared/widgets/section_card.dart';
 import 'dry_run_page.dart';
 import 'rule_editor_page.dart';
 
+import '../../shared/widgets/app_toast.dart';
 class RulesPage extends ConsumerStatefulWidget {
   const RulesPage({super.key});
 
@@ -79,9 +80,7 @@ class _RulesPageState extends ConsumerState<RulesPage>
       );
       ref.read(dataRevisionProvider.notifier).state++;
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已将 $count 张照片放回「待归类」，返回相册点击整理即可生效。')),
-      );
+      showAppSnackBar(context, '已将 $count 张照片放回「待归类」，返回相册点击整理即可生效。');
     }
   }
 

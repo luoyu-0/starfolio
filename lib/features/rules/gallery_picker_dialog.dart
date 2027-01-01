@@ -7,6 +7,7 @@ import '../../core/constants/system_categories.dart';
 import '../../data/database/app_database.dart';
 import '../../shared/widgets/asset_thumbnail.dart';
 
+import '../../shared/widgets/app_toast.dart';
 enum _PickerSourceMode { folder, virtualAlbum }
 
 /// QQ 风格全屏相册选图器：
@@ -38,9 +39,7 @@ Future<List<AssetEntity>> showGalleryAssetPicker({
   );
   if (!permission.hasAccess) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('未获得相册权限，无法选择图片')),
-      );
+      showAppSnackBar(context, '未获得相册权限，无法选择图片');
     }
     return const [];
   }
@@ -410,11 +409,7 @@ class _GalleryPickerPageState extends State<_GalleryPickerPage> {
       } else if (_selected.length < widget.maxSelection) {
         _selected.add(asset);
       } else {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(content: Text('最多只能选择 ${widget.maxSelection} 张图片')),
-          );
+        showAppSnackBar(context, '最多只能选择 ${widget.maxSelection} 张图片');
       }
     });
   }
