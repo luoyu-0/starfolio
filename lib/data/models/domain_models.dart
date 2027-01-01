@@ -564,3 +564,116 @@ class ModelUsageStat {
     );
   }
 }
+
+/// AI 调用业务渠道标识。
+abstract final class UsageChannel {
+  static const String primary = 'primary';
+  static const String verify = 'verify';
+  static const String dryRun = 'dry_run';
+  static const String characterExtract = 'character_extract';
+  static const String anchorExtract = 'anchor_extract';
+  static const String background = 'background';
+  static const String historical = 'historical';
+
+  static String label(String channel) {
+    switch (channel) {
+      case primary:
+        return '自动初判';
+      case verify:
+        return '样图复判';
+      case dryRun:
+        return '效果试测';
+      case characterExtract:
+        return '角色词典提取';
+      case anchorExtract:
+        return '视觉锚点提炼';
+      case background:
+        return '后台自动分类';
+      case historical:
+        return '历史分类累计';
+      default:
+        return channel.trim().isEmpty ? '其他调用' : channel.trim();
+    }
+  }
+}
+
+/// 分渠道 Token 与费用消耗统计项。
+class ChannelUsageStat {
+  const ChannelUsageStat({
+    required this.channel,
+    required this.calls,
+    required this.promptTokens,
+    required this.completionTokens,
+    required this.estimatedCostCny,
+  });
+
+  final String channel;
+  final int calls;
+  final int promptTokens;
+  final int completionTokens;
+  final double estimatedCostCny;
+
+  int get totalTokens => promptTokens + completionTokens;
+
+  Map<String, dynamic> toJson() => {
+        'channel': channel,
+        'calls': calls,
+        'prompt_tokens': promptTokens,
+        'completion_tokens': completionTokens,
+        'estimated_cost_cny': estimatedCostCny,
+      };
+
+  static ChannelUsageStat? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final channel = raw['channel']?.toString().trim() ?? '';
+    if (channel.isEmpty) return null;
+    return ChannelUsageStat(
+      channel: channel,
+      calls: (raw['calls'] as num?)?.toInt() ?? 0,
+      promptTokens: (raw['prompt_tokens'] as num?)?.toInt() ?? 0,
+      completionTokens: (raw['completion_tokens'] as num?)?.toInt() ?? 0,
+      estimatedCostCny: (raw['estimated_cost_cny'] as num?)?.toDouble() ?? 0.0,
+    );
+  }
+}
+
+/// 按自然日（`YYYY-MM-DD`）聚合的 Token 与费用消耗统计项。
+class DailyUsageStat {
+  const DailyUsageStat({
+    required this.dateKey,
+    required this.calls,
+    required this.promptTokens,
+    required this.completionTokens,
+    required this.estimatedCostCny,
+  });
+
+  /// 本地自然日字符串，格式 `YYYY-MM-DD`。
+  final String dateKey;
+  final int calls;
+  final int promptTokens;
+  final int completionTokens;
+  final double estimatedCostCny;
+
+  int get totalTokens => promptTokens + completionTokens;
+
+  Map<String, dynamic> toJson() => {
+        'date_key': dateKey,
+        'calls': calls,
+        'prompt_tokens': promptTokens,
+        'completion_tokens': completionTokens,
+        'estimated_cost_cny': estimatedCostCny,
+      };
+
+  static DailyUsageStat? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final dateKey = raw['date_key']?.toString().trim() ?? '';
+    if (dateKey.isEmpty) return null;
+    return DailyUsageStat(
+      dateKey: dateKey,
+      calls: (raw['calls'] as num?)?.toInt() ?? 0,
+      promptTokens: (raw['prompt_tokens'] as num?)?.toInt() ?? 0,
+      completionTokens: (raw['completion_tokens'] as num?)?.toInt() ?? 0,
+      estimatedCostCny: (raw['estimated_cost_cny'] as num?)?.toDouble() ?? 0.0,
+    );
+  }
+}

@@ -40,6 +40,8 @@ class AppSettings {
     this.scanUserDirsOnly = false,
     this.characterGlossary = const [],
     this.modelUsageStats = const {},
+    this.channelUsageStats = const {},
+    this.dailyUsageStats = const {},
   });
 
   final String baseUrl;
@@ -71,8 +73,18 @@ class AppSettings {
   final bool scanUserDirsOnly;
   final List<CharacterProfile> characterGlossary;
   final Map<String, ModelUsageStat> modelUsageStats;
+  final Map<String, ChannelUsageStat> channelUsageStats;
+  final Map<String, DailyUsageStat> dailyUsageStats;
 
   bool get hasApiKey => apiKey.trim().isNotEmpty;
+
+  static String formatDateKey(DateTime dt) {
+    final local = dt.toLocal();
+    final y = local.year.toString().padLeft(4, '0');
+    final m = local.month.toString().padLeft(2, '0');
+    final d = local.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
 
   static double estimateCostCny({
     required int promptTokens,
@@ -125,6 +137,8 @@ class AppSettings {
     bool? scanUserDirsOnly,
     List<CharacterProfile>? characterGlossary,
     Map<String, ModelUsageStat>? modelUsageStats,
+    Map<String, ChannelUsageStat>? channelUsageStats,
+    Map<String, DailyUsageStat>? dailyUsageStats,
   }) {
     return AppSettings(
       baseUrl: baseUrl ?? this.baseUrl,
@@ -164,6 +178,8 @@ class AppSettings {
       scanUserDirsOnly: scanUserDirsOnly ?? this.scanUserDirsOnly,
       characterGlossary: characterGlossary ?? this.characterGlossary,
       modelUsageStats: modelUsageStats ?? this.modelUsageStats,
+      channelUsageStats: channelUsageStats ?? this.channelUsageStats,
+      dailyUsageStats: dailyUsageStats ?? this.dailyUsageStats,
     );
   }
 }
@@ -208,6 +224,9 @@ class SettingsRepository {
   static const _kScanUserDirsOnlyMigratedV2 = 'scan_user_dirs_only_migrated_v2';
   static const _kCharacterGlossary = 'character_glossary';
   static const _kModelUsageStats = 'model_usage_stats';
+  static const _kChannelUsageStats = 'channel_usage_stats';
+  static const _kDailyUsageStats = 'daily_usage_stats';
+  static const int maxRetainedDailyStatsDays = 90;
 
   Future<SharedPreferences> _ensurePrefs() async {
     return _prefs ??= await SharedPreferences.getInstance();
@@ -303,6 +322,10 @@ class SettingsRepository {
           _decodeCharacterGlossary(prefs.getString(_kCharacterGlossary)),
       modelUsageStats:
           _decodeModelUsageStats(prefs.getString(_kModelUsageStats)),
+      channelUsageStats:
+          _decodeChannelUsageStats(prefs.getString(_kChannelUsageStats)),
+      dailyUsageStats:
+          _decodeDailyUsageStats(prefs.getString(_kDailyUsageStats)),
     );
   }
 
@@ -365,6 +388,22 @@ class SettingsRepository {
             .toList(growable: false),
       ),
     );
+    await prefs.setString(
+      _kChannelUsageStats,
+      jsonEncode(
+        settings.channelUsageStats.values
+            .map((e) => e.toJson())
+            .toList(growable: false),
+      ),
+    );
+    await prefs.setString(
+      _kDailyUsageStats,
+      jsonEncode(
+        settings.dailyUsageStats.values
+            .map((e) => e.toJson())
+            .toList(growable: false),
+      ),
+    );
   }
 
   /// 仅持久化 Token 与费用统计字段，避免高频分类时重复写入 Android Keystore。
@@ -377,6 +416,22 @@ class SettingsRepository {
       _kModelUsageStats,
       jsonEncode(
         settings.modelUsageStats.values
+            .map((e) => e.toJson())
+            .toList(growable: false),
+      ),
+    );
+    await prefs.setString(
+      _kChannelUsageStats,
+      jsonEncode(
+        settings.channelUsageStats.values
+            .map((e) => e.toJson())
+            .toList(growable: false),
+      ),
+    );
+    await prefs.setString(
+      _kDailyUsageStats,
+      jsonEncode(
+        settings.dailyUsageStats.values
             .map((e) => e.toJson())
             .toList(growable: false),
       ),
@@ -408,6 +463,42 @@ class SettingsRepository {
         for (final item in decoded) {
           final parsed = ModelUsageStat.fromJson(item);
           if (parsed != null) map[parsed.model] = parsed;
+        }
+        return map;
+      }
+    } catch (_) {
+      return const {};
+    }
+    return const {};
+  }
+
+  Map<String, ChannelUsageStat> _decodeChannelUsageStats(String? raw) {
+    if (raw == null || raw.isEmpty) return const {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        final map = <String, ChannelUsageStat>{};
+        for (final item in decoded) {
+          final parsed = ChannelUsageStat.fromJson(item);
+          if (parsed != null) map[parsed.channel] = parsed;
+        }
+        return map;
+      }
+    } catch (_) {
+      return const {};
+    }
+    return const {};
+  }
+
+  Map<String, DailyUsageStat> _decodeDailyUsageStats(String? raw) {
+    if (raw == null || raw.isEmpty) return const {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        final map = <String, DailyUsageStat>{};
+        for (final item in decoded) {
+          final parsed = DailyUsageStat.fromJson(item);
+          if (parsed != null) map[parsed.dateKey] = parsed;
         }
         return map;
       }
@@ -479,10 +570,15 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
     required int completionTokens,
     String? model,
     double? overrideCostCny,
+    String channel = UsageChannel.primary,
+    DateTime? timestamp,
   }) async {
     final effectiveModel = (model ?? state.primaryModel).trim().isEmpty
         ? AppDefaults.defaultPrimaryModel
         : (model ?? state.primaryModel).trim();
+    final effectiveChannel =
+        channel.trim().isEmpty ? UsageChannel.primary : channel.trim();
+    final dateKey = AppSettings.formatDateKey(timestamp ?? DateTime.now());
     final deltaCost = overrideCostCny ??
         AppSettings.estimateCostCny(
           promptTokens: promptTokens,
@@ -498,11 +594,43 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
       completionTokens: (prev?.completionTokens ?? 0) + completionTokens,
       estimatedCostCny: (prev?.estimatedCostCny ?? 0.0) + deltaCost,
     );
+
+    final updatedChannels =
+        Map<String, ChannelUsageStat>.from(state.channelUsageStats);
+    final prevCh = updatedChannels[effectiveChannel];
+    updatedChannels[effectiveChannel] = ChannelUsageStat(
+      channel: effectiveChannel,
+      calls: (prevCh?.calls ?? 0) + 1,
+      promptTokens: (prevCh?.promptTokens ?? 0) + promptTokens,
+      completionTokens: (prevCh?.completionTokens ?? 0) + completionTokens,
+      estimatedCostCny: (prevCh?.estimatedCostCny ?? 0.0) + deltaCost,
+    );
+
+    final updatedDaily = Map<String, DailyUsageStat>.from(state.dailyUsageStats);
+    final prevDay = updatedDaily[dateKey];
+    updatedDaily[dateKey] = DailyUsageStat(
+      dateKey: dateKey,
+      calls: (prevDay?.calls ?? 0) + 1,
+      promptTokens: (prevDay?.promptTokens ?? 0) + promptTokens,
+      completionTokens: (prevDay?.completionTokens ?? 0) + completionTokens,
+      estimatedCostCny: (prevDay?.estimatedCostCny ?? 0.0) + deltaCost,
+    );
+    if (updatedDaily.length > SettingsRepository.maxRetainedDailyStatsDays) {
+      final sortedKeys = updatedDaily.keys.toList()..sort();
+      final dropCount =
+          sortedKeys.length - SettingsRepository.maxRetainedDailyStatsDays;
+      for (var i = 0; i < dropCount; i++) {
+        updatedDaily.remove(sortedKeys[i]);
+      }
+    }
+
     final next = state.copyWith(
       totalPromptTokens: state.totalPromptTokens + promptTokens,
       totalCompletionTokens: state.totalCompletionTokens + completionTokens,
       estimatedCostCny: state.estimatedCostCny + deltaCost,
       modelUsageStats: updatedStats,
+      channelUsageStats: updatedChannels,
+      dailyUsageStats: updatedDaily,
     );
     state = next;
     await _enqueueWrite(() => _repository.saveUsageOnly(next));
@@ -515,6 +643,8 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
         totalCompletionTokens: 0,
         estimatedCostCny: 0.0,
         modelUsageStats: const {},
+        channelUsageStats: const {},
+        dailyUsageStats: const {},
       ),
     );
   }

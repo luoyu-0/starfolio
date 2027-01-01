@@ -157,6 +157,30 @@ void starfolioWorkmanagerDispatcher() {
                 (prev?.completionTokens ?? 0) + completion.completionTokens,
             estimatedCostCny: (prev?.estimatedCostCny ?? 0.0) + deltaCost,
           );
+          final updatedChannels =
+              Map<String, ChannelUsageStat>.from(latest.channelUsageStats);
+          final prevCh = updatedChannels[UsageChannel.background];
+          updatedChannels[UsageChannel.background] = ChannelUsageStat(
+            channel: UsageChannel.background,
+            calls: (prevCh?.calls ?? 0) + 1,
+            promptTokens: (prevCh?.promptTokens ?? 0) + completion.promptTokens,
+            completionTokens:
+                (prevCh?.completionTokens ?? 0) + completion.completionTokens,
+            estimatedCostCny: (prevCh?.estimatedCostCny ?? 0.0) + deltaCost,
+          );
+          final dateKey = AppSettings.formatDateKey(DateTime.now());
+          final updatedDaily =
+              Map<String, DailyUsageStat>.from(latest.dailyUsageStats);
+          final prevDay = updatedDaily[dateKey];
+          updatedDaily[dateKey] = DailyUsageStat(
+            dateKey: dateKey,
+            calls: (prevDay?.calls ?? 0) + 1,
+            promptTokens:
+                (prevDay?.promptTokens ?? 0) + completion.promptTokens,
+            completionTokens:
+                (prevDay?.completionTokens ?? 0) + completion.completionTokens,
+            estimatedCostCny: (prevDay?.estimatedCostCny ?? 0.0) + deltaCost,
+          );
           await repo.saveUsageOnly(
             latest.copyWith(
               totalPromptTokens:
@@ -165,6 +189,8 @@ void starfolioWorkmanagerDispatcher() {
                   latest.totalCompletionTokens + completion.completionTokens,
               estimatedCostCny: latest.estimatedCostCny + deltaCost,
               modelUsageStats: updatedStats,
+              channelUsageStats: updatedChannels,
+              dailyUsageStats: updatedDaily,
             ),
           );
         } catch (_) {

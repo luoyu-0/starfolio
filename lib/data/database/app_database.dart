@@ -1883,6 +1883,60 @@ class AppDatabase extends _$AppDatabase {
     }).toList(growable: false);
   }
 
+  /// 按本地自然日聚合数据库中已落库的分类 Token 与估算费用（只读查询，兼容历史数据）。
+  Future<List<DailyUsageStat>> getDailyUsageBreakdown({
+    int maxDays = 90,
+  }) async {
+    final cutoffMs = DateTime.now()
+        .subtract(Duration(days: maxDays))
+        .millisecondsSinceEpoch;
+    final rows = await customSelect(
+      '''
+      SELECT
+        updated_at,
+        model_name,
+        prompt_tokens,
+        completion_tokens
+      FROM classifications
+      WHERE updated_at >= ?
+        AND model_name != ''
+        AND model_name != 'manual'
+        AND model_name != 'local-privacy-guard'
+        AND (prompt_tokens > 0 OR completion_tokens > 0)
+      ''',
+      variables: [Variable.withInt(cutoffMs)],
+    ).get();
+
+    final byDay = <String, DailyUsageStat>{};
+    for (final r in rows) {
+      final updatedMs = r.read<int>('updated_at');
+      if (updatedMs <= 0) continue;
+      final dateKey = AppSettings.formatDateKey(
+        DateTime.fromMillisecondsSinceEpoch(updatedMs),
+      );
+      final model = r.read<String>('model_name');
+      final prompt = r.read<int>('prompt_tokens');
+      final completion = r.read<int>('completion_tokens');
+      final cost = AppSettings.estimateCostCny(
+        promptTokens: prompt,
+        completionTokens: completion,
+        model: model,
+      );
+      final prev = byDay[dateKey];
+      byDay[dateKey] = DailyUsageStat(
+        dateKey: dateKey,
+        calls: (prev?.calls ?? 0) + 1,
+        promptTokens: (prev?.promptTokens ?? 0) + prompt,
+        completionTokens: (prev?.completionTokens ?? 0) + completion,
+        estimatedCostCny: (prev?.estimatedCostCny ?? 0.0) + cost,
+      );
+    }
+
+    final sorted = byDay.values.toList(growable: false)
+      ..sort((a, b) => a.dateKey.compareTo(b.dateKey));
+    return sorted;
+  }
+
   Future<bool> hasAnyClassifiedPhotos() async {
     final row = await customSelect(
       "SELECT COUNT(*) AS cnt FROM classifications WHERE is_manual_override = 0",

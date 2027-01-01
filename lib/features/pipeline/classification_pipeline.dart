@@ -948,6 +948,9 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
           completionTokens: completion.completionTokens,
           model: completion.modelName,
           overrideCostCny: primaryCost,
+          channel: primaryStage == 'dry_run'
+              ? UsageChannel.dryRun
+              : UsageChannel.primary,
         );
 
     await _traceLogger.logAiCall(
@@ -1044,6 +1047,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
                 completionTokens: verified.completionTokens,
                 model: verified.modelName,
                 overrideCostCny: verifyCost,
+                channel: UsageChannel.verify,
               );
           totalPromptTok += verified.promptTokens;
           totalCompletionTok += verified.completionTokens;
@@ -1372,6 +1376,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
             completionTokens: anchorResult.completionTokens,
             model: anchorResult.modelName,
             overrideCostCny: anchorCost,
+            channel: UsageChannel.anchorExtract,
           );
       await _traceLogger.logAiCall(
         enabled: settings.aiDiagnosticLogEnabled,
@@ -1471,6 +1476,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
             completionTokens: extracted.completionTokens,
             model: extracted.modelName,
             overrideCostCny: cost,
+            channel: UsageChannel.characterExtract,
           );
       await _traceLogger.logAiCall(
         enabled: settings.aiDiagnosticLogEnabled,

@@ -100,6 +100,11 @@ final dbModelUsageProvider = FutureProvider<List<ModelUsageStat>>((ref) async {
   return ref.watch(appDatabaseProvider).getModelUsageBreakdown();
 });
 
+final dbDailyUsageProvider = FutureProvider<List<DailyUsageStat>>((ref) async {
+  ref.watch(dataRevisionProvider);
+  return ref.watch(appDatabaseProvider).getDailyUsageBreakdown();
+});
+
 final libraryStatsProvider = FutureProvider<LibraryStats>((ref) async {
   ref.watch(dataRevisionProvider);
   return ref.watch(appDatabaseProvider).getLibraryStats();
