@@ -161,3 +161,12 @@
   - **多图型与渠道/日趋势持久化（零新依赖）**：纯 Flutter `CustomPainter` 组合环形图（总输入输出占比、各模型输入输出占比、各渠道占比）、竖向柱状图（各模型实际消耗、预设模型千张成本）与折线面积图（每日消耗趋势 7/14/30 天），全部模块独立可折叠并支持「全部展开/收起」；按模型/渠道/自然日三维度存入 `SharedPreferences`（日统计上限 90 天）并与 Drift 历史只读聚合取大值兼容老数据。
   - **零依赖原生应用内视频播放**：不引入 `video_player` 第三方包，直接通过 `MethodChannel("com.starfolio.album/video_player")` 桥接 Android 原生 `TextureRegistry` + `Surface` + `MediaPlayer`（`InlineVideoPlayerHandler.kt`），优先使用 `MediaStore` content URI 播放并按 `MediaMetadataRetriever` 旋转角校正宽高比；`PhotoDetailPage` 原地渲染 `Texture` 并提供播放/暂停/进度条/静音/重播控制条，切页/退后台自动暂停释放，保留「外部打开」图标作为特殊编码视频的手动兜底。
 - **状态**：已采纳并由 `usage_chart_data_test.dart`、`bailian_models_test.dart`、`database_fts_test.dart` 与 `responsive_layout_test.dart` 守护。
+
+## ADR-019：外部选图能力（`ACTION_PICK` / `GET_CONTENT`）、多图批量分享与 `StarfolioDocumentsProvider`
+
+- **背景**：用户希望其他 App 选择图片/视频时能直接调用星匣按 AI 分类或中文搜图挑图，同时覆盖微信/QQ 等自研内置相册的高频发图场景，以及系统文件选择器（SAF）挂载需求。
+- **决策**：
+  - **独立任务栈外部选图入口（机制 A）**：新增继承 `MainActivity` 的 `ExternalPickerActivity`（`taskAffinity="com.starfolio.album.picker"`, `excludeFromRecents="true"`），注册 `ACTION_PICK` / `ACTION_GET_CONTENT`（含 `CATEGORY_OPENABLE`、`image/*`、`video/*`）；通过 `ExternalPickerHandler` 解析单多选与 MIME 限制，由 `ExternalMediaPickerPage` 提供「虚拟相册 + 系统文件夹 + 离线搜图」，回传时同时写入 `data`、`clipData` 与 `FLAG_GRANT_READ_URI_PERMISSION`。
+  - **只读 SAF 虚拟相册挂载（机制 B）**：新增 `StarfolioDocumentsProvider`（`content://com.starfolio.album.documents`），以 `SQLiteDatabase.OPEN_READONLY` 短连接读取 `app_flutter/starfolio_db.sqlite`，使用标准 SQLite `LIKE` 搜索（规避部分 Android 系统 SQLite 缺 FTS5 trigram），并严格过滤 `excluded` 分类、敏感拦截项与回收站。
+  - **反向多图分享互补**：在 `FileOpsHandler` 与 `CategoryPhotosPage` 多选栏补齐 `ACTION_SEND_MULTIPLE` 批量分享，服务微信/QQ/小红书等无法被外部选图接管的自研相册 App。
+- **状态**：已采纳并由 `external_picker_and_share_test.dart`、`responsive_layout_test.dart` 及真机 `query-activities` / `content query` 验证守护。

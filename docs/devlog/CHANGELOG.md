@@ -2,6 +2,18 @@
 
 > 按日期倒序记录每轮迭代的核心变更、验证结果与 Commit 索引。
 
+## 2027-01-01（第十六轮）— 外部选图能力、多图批量分享与 SAF `DocumentsProvider` 挂载
+
+- **多图批量分享（ADR-019）**：
+  - `FileOpsHandler.kt` 新增 `shareMediaBatch`（`Intent.ACTION_SEND_MULTIPLE` + `ClipData` + `FLAG_GRANT_READ_URI_PERMISSION`，单项复用 `shareMedia`），`NativeFileOpsService` 新增 `shareMediaBatch`。
+  - `CategoryPhotosPage` 普通/分类/全部/视频相册多选栏最左侧新增「分享」按钮。
+- **外部选图入口（机制 A：`ACTION_PICK` + `ACTION_GET_CONTENT`）**：
+  - 新增 `ExternalPickerActivity` 与 `ExternalPickerHandler`（`com.starfolio.album/external_picker`），注册至 `AndroidManifest.xml`（独立任务栈不打乱主相册、不生成多余桌面图标）。
+  - 新增 `ExternalPickerService` 与 `ExternalMediaPickerPage`（默认展示「虚拟相册」并支持切换「系统文件夹」、实时 FTS5 离线搜图、单选/多选编号角标、确认附带临时读权限回传 MediaStore Content URI）。
+- **SAF 系统文件选择器挂载（机制 B：`StarfolioDocumentsProvider`）**：
+  - 注册 `content://com.starfolio.album.documents`，只读暴露「全部照片」「视频」「已启用自定义分类」「待归类」，支持标准 SQLite `LIKE` 搜索、最近文档与缩略图管道；严禁暴露 `excluded` 分类、敏感拦截项与回收站。
+- **测试与文档**：新增 `test/core/external_picker_and_share_test.dart`，扩展 `responsive_layout_test.dart`，同步更新 `docs/ARCHITECTURE.md`、`PROGRESS.md`、`CHANGELOG.md`、`DECISIONS.md`。
+
 ## 2027-01-01（第十五轮）— 用量多图型可折叠重构与零依赖应用内视频播放
 
 - **用量与模型对比页多图型升级（ADR-018）**：

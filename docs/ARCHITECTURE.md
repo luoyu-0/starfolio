@@ -60,8 +60,15 @@ lib/
 | `executeBatchOperations` | 四步事务：① 冲突检测与 `_01`/`_02` 后缀 → ② 复制并校验字节一致后删源 → ③ `setLastModified(originalMtime)` → ④ `MediaScannerConnection.scanFile` 并回传新 `mediaStoreId` |
 | `revertBatchOperations` | 逆向四步事务还原至原目录与原文件名并回写 `originalMtime` |
 | `sharePhoto` / `shareMedia` | 基于 `MediaStore` ContentUri 组装 `Intent.ACTION_SEND` 调起系统分享面板（支持图片 `image/*` 与视频 `video/*`） |
-| `openVideo` | 通过 `MediaStore` ContentUri / `FileProvider` 拉起系统或第三方视频播放器 |
+| `shareMediaBatch` | 基于 `Intent.ACTION_SEND_MULTIPLE` 与 `ClipData` 批量分享多张图片/视频（单项自动回退 `shareMedia`） |
+| `openVideo` | 通过 `MediaStore` ContentUri / `FileProvider` 拉起系统或第三方视频播放器（仅作为应用内播放器失败时的手动兜底） |
 | `queryFolderOpeners` / `openFolderWithOption` | 动态枚举已安装文件管理器（含已安装时的 MT 管理器官方定位适配与系统选择器兜底）并按用户选择打开目标目录/定位文件 |
+
+## 3.1 应用内视频播放、外部选图与 `DocumentsProvider` 契约
+
+- **`com.starfolio.album/video_player`（`InlineVideoPlayerHandler.kt`）**：零依赖原生 `TextureRegistry + Surface + MediaPlayer` 应用内视频播放，支持 `create` / `play` / `pause` / `seekTo` / `setMuted` / `getState` / `dispose` / `disposeAll`。
+- **`com.starfolio.album/external_picker`（`ExternalPickerActivity` + `ExternalPickerHandler.kt`）**：注册 `ACTION_PICK` 与 `ACTION_GET_CONTENT`（含 `CATEGORY_OPENABLE`，支持 `image/*` 与 `video/*`、单选/多选），独立任务栈不打乱主相册；直达 `ExternalMediaPickerPage`（虚拟相册 + 系统文件夹 + 离线搜索），确定后附带 `FLAG_GRANT_READ_URI_PERMISSION` 回传 MediaStore Content URI。
+- **`StarfolioDocumentsProvider`（`content://com.starfolio.album.documents`）**：只读挂载至 Android SAF 系统文件选择器（`ACTION_OPEN_DOCUMENT`），暴露「全部照片」「视频」「已启用自定义分类」「待归类」，支持标准 SQLite `LIKE` 搜索、最近文档与缩略图管道；严禁暴露 `excluded` 分类、敏感拦截项与回收站。
 
 ## 4. 后台增量任务（`workmanager`）
 

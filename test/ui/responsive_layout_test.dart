@@ -12,9 +12,11 @@ import 'package:starfolio/core/theme/app_theme.dart';
 import 'package:starfolio/core/utils/perceptual_hash.dart';
 import 'package:starfolio/data/database/app_database.dart';
 import 'package:starfolio/data/models/domain_models.dart';
+import 'package:starfolio/data/services/external_picker_service.dart';
 import 'package:starfolio/features/albums/category_photos_page.dart';
 import 'package:starfolio/features/albums/duplicates_page.dart';
 import 'package:starfolio/features/albums/photo_detail_page.dart';
+import 'package:starfolio/features/picker/external_media_picker_page.dart';
 import 'package:starfolio/features/pipeline/classification_pipeline.dart';
 import 'package:starfolio/features/rules/rule_editor_page.dart';
 import 'package:starfolio/features/rules/rules_page.dart';
@@ -1335,6 +1337,219 @@ void main() {
     expect(find.byType(Texture), findsOneWidget);
     expect(find.byTooltip('静音'), findsOneWidget);
     expect(find.byTooltip('使用外部播放器打开'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'ExternalMediaPickerPage lists virtual albums, searches offline, and returns selected items',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    const pickerChannel = MethodChannel('com.starfolio.album/external_picker');
+    List<dynamic>? pickedPayload;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      pickerChannel,
+      (call) async {
+        if (call.method == 'completePick') {
+          pickedPayload = (call.arguments as Map)['items'] as List?;
+          return true;
+        }
+        return true;
+      },
+    );
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        pickerChannel,
+        null,
+      );
+    });
+
+    await db.upsertCategory(
+      CategoryRuleModel(
+        id: 'anime',
+        name: '二次元图片',
+        description: '动漫插画',
+        priority: 1,
+        colorValue: 0xFF3B5BFF,
+        sortOrder: 1,
+        updatedAt: DateTime(2027, 1, 1),
+      ),
+    );
+    final now = DateTime(2027, 1, 1).millisecondsSinceEpoch;
+    await db.upsertPhoto(
+      PhotosCompanion.insert(
+        id: 'ext_1',
+        mediaStoreId: '7001',
+        displayName: 'hina.png',
+        dateModified: now,
+        updatedAt: now,
+      ),
+    );
+    await db.saveClassificationResult(
+      photoId: 'ext_1',
+      categoryId: 'anime',
+      confidence: 0.92,
+      suggestedName: '碧蓝档案日奈持相机',
+      reason: '角色匹配',
+      tags: const ['日奈', '碧蓝档案'],
+      ruleSetHash: 'r1',
+      modelName: 'qwen3.8-flash',
+    );
+    await db.upsertPhoto(
+      PhotosCompanion.insert(
+        id: 'ext_2',
+        mediaStoreId: '7002',
+        displayName: 'cat.jpg',
+        dateModified: now - 1000,
+        updatedAt: now - 1000,
+      ),
+    );
+    await db.saveClassificationResult(
+      photoId: 'ext_2',
+      categoryId: 'anime',
+      confidence: 0.9,
+      suggestedName: 'Gemini猫娘官服',
+      reason: '角色匹配',
+      tags: const ['猫娘'],
+      ruleSetHash: 'r1',
+      modelName: 'qwen3.8-flash',
+    );
+
+    for (final (size, dpr) in const [
+      (Size(1080, 2340), 2.75),
+      (Size(2048, 1536), 2.0),
+    ]) {
+      pickedPayload = null;
+      tester.view.devicePixelRatio = dpr;
+      tester.view.physicalSize = size;
+      await tester.pumpWidget(
+        ProviderScope(
+          key: ValueKey('ext_picker_${size.width}'),
+          overrides: [appDatabaseProvider.overrideWithValue(db)],
+          child: MaterialApp(
+            theme: size.width > size.height ? AppTheme.dark() : AppTheme.light(),
+            home: const ExternalMediaPickerPage(
+              request: ExternalPickerRequest(
+                isPickerMode: true,
+                allowMultiple: true,
+                acceptImages: true,
+                acceptVideos: false,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 搜索「日奈」过滤结果
+      await tester.tap(find.byTooltip('搜索'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '日奈');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+
+      // 选中唯一命中项并点确定
+      expect(find.byType(PhotoSelectionBadge), findsOneWidget);
+      await tester.tap(find.byType(PhotoSelectionBadge).first);
+      await tester.pumpAndSettle();
+      expect(find.text('确定 (1)'), findsOneWidget);
+      await tester.tap(find.text('确定 (1)'));
+      await tester.pumpAndSettle();
+      expect(pickedPayload?.length, 1);
+      expect((pickedPayload!.first as Map)['mediaStoreId'], '7001');
+      expect(tester.takeException(), isNull);
+    }
+
+    tester.view.resetPhysicalSize();
+    tester.view.resetDevicePixelRatio();
+  });
+
+  testWidgets(
+      'CategoryPhotosPage batch action bar renders share button and triggers shareMediaBatch',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    const fileOpsChannel = MethodChannel('com.starfolio.album/file_ops');
+    final calls = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      fileOpsChannel,
+      (call) async {
+        calls.add(call.method);
+        return true;
+      },
+    );
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        fileOpsChannel,
+        null,
+      );
+    });
+
+    await db.upsertCategory(
+      CategoryRuleModel(
+        id: 'share_cat',
+        name: '分享测试',
+        description: 'test',
+        priority: 1,
+        colorValue: 0xFF3B5BFF,
+        sortOrder: 1,
+        updatedAt: DateTime(2027, 1, 1),
+      ),
+    );
+    final now = DateTime(2027, 1, 1).millisecondsSinceEpoch;
+    for (final id in ['s1', 's2']) {
+      await db.upsertPhoto(
+        PhotosCompanion.insert(
+          id: id,
+          mediaStoreId: '800${id.substring(1)}',
+          displayName: '$id.jpg',
+          dateModified: now,
+          updatedAt: now,
+        ),
+      );
+      await db.saveClassificationResult(
+        photoId: id,
+        categoryId: 'share_cat',
+        confidence: 0.9,
+        suggestedName: '测试$id',
+        reason: 'ok',
+        tags: const [],
+        ruleSetHash: 'r1',
+        modelName: 'qwen3.8-flash',
+      );
+    }
+
+    tester.view.devicePixelRatio = 2.75;
+    tester.view.physicalSize = const Size(1080, 2340);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const CategoryPhotosPage(
+            categoryId: 'share_cat',
+            categoryName: '分享测试',
+            categoryColor: Color(0xFF3B5BFF),
+            isSystem: false,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.longPress(find.text('测试s1'));
+    await tester.pumpAndSettle();
+    expect(find.text('分享'), findsOneWidget);
+    await tester.tap(find.text('分享'));
+    await tester.pumpAndSettle();
+    expect(calls, contains('shareMediaBatch'));
     expect(tester.takeException(), isNull);
   });
 }
