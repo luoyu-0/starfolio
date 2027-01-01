@@ -10,6 +10,7 @@ import '../../app/providers.dart';
 import '../../core/constants/system_categories.dart';
 import '../../data/models/domain_models.dart';
 import '../../shared/widgets/liquid_glass.dart';
+import '../../shared/widgets/motion_widgets.dart';
 import '../pipeline/classification_pipeline.dart';
 import 'gallery_picker_dialog.dart';
 
@@ -358,66 +359,72 @@ class _RuleEditorPageState extends ConsumerState<RuleEditorPage> {
                                             ),
                                       ),
                                     ),
-                                    Icon(
-                                      _showAdvanced
-                                          ? Icons.expand_less_rounded
-                                          : Icons.expand_more_rounded,
+                                    AnimatedExpandArrow(
+                                      expanded: _showAdvanced,
+                                      size: 20,
                                     ),
                                   ],
                                 ),
                               ),
                             ),
-                            if (_showAdvanced) ...[
-                              const SizedBox(height: 10),
-                              TextFormField(
-                                controller: _negativeHintController,
-                                minLines: 1,
-                                maxLines: 3,
-                                decoration: const InputDecoration(
-                                  labelText: '排除边界（可选）',
-                                  hintText: '例如：不包含商品广告或游戏截图',
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                              TextFormField(
-                                controller: _targetFolderController,
-                                onChanged: (_) =>
-                                    _targetFolderManuallyEdited = true,
-                                decoration: const InputDecoration(
-                                  labelText: '物理整理目标目录',
-                                  hintText: 'Pictures/Sorted/分类名',
-                                ),
-                              ),
-                              const SizedBox(height: 16),
-                              _buildReferenceImagesSection(context, scheme),
-                              const SizedBox(height: 14),
-                              TextFormField(
-                                controller: _anchorController,
-                                minLines: 2,
-                                maxLines: 4,
-                                decoration: InputDecoration(
-                                  labelText: '视觉特征锚点（可编辑）',
-                                  hintText: '根据参考样图自动提炼高密度特征，也可手动填写',
-                                  suffixIcon: IconButton(
-                                    tooltip: 'AI 提炼视觉特征',
-                                    onPressed: _extractingAnchor
-                                        ? null
-                                        : _extractAnchorSummary,
-                                    icon: _extractingAnchor
-                                        ? const SizedBox(
-                                            width: 18,
-                                            height: 18,
-                                            child: CircularProgressIndicator(
-                                              strokeWidth: 2,
-                                            ),
-                                          )
-                                        : const Icon(
-                                            Icons.auto_fix_high_rounded,
-                                          ),
+                            AnimatedExpandableSection(
+                              expanded: _showAdvanced,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  const SizedBox(height: 10),
+                                  TextFormField(
+                                    controller: _negativeHintController,
+                                    minLines: 1,
+                                    maxLines: 3,
+                                    decoration: const InputDecoration(
+                                      labelText: '排除边界（可选）',
+                                      hintText: '例如：不包含商品广告或游戏截图',
+                                    ),
                                   ),
-                                ),
+                                  const SizedBox(height: 12),
+                                  TextFormField(
+                                    controller: _targetFolderController,
+                                    onChanged: (_) =>
+                                        _targetFolderManuallyEdited = true,
+                                    decoration: const InputDecoration(
+                                      labelText: '物理整理目标目录',
+                                      hintText: 'Pictures/Sorted/分类名',
+                                    ),
+                                  ),
+                                  const SizedBox(height: 16),
+                                  _buildReferenceImagesSection(context, scheme),
+                                  const SizedBox(height: 14),
+                                  TextFormField(
+                                    controller: _anchorController,
+                                    minLines: 2,
+                                    maxLines: 4,
+                                    decoration: InputDecoration(
+                                      labelText: '视觉特征锚点（可编辑）',
+                                      hintText: '根据参考样图自动提炼高密度特征，也可手动填写',
+                                      suffixIcon: IconButton(
+                                        tooltip: 'AI 提炼视觉特征',
+                                        onPressed: _extractingAnchor
+                                            ? null
+                                            : _extractAnchorSummary,
+                                        icon: _extractingAnchor
+                                            ? const SizedBox(
+                                                width: 18,
+                                                height: 18,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                  strokeWidth: 2,
+                                                ),
+                                              )
+                                            : const Icon(
+                                                Icons.auto_fix_high_rounded,
+                                              ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ],
+                            ),
                           ],
                         ),
                       ),

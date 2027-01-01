@@ -12,6 +12,7 @@ import '../../core/utils/search_query_parser.dart';
 import '../../data/models/domain_models.dart';
 import '../../shared/widgets/asset_thumbnail.dart';
 import '../../shared/widgets/liquid_glass.dart';
+import '../../shared/widgets/motion_widgets.dart';
 import '../../shared/widgets/section_card.dart';
 import '../pipeline/classification_pipeline.dart';
 import '../rules/rule_editor_page.dart';
@@ -722,23 +723,26 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                       const SizedBox(height: 10),
                       _buildSearchDimensionChips(context),
                     ],
-                    if (showBanner) ...[
-                      const SizedBox(height: 12),
-                      _PipelineBanner(
-                        state: pipeline,
-                        onStartOrResume: () => ref
-                            .read(classificationPipelineProvider.notifier)
-                            .startOrResumeClassification(),
-                        onPause: () => ref
-                            .read(classificationPipelineProvider.notifier)
-                            .pause(),
-                        onDismiss: () => ref
-                            .read(classificationPipelineProvider.notifier)
-                            .dismissBanner(),
-                        onOpenSettings: () => widget.onNavigateTab(2),
-                        onOpenRules: () => widget.onNavigateTab(1),
+                    AnimatedExpandableSection(
+                      expanded: showBanner,
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: _PipelineBanner(
+                          state: pipeline,
+                          onStartOrResume: () => ref
+                              .read(classificationPipelineProvider.notifier)
+                              .startOrResumeClassification(),
+                          onPause: () => ref
+                              .read(classificationPipelineProvider.notifier)
+                              .pause(),
+                          onDismiss: () => ref
+                              .read(classificationPipelineProvider.notifier)
+                              .dismissBanner(),
+                          onOpenSettings: () => widget.onNavigateTab(2),
+                          onOpenRules: () => widget.onNavigateTab(1),
+                        ),
                       ),
-                    ],
+                    ),
                   ],
                 ),
               ),
@@ -957,17 +961,36 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                     ),
                   ),
                 ),
-                if (_isSearchMode)
-                  IconButton(
-                    tooltip: '清空搜索',
-                    visualDensity: VisualDensity.compact,
-                    onPressed: () {
-                      _searchController.clear();
-                      setState(() => _quickDim = null);
-                      _onSearchChanged('');
-                    },
-                    icon: const Icon(Icons.close_rounded, size: 18),
+                AnimatedSwitcher(
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 150),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder: (child, animation) => FadeTransition(
+                    opacity: animation,
+                    child: ScaleTransition(
+                      scale: Tween<double>(begin: 0.72, end: 1.0)
+                          .animate(animation),
+                      child: child,
+                    ),
                   ),
+                  child: _isSearchMode
+                      ? IconButton(
+                          key: const ValueKey('search_clear_btn'),
+                          tooltip: '清空搜索',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () {
+                            _searchController.clear();
+                            setState(() => _quickDim = null);
+                            _onSearchChanged('');
+                          },
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                        )
+                      : const SizedBox.shrink(
+                          key: ValueKey('search_clear_empty'),
+                        ),
+                ),
               ],
             ),
           ),

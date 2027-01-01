@@ -13,6 +13,7 @@ import '../../app/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/models/domain_models.dart';
 import '../../shared/widgets/app_toast.dart';
+import '../../shared/widgets/motion_widgets.dart';
 import 'image_editor_models.dart';
 import 'image_editor_renderer.dart';
 
@@ -974,6 +975,9 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
         final viewportSize = constraints.biggest;
         final baseRect = _computeBaseImageRect(viewportSize, canvasAspect);
 
+        final showZoomReset =
+            _mode == EditorPrimaryMode.markup && _viewport.isZoomed;
+
         return Stack(
           children: [
             Positioned.fill(
@@ -983,38 +987,54 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
                     : _buildMarkupCanvas(img, viewportSize, baseRect),
               ),
             ),
-            if (_mode == EditorPrimaryMode.markup && _viewport.isZoomed)
-              Positioned(
-                top: 10,
-                right: 14,
-                child: _buildZoomResetPill(context, g),
+            Positioned(
+              top: 10,
+              right: 14,
+              child: IgnorePointer(
+                ignoring: !showZoomReset,
+                child: AnimatedFloatingOverlay(
+                  visible: showZoomReset,
+                  slideBegin: const Offset(0, -0.2),
+                  scaleBegin: 0.90,
+                  scaleAlignment: Alignment.topRight,
+                  child: _buildZoomResetPill(context, g),
+                ),
               ),
-            if (_paramsPanelVisible)
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 8,
-                child: Center(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth: _mode == EditorPrimaryMode.crop ? 480 : 400,
-                        maxHeight: math.max(72.0, viewportSize.height - 16),
-                      ),
-                      child: SingleChildScrollView(
-                        physics: const ClampingScrollPhysics(),
-                        child: _buildFloatingPanel(
-                          context,
-                          g,
-                          savedSignatures,
-                          compact: compact,
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 8,
+              child: IgnorePointer(
+                ignoring: !_paramsPanelVisible,
+                child: AnimatedFloatingOverlay(
+                  visible: _paramsPanelVisible,
+                  slideBegin: const Offset(0, 0.16),
+                  scaleBegin: 0.95,
+                  scaleAlignment: Alignment.bottomCenter,
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: _mode == EditorPrimaryMode.crop ? 480 : 400,
+                          maxHeight: math.max(72.0, viewportSize.height - 16),
+                        ),
+                        child: SingleChildScrollView(
+                          physics: const ClampingScrollPhysics(),
+                          child: _buildFloatingPanel(
+                            context,
+                            g,
+                            savedSignatures,
+                            compact: compact,
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
               ),
+            ),
           ],
         );
       },
@@ -1863,11 +1883,21 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
           ),
         ],
       ),
-      child: _buildToolParamsContent(
-        context,
-        g,
-        savedSignatures,
-        compact: compact,
+      child: AnimatedSwitcher(
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 160),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        child: KeyedSubtree(
+          key: ValueKey('$_mode:$_tool:${_selectedItemId != null}'),
+          child: _buildToolParamsContent(
+            context,
+            g,
+            savedSignatures,
+            compact: compact,
+          ),
+        ),
       ),
     );
   }
@@ -1914,118 +1944,133 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
                       ),
                     ],
                   ),
-                  child: _mode == EditorPrimaryMode.crop
-                      ? Row(
-                          children: [
-                            Expanded(
-                              child: _MarkupToolButton(
-                                icon: Icons.aspect_ratio_rounded,
-                                label: '比例',
-                                selected: _paramsPanelVisible,
-                                compact: compact,
-                                onTap: () => setState(
-                                  () => _paramsPanelVisible = !_paramsPanelVisible,
+                  child: AnimatedSwitcher(
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 180),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    child: _mode == EditorPrimaryMode.crop
+                        ? Row(
+                            key: const ValueKey('crop_bar'),
+                            children: [
+                              Expanded(
+                                child: _MarkupToolButton(
+                                  icon: Icons.aspect_ratio_rounded,
+                                  label: '比例',
+                                  selected: _paramsPanelVisible,
+                                  compact: compact,
+                                  onTap: () => setState(
+                                    () => _paramsPanelVisible =
+                                        !_paramsPanelVisible,
+                                  ),
                                 ),
                               ),
-                            ),
-                            Expanded(
-                              child: _MarkupToolButton(
-                                icon: Icons.rotate_left_rounded,
-                                label: '左旋90°',
-                                selected: false,
-                                compact: compact,
-                                onTap: () => _rotateBy(-1),
+                              Expanded(
+                                child: _MarkupToolButton(
+                                  icon: Icons.rotate_left_rounded,
+                                  label: '左旋90°',
+                                  selected: false,
+                                  compact: compact,
+                                  onTap: () => _rotateBy(-1),
+                                ),
                               ),
-                            ),
-                            Expanded(
-                              child: _MarkupToolButton(
-                                icon: Icons.rotate_right_rounded,
-                                label: '右旋90°',
-                                selected: false,
-                                compact: compact,
-                                onTap: () => _rotateBy(1),
+                              Expanded(
+                                child: _MarkupToolButton(
+                                  icon: Icons.rotate_right_rounded,
+                                  label: '右旋90°',
+                                  selected: false,
+                                  compact: compact,
+                                  onTap: () => _rotateBy(1),
+                                ),
                               ),
-                            ),
-                            Expanded(
-                              child: _MarkupToolButton(
-                                icon: Icons.flip_rounded,
-                                label: '镜像',
-                                selected:
-                                    _history.current.transform.flipHorizontal,
-                                compact: compact,
-                                onTap: _toggleFlipHorizontal,
+                              Expanded(
+                                child: _MarkupToolButton(
+                                  icon: Icons.flip_rounded,
+                                  label: '镜像',
+                                  selected:
+                                      _history.current.transform.flipHorizontal,
+                                  compact: compact,
+                                  onTap: _toggleFlipHorizontal,
+                                ),
                               ),
-                            ),
-                            Expanded(
-                              child: _MarkupToolButton(
-                                icon: Icons.restart_alt_rounded,
-                                label: '重置',
-                                selected: false,
-                                compact: compact,
-                                onTap: _resetCrop,
+                              Expanded(
+                                child: _MarkupToolButton(
+                                  icon: Icons.restart_alt_rounded,
+                                  label: '重置',
+                                  selected: false,
+                                  compact: compact,
+                                  onTap: _resetCrop,
+                                ),
                               ),
-                            ),
-                          ],
-                        )
-                      : Row(
-                          children: [
-                            Expanded(
-                              child: _MarkupToolButton(
-                                icon: Icons.edit_rounded,
-                                label: '画笔',
-                                selected: _tool == MarkupTool.brush,
-                                compact: compact,
-                                onTap: () => _selectMarkupTool(MarkupTool.brush),
+                            ],
+                          )
+                        : Row(
+                            key: const ValueKey('markup_bar'),
+                            children: [
+                              Expanded(
+                                child: _MarkupToolButton(
+                                  icon: Icons.edit_rounded,
+                                  label: '画笔',
+                                  selected: _tool == MarkupTool.brush,
+                                  compact: compact,
+                                  onTap: () =>
+                                      _selectMarkupTool(MarkupTool.brush),
+                                ),
                               ),
-                            ),
-                            Expanded(
-                              child: _MarkupToolButton(
-                                icon: Icons.grid_on_rounded,
-                                label: '马赛克',
-                                selected: _tool == MarkupTool.mosaic,
-                                compact: compact,
-                                onTap: () => _selectMarkupTool(MarkupTool.mosaic),
+                              Expanded(
+                                child: _MarkupToolButton(
+                                  icon: Icons.grid_on_rounded,
+                                  label: '马赛克',
+                                  selected: _tool == MarkupTool.mosaic,
+                                  compact: compact,
+                                  onTap: () =>
+                                      _selectMarkupTool(MarkupTool.mosaic),
+                                ),
                               ),
-                            ),
-                            Expanded(
-                              child: _MarkupToolButton(
-                                icon: Icons.cleaning_services_outlined,
-                                label: '橡皮',
-                                selected: _tool == MarkupTool.eraser,
-                                compact: compact,
-                                onTap: () => _selectMarkupTool(MarkupTool.eraser),
+                              Expanded(
+                                child: _MarkupToolButton(
+                                  icon: Icons.cleaning_services_outlined,
+                                  label: '橡皮',
+                                  selected: _tool == MarkupTool.eraser,
+                                  compact: compact,
+                                  onTap: () =>
+                                      _selectMarkupTool(MarkupTool.eraser),
+                                ),
                               ),
-                            ),
-                            Expanded(
-                              child: _MarkupToolButton(
-                                icon: Icons.category_outlined,
-                                label: '图形',
-                                selected: _tool == MarkupTool.shape,
-                                compact: compact,
-                                onTap: () => _selectMarkupTool(MarkupTool.shape),
+                              Expanded(
+                                child: _MarkupToolButton(
+                                  icon: Icons.category_outlined,
+                                  label: '图形',
+                                  selected: _tool == MarkupTool.shape,
+                                  compact: compact,
+                                  onTap: () =>
+                                      _selectMarkupTool(MarkupTool.shape),
+                                ),
                               ),
-                            ),
-                            Expanded(
-                              child: _MarkupToolButton(
-                                icon: Icons.title_rounded,
-                                label: '文字',
-                                selected: _tool == MarkupTool.text,
-                                compact: compact,
-                                onTap: () => _selectMarkupTool(MarkupTool.text),
+                              Expanded(
+                                child: _MarkupToolButton(
+                                  icon: Icons.title_rounded,
+                                  label: '文字',
+                                  selected: _tool == MarkupTool.text,
+                                  compact: compact,
+                                  onTap: () =>
+                                      _selectMarkupTool(MarkupTool.text),
+                                ),
                               ),
-                            ),
-                            Expanded(
-                              child: _MarkupToolButton(
-                                icon: Icons.draw_rounded,
-                                label: '签名',
-                                selected: _tool == MarkupTool.signature,
-                                compact: compact,
-                                onTap: () =>
-                                    _selectMarkupTool(MarkupTool.signature),
+                              Expanded(
+                                child: _MarkupToolButton(
+                                  icon: Icons.draw_rounded,
+                                  label: '签名',
+                                  selected: _tool == MarkupTool.signature,
+                                  compact: compact,
+                                  onTap: () =>
+                                      _selectMarkupTool(MarkupTool.signature),
+                                ),
                               ),
-                            ),
-                          ],
-                        ),
+                            ],
+                          ),
+                  ),
                 ),
               ),
             ),

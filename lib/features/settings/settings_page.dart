@@ -12,6 +12,7 @@ import '../../data/repositories/settings_repository.dart';
 import '../../data/services/ai_trace_logger.dart';
 import '../../data/services/native_file_ops_service.dart';
 import '../../shared/widgets/liquid_glass.dart';
+import '../../shared/widgets/motion_widgets.dart';
 import 'character_glossary_sheet.dart';
 import 'move_ledger_page.dart';
 import 'usage_stats_page.dart';
@@ -623,51 +624,52 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                                       ),
                                 ),
                               ),
-                              Icon(
-                                _apiAdvancedOpen
-                                    ? Icons.expand_less_rounded
-                                    : Icons.expand_more_rounded,
-                                size: 18,
+                              AnimatedExpandArrow(expanded: _apiAdvancedOpen),
+                            ],
+                          ),
+                        ),
+                        AnimatedExpandableSection(
+                          expanded: _apiAdvancedOpen,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              const SizedBox(height: 10),
+                              TextField(
+                                controller: _baseUrlController,
+                                decoration: const InputDecoration(
+                                  labelText: 'Base URL',
+                                  isDense: true,
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              _ModelSelectTile(
+                                label: '主力模型',
+                                value: settings.primaryModel,
+                                onTap: () => _pickModel(
+                                  title: '选择主力模型',
+                                  currentValue: settings.primaryModel,
+                                  presets: _primaryModelPresets,
+                                  onSelected: (model) => notifier.update(
+                                    settings.copyWith(primaryModel: model),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              _ModelSelectTile(
+                                label: '复判模型',
+                                value: settings.secondaryModel,
+                                onTap: () => _pickModel(
+                                  title: '选择样图复判模型',
+                                  currentValue: settings.secondaryModel,
+                                  presets: _secondaryModelPresets,
+                                  onSelected: (model) => notifier.update(
+                                    settings.copyWith(secondaryModel: model),
+                                  ),
+                                ),
                               ),
                             ],
                           ),
                         ),
-                        if (_apiAdvancedOpen) ...[
-                          const SizedBox(height: 10),
-                          TextField(
-                            controller: _baseUrlController,
-                            decoration: const InputDecoration(
-                              labelText: 'Base URL',
-                              isDense: true,
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          _ModelSelectTile(
-                            label: '主力模型',
-                            value: settings.primaryModel,
-                            onTap: () => _pickModel(
-                              title: '选择主力模型',
-                              currentValue: settings.primaryModel,
-                              presets: _primaryModelPresets,
-                              onSelected: (model) => notifier.update(
-                                settings.copyWith(primaryModel: model),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          _ModelSelectTile(
-                            label: '复判模型',
-                            value: settings.secondaryModel,
-                            onTap: () => _pickModel(
-                              title: '选择样图复判模型',
-                              currentValue: settings.secondaryModel,
-                              presets: _secondaryModelPresets,
-                              onSelected: (model) => notifier.update(
-                                settings.copyWith(secondaryModel: model),
-                              ),
-                            ),
-                          ),
-                        ],
                       ],
                     ),
                   ),
@@ -795,83 +797,92 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                             ),
                           ],
                         ),
-                        if (_customTemplateOpen || !isPresetSelected) ...[
-                          const SizedBox(height: 10),
-                          TextField(
-                            controller: _templateController,
-                            decoration: const InputDecoration(
-                              labelText: '自定义命名模板',
-                              hintText: '{YYYYMMDD}_{分类}_{AI标题}',
-                              isDense: true,
-                            ),
-                            onChanged: (v) {
-                              if (v.trim().isNotEmpty) {
-                                notifier.update(
-                                  settings.copyWith(namingTemplate: v.trim()),
-                                );
-                              }
-                            },
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            '点击插入占位符：',
-                            style: Theme.of(context)
-                                .textTheme
-                                .labelSmall
-                                ?.copyWith(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant,
-                                ),
-                          ),
-                          const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
+                        AnimatedExpandableSection(
+                          expanded: _customTemplateOpen || !isPresetSelected,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              for (final token in const [
-                                '{YYYYMMDD}',
-                                '{YYYY}',
-                                '{MM}',
-                                '{DD}',
-                                '{分类}',
-                                '{AI标题}',
-                              ])
-                                ActionChip(
-                                  visualDensity: VisualDensity.compact,
-                                  materialTapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap,
-                                  label: Text(
-                                    token,
-                                    style: const TextStyle(fontSize: 11.5),
-                                  ),
-                                  onPressed: () {
-                                    final value = _templateController.value;
-                                    final text = value.text;
-                                    final sel = value.selection;
-                                    final start =
-                                        sel.isValid ? sel.start : text.length;
-                                    final end =
-                                        sel.isValid ? sel.end : text.length;
-                                    final nextText =
-                                        text.replaceRange(start, end, token);
-                                    _templateController.value =
-                                        TextEditingValue(
-                                      text: nextText,
-                                      selection: TextSelection.collapsed(
-                                        offset: start + token.length,
-                                      ),
-                                    );
+                              const SizedBox(height: 10),
+                              TextField(
+                                controller: _templateController,
+                                decoration: const InputDecoration(
+                                  labelText: '自定义命名模板',
+                                  hintText: '{YYYYMMDD}_{分类}_{AI标题}',
+                                  isDense: true,
+                                ),
+                                onChanged: (v) {
+                                  if (v.trim().isNotEmpty) {
                                     notifier.update(
                                       settings.copyWith(
-                                        namingTemplate: nextText.trim(),
+                                        namingTemplate: v.trim(),
                                       ),
                                     );
-                                  },
-                                ),
+                                  }
+                                },
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                '点击插入占位符：',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .labelSmall
+                                    ?.copyWith(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurfaceVariant,
+                                    ),
+                              ),
+                              const SizedBox(height: 6),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: [
+                                  for (final token in const [
+                                    '{YYYYMMDD}',
+                                    '{YYYY}',
+                                    '{MM}',
+                                    '{DD}',
+                                    '{分类}',
+                                    '{AI标题}',
+                                  ])
+                                    ActionChip(
+                                      visualDensity: VisualDensity.compact,
+                                      materialTapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                      label: Text(
+                                        token,
+                                        style: const TextStyle(fontSize: 11.5),
+                                      ),
+                                      onPressed: () {
+                                        final value = _templateController.value;
+                                        final text = value.text;
+                                        final sel = value.selection;
+                                        final start = sel.isValid
+                                            ? sel.start
+                                            : text.length;
+                                        final end =
+                                            sel.isValid ? sel.end : text.length;
+                                        final nextText =
+                                            text.replaceRange(start, end, token);
+                                        _templateController.value =
+                                            TextEditingValue(
+                                          text: nextText,
+                                          selection: TextSelection.collapsed(
+                                            offset: start + token.length,
+                                          ),
+                                        );
+                                        notifier.update(
+                                          settings.copyWith(
+                                            namingTemplate: nextText.trim(),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                ],
+                              ),
                             ],
                           ),
-                        ],
+                        ),
                         const SizedBox(height: 8),
                         Container(
                           padding: const EdgeInsets.symmetric(
@@ -973,164 +984,176 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                                         ),
                                   ),
                                 ),
-                                Icon(
-                                  _automationOpen
-                                      ? Icons.expand_less_rounded
-                                      : Icons.expand_more_rounded,
-                                  size: 18,
-                                ),
+                                AnimatedExpandArrow(expanded: _automationOpen),
                               ],
                             ),
                           ),
                         ),
-                        if (_automationOpen) ...[
-                          SwitchListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title: const Text('高把握度自动物理整理'),
-                            subtitle: const Text('≥ 85% 自动处理，全程记录可撤销'),
-                            value: settings.autoPhysicalOrganize,
-                            onChanged: _toggleAutoPhysical,
-                          ),
-                          if (settings.autoPhysicalOrganize)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 8),
-                              child: Wrap(
-                                spacing: 8,
-                                runSpacing: 6,
-                                children: [
-                                  for (final mode in const [
-                                    PhysicalActionType.moveAndRename,
-                                    PhysicalActionType.move,
-                                    PhysicalActionType.rename,
-                                  ])
-                                    ChoiceChip(
-                                      label:
-                                          Text(PhysicalActionType.label(mode)),
-                                      selected:
-                                          settings.physicalActionMode == mode,
-                                      onSelected: (_) => notifier.update(
-                                        settings.copyWith(
-                                          physicalActionMode: mode,
-                                        ),
-                                      ),
-                                    ),
-                                ],
+                        AnimatedExpandableSection(
+                          expanded: _automationOpen,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              SwitchListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: const Text('高把握度自动物理整理'),
+                                subtitle: const Text('≥ 85% 自动处理，全程记录可撤销'),
+                                value: settings.autoPhysicalOrganize,
+                                onChanged: _toggleAutoPhysical,
                               ),
-                            ),
-                          SwitchListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title: const Text('相机目录仅虚拟分类'),
-                            subtitle: const Text('保护 DCIM/Camera 避免云相册误同步'),
-                            value: settings.cameraVirtualOnly,
-                            onChanged: (v) => notifier.update(
-                              settings.copyWith(cameraVirtualOnly: v),
-                            ),
-                          ),
-                          SwitchListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title: const Text('后台定时自动扫描'),
-                            subtitle: Text(
-                              '每 ${_formatScanInterval(settings.backgroundScanIntervalMinutes)} 扫描新图入「待归类」并查重（无需充电和 Wi-Fi）',
-                            ),
-                            value: settings.backgroundScanEnabled,
-                            onChanged: (v) =>
-                                _syncBackgroundSchedules(scanEnabled: v),
-                          ),
-                          if (settings.backgroundScanEnabled)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 10),
-                              child: Wrap(
-                                spacing: 8,
-                                runSpacing: 6,
-                                children: [
-                                  for (final mins in AppDefaults
-                                      .backgroundScanIntervalOptionsMinutes)
-                                    ChoiceChip(
-                                      label: Text(_formatScanInterval(mins)),
-                                      selected: settings
-                                              .backgroundScanIntervalMinutes ==
-                                          mins,
-                                      onSelected: (_) =>
-                                          _syncBackgroundSchedules(
-                                        scanIntervalMinutes: mins,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          const Divider(height: 12),
-                          Padding(
-                            padding: const EdgeInsets.only(top: 6, bottom: 8),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Text(
-                                  '后台自动整理（AI 分类）',
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .bodyLarge
-                                      ?.copyWith(fontWeight: FontWeight.w500),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  _autoClassifyModeHint(
-                                    settings.backgroundAutoClassifyMode,
-                                  ),
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .bodySmall
-                                      ?.copyWith(
-                                        color: Theme.of(context)
-                                            .colorScheme
-                                            .onSurfaceVariant,
-                                      ),
-                                ),
-                                const SizedBox(height: 10),
-                                SizedBox(
-                                  width: double.infinity,
-                                  child: SegmentedButton<String>(
-                                    showSelectedIcon: false,
-                                    segments: const [
-                                      ButtonSegment(
-                                        value: BackgroundAutoClassifyMode.off,
-                                        label: Text(
-                                          '关闭',
-                                          maxLines: 1,
-                                          softWrap: false,
+                              AnimatedExpandableSection(
+                                expanded: settings.autoPhysicalOrganize,
+                                child: Padding(
+                                  padding: const EdgeInsets.only(bottom: 8),
+                                  child: Wrap(
+                                    spacing: 8,
+                                    runSpacing: 6,
+                                    children: [
+                                      for (final mode in const [
+                                        PhysicalActionType.moveAndRename,
+                                        PhysicalActionType.move,
+                                        PhysicalActionType.rename,
+                                      ])
+                                        ChoiceChip(
+                                          label: Text(
+                                              PhysicalActionType.label(mode)),
+                                          selected:
+                                              settings.physicalActionMode ==
+                                                  mode,
+                                          onSelected: (_) => notifier.update(
+                                            settings.copyWith(
+                                              physicalActionMode: mode,
+                                            ),
+                                          ),
                                         ),
-                                      ),
-                                      ButtonSegment(
-                                        value: BackgroundAutoClassifyMode
-                                            .chargingWifi,
-                                        label: Text(
-                                          '充电+Wi-Fi',
-                                          maxLines: 1,
-                                          softWrap: false,
-                                        ),
-                                      ),
-                                      ButtonSegment(
-                                        value:
-                                            BackgroundAutoClassifyMode.realtime,
-                                        label: Text(
-                                          '实时',
-                                          maxLines: 1,
-                                          softWrap: false,
-                                        ),
-                                      ),
                                     ],
-                                    selected: {
-                                      settings.backgroundAutoClassifyMode,
-                                    },
-                                    onSelectionChanged: (next) =>
-                                        _syncBackgroundSchedules(
-                                      autoClassifyMode: next.first,
-                                    ),
                                   ),
                                 ),
-                              ],
-                            ),
+                              ),
+                              SwitchListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: const Text('相机目录仅虚拟分类'),
+                                subtitle:
+                                    const Text('保护 DCIM/Camera 避免云相册误同步'),
+                                value: settings.cameraVirtualOnly,
+                                onChanged: (v) => notifier.update(
+                                  settings.copyWith(cameraVirtualOnly: v),
+                                ),
+                              ),
+                              SwitchListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: const Text('后台定时自动扫描'),
+                                subtitle: Text(
+                                  '每 ${_formatScanInterval(settings.backgroundScanIntervalMinutes)} 扫描新图入「待归类」并查重（无需充电和 Wi-Fi）',
+                                ),
+                                value: settings.backgroundScanEnabled,
+                                onChanged: (v) =>
+                                    _syncBackgroundSchedules(scanEnabled: v),
+                              ),
+                              AnimatedExpandableSection(
+                                expanded: settings.backgroundScanEnabled,
+                                child: Padding(
+                                  padding: const EdgeInsets.only(bottom: 10),
+                                  child: Wrap(
+                                    spacing: 8,
+                                    runSpacing: 6,
+                                    children: [
+                                      for (final mins in AppDefaults
+                                          .backgroundScanIntervalOptionsMinutes)
+                                        ChoiceChip(
+                                          label:
+                                              Text(_formatScanInterval(mins)),
+                                          selected: settings
+                                                  .backgroundScanIntervalMinutes ==
+                                              mins,
+                                          onSelected: (_) =>
+                                              _syncBackgroundSchedules(
+                                            scanIntervalMinutes: mins,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const Divider(height: 12),
+                              Padding(
+                                padding:
+                                    const EdgeInsets.only(top: 6, bottom: 8),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    Text(
+                                      '后台自动整理（AI 分类）',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodyLarge
+                                          ?.copyWith(
+                                              fontWeight: FontWeight.w500),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      _autoClassifyModeHint(
+                                        settings.backgroundAutoClassifyMode,
+                                      ),
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall
+                                          ?.copyWith(
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .onSurfaceVariant,
+                                          ),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    SizedBox(
+                                      width: double.infinity,
+                                      child: SegmentedButton<String>(
+                                        showSelectedIcon: false,
+                                        segments: const [
+                                          ButtonSegment(
+                                            value:
+                                                BackgroundAutoClassifyMode.off,
+                                            label: Text(
+                                              '关闭',
+                                              maxLines: 1,
+                                              softWrap: false,
+                                            ),
+                                          ),
+                                          ButtonSegment(
+                                            value: BackgroundAutoClassifyMode
+                                                .chargingWifi,
+                                            label: Text(
+                                              '充电+Wi-Fi',
+                                              maxLines: 1,
+                                              softWrap: false,
+                                            ),
+                                          ),
+                                          ButtonSegment(
+                                            value: BackgroundAutoClassifyMode
+                                                .realtime,
+                                            label: Text(
+                                              '实时',
+                                              maxLines: 1,
+                                              softWrap: false,
+                                            ),
+                                          ),
+                                        ],
+                                        selected: {
+                                          settings.backgroundAutoClassifyMode,
+                                        },
+                                        onSelectionChanged: (next) =>
+                                            _syncBackgroundSchedules(
+                                          autoClassifyMode: next.first,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
+                        ),
                       ],
                     ),
                   ),
@@ -1211,126 +1234,134 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                                       ),
                                 ),
                               ),
-                              Icon(
-                                _classifyAdvancedOpen
-                                    ? Icons.expand_less_rounded
-                                    : Icons.expand_more_rounded,
-                                size: 18,
+                              AnimatedExpandArrow(
+                                expanded: _classifyAdvancedOpen,
                               ),
                             ],
                           ),
                         ),
-                        if (_classifyAdvancedOpen) ...[
-                          const SizedBox(height: 10),
-                          Row(
+                        AnimatedExpandableSection(
+                          expanded: _classifyAdvancedOpen,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              const Expanded(child: Text('判定把握度')),
+                              const SizedBox(height: 10),
+                              Row(
+                                children: [
+                                  const Expanded(child: Text('判定把握度')),
+                                  Text(
+                                    settings.confidenceThreshold
+                                        .toStringAsFixed(2),
+                                  ),
+                                ],
+                              ),
                               Text(
-                                settings.confidenceThreshold.toStringAsFixed(2),
+                                '低于此值将退回「待归类」',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .labelSmall
+                                    ?.copyWith(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurfaceVariant,
+                                    ),
                               ),
-                            ],
-                          ),
-                          Text(
-                            '低于此值将退回「待归类」',
-                            style: Theme.of(context)
-                                .textTheme
-                                .labelSmall
-                                ?.copyWith(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant,
+                              Slider(
+                                value: settings.confidenceThreshold,
+                                min: 0.4,
+                                max: 0.95,
+                                divisions: 11,
+                                onChanged: (v) => notifier.update(
+                                  settings.copyWith(confidenceThreshold: v),
                                 ),
-                          ),
-                          Slider(
-                            value: settings.confidenceThreshold,
-                            min: 0.4,
-                            max: 0.95,
-                            divisions: 11,
-                            onChanged: (v) => notifier.update(
-                              settings.copyWith(confidenceThreshold: v),
-                            ),
-                          ),
-                          Row(
-                            children: [
-                              const Expanded(child: Text('样图复判上限')),
+                              ),
+                              Row(
+                                children: [
+                                  const Expanded(child: Text('样图复判上限')),
+                                  Text(
+                                    settings.referenceVerifyMaxConfidence
+                                        .toStringAsFixed(2),
+                                  ),
+                                ],
+                              ),
                               Text(
-                                settings.referenceVerifyMaxConfidence
-                                    .toStringAsFixed(2),
+                                '命中样图类时低于此值才走 768px 复核（1.00 为全核验）；跨类防漏网始终核验',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .labelSmall
+                                    ?.copyWith(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurfaceVariant,
+                                    ),
                               ),
-                            ],
-                          ),
-                          Text(
-                            '命中样图类时低于此值才走 768px 复核（1.00 为全核验）；跨类防漏网始终核验',
-                            style: Theme.of(context)
-                                .textTheme
-                                .labelSmall
-                                ?.copyWith(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant,
+                              Slider(
+                                value: settings.referenceVerifyMaxConfidence
+                                    .clamp(
+                                  AppDefaults.minReferenceVerifySkipThreshold,
+                                  AppDefaults.maxReferenceVerifySkipThreshold,
                                 ),
-                          ),
-                          Slider(
-                            value: settings.referenceVerifyMaxConfidence.clamp(
-                              AppDefaults.minReferenceVerifySkipThreshold,
-                              AppDefaults.maxReferenceVerifySkipThreshold,
-                            ),
-                            min: AppDefaults.minReferenceVerifySkipThreshold,
-                            max: AppDefaults.maxReferenceVerifySkipThreshold,
-                            divisions: 8,
-                            onChanged: (v) => notifier.update(
-                              settings.copyWith(
-                                referenceVerifyMaxConfidence: v,
+                                min:
+                                    AppDefaults.minReferenceVerifySkipThreshold,
+                                max:
+                                    AppDefaults.maxReferenceVerifySkipThreshold,
+                                divisions: 8,
+                                onChanged: (v) => notifier.update(
+                                  settings.copyWith(
+                                    referenceVerifyMaxConfidence: v,
+                                  ),
+                                ),
                               ),
-                            ),
-                          ),
-                          Row(
-                            children: [
-                              const Expanded(child: Text('并发速度')),
-                              Text('${settings.concurrency}'),
+                              Row(
+                                children: [
+                                  const Expanded(child: Text('并发速度')),
+                                  Text('${settings.concurrency}'),
+                                ],
+                              ),
+                              Slider(
+                                value: settings.concurrency.toDouble(),
+                                min: 1,
+                                max: 5,
+                                divisions: 4,
+                                onChanged: (v) => notifier.update(
+                                  settings.copyWith(concurrency: v.round()),
+                                ),
+                              ),
+                              const Divider(height: 20),
+                              SwitchListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: const Text('开发者 AI 诊断日志'),
+                                subtitle: const Text(
+                                  '仅本地脱敏记录输入输出，不存密钥、原图或敏感拦截正文',
+                                ),
+                                value: settings.aiDiagnosticLogEnabled,
+                                onChanged: (v) => notifier.update(
+                                  settings.copyWith(aiDiagnosticLogEnabled: v),
+                                ),
+                              ),
+                              ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: const Text('查看与导出诊断日志'),
+                                trailing:
+                                    const Icon(Icons.chevron_right_rounded),
+                                onTap: _openDiagnosticLogs,
+                              ),
+                              const Divider(),
+                              ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: Text(
+                                  '清零累计花费统计',
+                                  style: TextStyle(
+                                    color: Theme.of(context).colorScheme.error,
+                                  ),
+                                ),
+                                subtitle: const Text('不影响已分类照片与数据库历史'),
+                                trailing: const Icon(Icons.restart_alt_rounded),
+                                onTap: _confirmResetUsage,
+                              ),
                             ],
                           ),
-                          Slider(
-                            value: settings.concurrency.toDouble(),
-                            min: 1,
-                            max: 5,
-                            divisions: 4,
-                            onChanged: (v) => notifier.update(
-                              settings.copyWith(concurrency: v.round()),
-                            ),
-                          ),
-                          const Divider(height: 20),
-                          SwitchListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title: const Text('开发者 AI 诊断日志'),
-                            subtitle: const Text(
-                              '仅本地脱敏记录输入输出，不存密钥、原图或敏感拦截正文',
-                            ),
-                            value: settings.aiDiagnosticLogEnabled,
-                            onChanged: (v) => notifier.update(
-                              settings.copyWith(aiDiagnosticLogEnabled: v),
-                            ),
-                          ),
-                          ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title: const Text('查看与导出诊断日志'),
-                            trailing: const Icon(Icons.chevron_right_rounded),
-                            onTap: _openDiagnosticLogs,
-                          ),
-                          const Divider(),
-                          ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title: Text(
-                              '清零累计花费统计',
-                              style: TextStyle(
-                                color: Theme.of(context).colorScheme.error,
-                              ),
-                            ),
-                            subtitle: const Text('不影响已分类照片与数据库历史'),
-                            trailing: const Icon(Icons.restart_alt_rounded),
-                            onTap: _confirmResetUsage,
-                          ),
-                        ],
+                        ),
                       ],
                     ),
                   ),

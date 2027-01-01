@@ -18,6 +18,7 @@ import '../../data/services/physical_organizer_service.dart';
 import '../../shared/widgets/app_toast.dart';
 import '../../shared/widgets/asset_thumbnail.dart';
 import '../../shared/widgets/liquid_glass.dart';
+import '../../shared/widgets/motion_widgets.dart';
 import '../../shared/widgets/section_card.dart';
 import '../editor/image_editor_page.dart';
 import '../pipeline/classification_pipeline.dart';
@@ -1517,8 +1518,12 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                                       ],
                                     ),
                                   ),
-                                  if (_reclassifying)
-                                    Container(
+                                  AnimatedFloatingOverlay(
+                                    visible: _reclassifying,
+                                    slideBegin: const Offset(0.16, 0),
+                                    scaleBegin: 0.90,
+                                    scaleAlignment: Alignment.centerRight,
+                                    child: Container(
                                       margin: const EdgeInsets.only(right: 4),
                                       padding: const EdgeInsets.symmetric(
                                         horizontal: 8,
@@ -1552,6 +1557,7 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                                         ],
                                       ),
                                     ),
+                                  ),
                                 ],
                               ),
                             ),
@@ -1950,144 +1956,181 @@ class _InlineVideoSlideState extends State<_InlineVideoSlide>
         ),
 
         // 居中播放 / 加载 / 重播 / 错误提示
-        if (!_hasStarted || isInitializing || isCompleted || !isPlaying || errorMessage != null)
-          Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (errorMessage != null)
-                  Container(
-                    margin: const EdgeInsets.symmetric(horizontal: 28),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 12,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.72),
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.18),
-                      ),
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          errorMessage,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 12.5,
+        Center(
+          child: AnimatedSwitcher(
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 180),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, animation) => FadeTransition(
+              opacity: animation,
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.86, end: 1.0).animate(animation),
+                child: child,
+              ),
+            ),
+            child: (!_hasStarted ||
+                    isInitializing ||
+                    isCompleted ||
+                    !isPlaying ||
+                    errorMessage != null)
+                ? (errorMessage != null
+                    ? Container(
+                        key: const ValueKey('vid_err'),
+                        margin: const EdgeInsets.symmetric(horizontal: 28),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.72),
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.18),
                           ),
                         ),
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 8,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            OutlinedButton.icon(
-                              onPressed: _startOrTogglePlay,
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: Colors.white,
-                                side: const BorderSide(color: Colors.white54),
+                            Text(
+                              errorMessage,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12.5,
                               ),
-                              icon: const Icon(Icons.refresh_rounded, size: 16),
-                              label: const Text('重试'),
                             ),
-                            FilledButton.icon(
-                              onPressed: widget.onOpenExternalFallback,
-                              icon: const Icon(
-                                Icons.open_in_new_rounded,
-                                size: 16,
-                              ),
-                              label: const Text('外部打开'),
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 8,
+                              children: [
+                                OutlinedButton.icon(
+                                  onPressed: _startOrTogglePlay,
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: Colors.white,
+                                    side:
+                                        const BorderSide(color: Colors.white54),
+                                  ),
+                                  icon: const Icon(Icons.refresh_rounded,
+                                      size: 16),
+                                  label: const Text('重试'),
+                                ),
+                                FilledButton.icon(
+                                  onPressed: widget.onOpenExternalFallback,
+                                  icon: const Icon(
+                                    Icons.open_in_new_rounded,
+                                    size: 16,
+                                  ),
+                                  label: const Text('外部打开'),
+                                ),
+                              ],
                             ),
                           ],
                         ),
-                      ],
-                    ),
-                  )
-                else if (widget.chromeVisible || !_hasStarted || isInitializing || isCompleted) ...[
-                  Semantics(
-                    button: true,
-                    label: isCompleted ? '重播视频' : (isPlaying ? '暂停视频' : '播放视频'),
-                    child: Material(
-                      type: MaterialType.transparency,
-                      child: InkWell(
-                        customBorder: const CircleBorder(),
-                        onTap: isInitializing ? null : _startOrTogglePlay,
-                        child: Container(
-                          padding: const EdgeInsets.all(18),
-                          decoration: BoxDecoration(
-                            color: const Color(0x9E101522),
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: const Color(0x38FFFFFF),
-                              width: 1.0,
+                      )
+                    : (widget.chromeVisible ||
+                            !_hasStarted ||
+                            isInitializing ||
+                            isCompleted)
+                        ? Column(
+                            key: ValueKey(
+                              'vid_ctl_${_hasStarted}_${isInitializing}_${isCompleted}_$isPlaying',
                             ),
-                          ),
-                          child: isInitializing
-                              ? const SizedBox(
-                                  width: 34,
-                                  height: 34,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2.6,
-                                    color: Colors.white,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Semantics(
+                                button: true,
+                                label: isCompleted
+                                    ? '重播视频'
+                                    : (isPlaying ? '暂停视频' : '播放视频'),
+                                child: Material(
+                                  type: MaterialType.transparency,
+                                  child: InkWell(
+                                    customBorder: const CircleBorder(),
+                                    onTap: isInitializing
+                                        ? null
+                                        : _startOrTogglePlay,
+                                    child: Container(
+                                      padding: const EdgeInsets.all(18),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0x9E101522),
+                                        shape: BoxShape.circle,
+                                        border: Border.all(
+                                          color: const Color(0x38FFFFFF),
+                                          width: 1.0,
+                                        ),
+                                      ),
+                                      child: isInitializing
+                                          ? const SizedBox(
+                                              width: 34,
+                                              height: 34,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2.6,
+                                                color: Colors.white,
+                                              ),
+                                            )
+                                          : Icon(
+                                              isCompleted
+                                                  ? Icons.replay_rounded
+                                                  : (isPlaying
+                                                      ? Icons.pause_rounded
+                                                      : Icons
+                                                          .play_arrow_rounded),
+                                              size: 40,
+                                              color: Colors.white,
+                                            ),
+                                    ),
                                   ),
-                                )
-                              : Icon(
-                                  isCompleted
-                                      ? Icons.replay_rounded
-                                      : (isPlaying
-                                          ? Icons.pause_rounded
-                                          : Icons.play_arrow_rounded),
-                                  size: 40,
-                                  color: Colors.white,
                                 ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  if (!_hasStarted && widget.photo.durationMs > 0) ...[
-                    const SizedBox(height: 12),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.56),
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.24),
-                          width: 0.8,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            Icons.videocam_rounded,
-                            size: 13,
-                            color: Colors.white,
-                          ),
-                          const SizedBox(width: 5),
-                          Text(
-                            widget.durationLabel,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              fontFeatures: [FontFeature.tabularFigures()],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ],
-              ],
-            ),
+                              ),
+                              if (!_hasStarted &&
+                                  widget.photo.durationMs > 0) ...[
+                                const SizedBox(height: 12),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.56),
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(
+                                      color:
+                                          Colors.white.withValues(alpha: 0.24),
+                                      width: 0.8,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        Icons.videocam_rounded,
+                                        size: 13,
+                                        color: Colors.white,
+                                      ),
+                                      const SizedBox(width: 5),
+                                      Text(
+                                        widget.durationLabel,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          fontFeatures: [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ],
+                          )
+                        : const SizedBox.shrink(key: ValueKey('vid_hidden')))
+                : const SizedBox.shrink(key: ValueKey('vid_playing')),
           ),
+        ),
 
         // 内嵌播放控制条（悬浮于底部操作栏上方，随 chromeVisible 显隐）
         if (isReady)

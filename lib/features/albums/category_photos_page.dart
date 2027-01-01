@@ -17,6 +17,7 @@ import '../../data/services/native_file_ops_service.dart';
 import '../../shared/widgets/app_toast.dart';
 import '../../shared/widgets/asset_thumbnail.dart';
 import '../../shared/widgets/liquid_glass.dart';
+import '../../shared/widgets/motion_widgets.dart';
 import '../../shared/widgets/photo_selection_badge.dart';
 import '../../shared/widgets/section_card.dart';
 import '../pipeline/classification_pipeline.dart';
@@ -1148,10 +1149,24 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
                     icon: const Icon(Icons.close_rounded),
                   )
                 : null,
-            title: Text(
-              _selectionMode
-                  ? '已选 ${_selectedIds.length} ${(_isTrash || _isVideos) ? '项' : '张'}'
-                  : widget.categoryName,
+            title: AnimatedSwitcher(
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 160),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              child: Text(
+                _selectionMode
+                    ? '已选 ${_selectedIds.length} ${(_isTrash || _isVideos) ? '项' : '张'}'
+                    : widget.categoryName,
+                key: ValueKey(
+                  _selectionMode
+                      ? 'sel_${_selectedIds.length}'
+                      : 'cat_${widget.categoryName}',
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
             actions: [
               if (_selectionMode)
@@ -1554,42 +1569,58 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
                                 ),
                               ),
                             // 自定义分类右下角悬浮圆形加号按钮
-                            if (_isCustomCategory && !_selectionMode)
-                              Positioned(
-                                right: 20,
-                                bottom: 20 + bottomSafe,
-                                child: SizedBox(
-                                  width: 56,
-                                  height: 56,
-                                  child: FloatingActionButton(
-                                    shape: const CircleBorder(),
-                                    tooltip: '添加照片',
-                                    backgroundColor: g.accent,
-                                    foregroundColor: Colors.white,
-                                    elevation: 6,
-                                    onPressed: _manualAddPhotos,
-                                    child: const Icon(
-                                      Icons.add_rounded,
-                                      size: 28,
+                            Positioned(
+                              right: 20,
+                              bottom: 20 + bottomSafe,
+                              child: IgnorePointer(
+                                ignoring: !(_isCustomCategory && !_selectionMode),
+                                child: AnimatedFloatingOverlay(
+                                  visible: _isCustomCategory && !_selectionMode,
+                                  slideBegin: const Offset(0, 0.18),
+                                  scaleBegin: 0.78,
+                                  scaleAlignment: Alignment.center,
+                                  child: SizedBox(
+                                    width: 56,
+                                    height: 56,
+                                    child: FloatingActionButton(
+                                      shape: const CircleBorder(),
+                                      tooltip: '添加照片',
+                                      backgroundColor: g.accent,
+                                      foregroundColor: Colors.white,
+                                      elevation: 6,
+                                      onPressed: _manualAddPhotos,
+                                      child: const Icon(
+                                        Icons.add_rounded,
+                                        size: 28,
+                                      ),
                                     ),
                                   ),
                                 ),
                               ),
-                            if (_selectionMode)
-                              Positioned(
-                                left: 14,
-                                right: 14,
-                                bottom: 14 + bottomSafe,
-                                child: LiquidGlassSurface(
-                                  borderRadius: BorderRadius.circular(24),
-                                  blurSigma: 14,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 6,
+                            ),
+                            Positioned(
+                              left: 14,
+                              right: 14,
+                              bottom: 14 + bottomSafe,
+                              child: IgnorePointer(
+                                ignoring: !_selectionMode,
+                                child: AnimatedFloatingOverlay(
+                                  visible: _selectionMode,
+                                  slideBegin: const Offset(0, 0.24),
+                                  scaleBegin: 0.95,
+                                  scaleAlignment: Alignment.bottomCenter,
+                                  child: LiquidGlassSurface(
+                                    borderRadius: BorderRadius.circular(24),
+                                    blurSigma: 14,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 6,
+                                    ),
+                                    child: _buildSelectionActionsRow(context),
                                   ),
-                                  child: _buildSelectionActionsRow(context),
                                 ),
                               ),
+                            ),
                           ],
                         ),
           ),
@@ -2157,25 +2188,47 @@ class _PhotoGridTile extends StatelessWidget {
                         ),
                       ),
                     ),
-                  if (selectionMode)
-                    Positioned(
-                      top: 0,
-                      right: 0,
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: onToggleSelection ?? onTap,
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(12, 4, 4, 12),
-                          child: PhotoSelectionBadge(
-                            selected: selected,
-                            size: 20,
-                            borderWidth: 1.6,
-                            selectedColor: scheme.primary,
-                            selectedIcon: Icons.check_rounded,
+                  Positioned(
+                    top: 0,
+                    right: 0,
+                    child: IgnorePointer(
+                      ignoring: !selectionMode,
+                      child: AnimatedSwitcher(
+                        duration: animDuration,
+                        switchInCurve: Curves.easeOutCubic,
+                        switchOutCurve: Curves.easeInCubic,
+                        transitionBuilder: (child, animation) =>
+                            FadeTransition(
+                          opacity: animation,
+                          child: ScaleTransition(
+                            scale: Tween<double>(begin: 0.72, end: 1.0)
+                                .animate(animation),
+                            child: child,
                           ),
                         ),
+                        child: selectionMode
+                            ? GestureDetector(
+                                key: const ValueKey('badge_on'),
+                                behavior: HitTestBehavior.opaque,
+                                onTap: onToggleSelection ?? onTap,
+                                child: Padding(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(12, 4, 4, 12),
+                                  child: PhotoSelectionBadge(
+                                    selected: selected,
+                                    size: 20,
+                                    borderWidth: 1.6,
+                                    selectedColor: scheme.primary,
+                                    selectedIcon: Icons.check_rounded,
+                                  ),
+                                ),
+                              )
+                            : const SizedBox.shrink(
+                                key: ValueKey('badge_off'),
+                              ),
                       ),
                     ),
+                  ),
                   if (photo.isFavorite)
                     const Positioned(
                       left: 5,
