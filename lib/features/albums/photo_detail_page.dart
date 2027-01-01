@@ -33,8 +33,8 @@ import '../settings/character_glossary_sheet.dart';
 /// - 支持整相簿左右滑切图、双击/双指缩放、下拉跟手关闭、上滑打开详情抽屉；
 /// - 动图原字节多帧流畅播放，视频支持应用内原生播放器直接播放（进度条/暂停/静音/重播 + 外部打开兜底）；
 /// - 底部悬浮液态玻璃操作栏按媒体类型与回收站状态自适应：
-///   - 照片：分享、改分类、物理整理、详情、删除（移入回收站）+ 顶栏/详情重命名；
-///   - 视频：分享、重命名、移至视频目录、详情、删除（移入回收站）；
+///   - 照片：分享、改分类、物理整理、详情、删除（移入回收站）+ 更多菜单修改文件名；
+///   - 视频：分享、修改文件名、移至视频目录、详情、删除（移入回收站）；
 ///   - 回收站：恢复、详情、彻底删除。
 class PhotoDetailPage extends ConsumerStatefulWidget {
   const PhotoDetailPage({
@@ -814,7 +814,7 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
       if (!mounted) return;
       if (summary.needsAllFilesPermission) {
         await _promptAllFilesAccessDialog(
-          reason: '重命名原文件需要开启“所有文件访问权限”。操作全程记录账本，可随时一键撤销。',
+          reason: '修改原文件名需要开启“所有文件访问权限”。操作全程记录账本，可随时一键撤销。',
         );
         return;
       }
@@ -868,9 +868,12 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
           }
         });
         ref.read(dataRevisionProvider.notifier).state++;
-        showAppSnackBar(context, '已重命名为「$updatedName」');
+        showAppSnackBar(context, '已修改文件名为「$updatedName」');
       } else {
-        showAppSnackBar(context, summary.errors.isNotEmpty ? summary.errors.first : '重命名失败');
+        showAppSnackBar(
+          context,
+          summary.errors.isNotEmpty ? summary.errors.first : '修改文件名失败',
+        );
       }
     } finally {
       if (mounted) setState(() => _organizing = false);
@@ -1305,7 +1308,7 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                 ),
                 _MoreMenuTile(
                   icon: Icons.drive_file_rename_outline_rounded,
-                  label: '重命名',
+                  label: '修改文件名',
                   enabled: !_organizing,
                   onTap: () => pick(_renameCurrent),
                 ),
@@ -1366,7 +1369,7 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
               ),
               _MoreMenuTile(
                 icon: Icons.drive_file_rename_outline_rounded,
-                label: '重命名',
+                label: '修改文件名',
                 enabled: !_organizing,
                 onTap: () => pick(_renameCurrent),
               ),
@@ -3351,31 +3354,11 @@ class _PhotoMetaSheet extends StatelessWidget {
   }
 }
 
-/// 图片离线识别 OCR 文本区：按段落/行拆分为清晰卡片，支持 `SelectableText` 自由划词与单段/全文一键复制。
+/// 图片离线识别 OCR 文本区：统一整块简洁展示，支持长按自由划词、一键折叠与全文复制。
 class _CollapsibleOcrSection extends StatefulWidget {
   const _CollapsibleOcrSection({required this.ocrText});
 
   final String ocrText;
-
-  static List<String> splitSegments(String raw) {
-    final normalized = raw.replaceAll('\r\n', '\n').replaceAll('\r', '\n').trim();
-    if (normalized.isEmpty) return const [];
-
-    // 优先按空行分段；若全文没有空行且存在多行，则按非空行拆分，便于账单/聊天/笔记逐条复制。
-    final paragraphs = normalized
-        .split(RegExp(r'\n\s*\n+'))
-        .map((e) => e.trim())
-        .where((e) => e.isNotEmpty)
-        .toList(growable: false);
-    if (paragraphs.length > 1) return paragraphs;
-
-    final lines = normalized
-        .split('\n')
-        .map((e) => e.trim())
-        .where((e) => e.isNotEmpty)
-        .toList(growable: false);
-    return lines.isNotEmpty ? lines : paragraphs;
-  }
 
   @override
   State<_CollapsibleOcrSection> createState() => _CollapsibleOcrSectionState();
@@ -3386,11 +3369,15 @@ class _CollapsibleOcrSectionState extends State<_CollapsibleOcrSection> {
 
   @override
   Widget build(BuildContext context) {
-    final segments = _CollapsibleOcrSection.splitSegments(widget.ocrText);
-    final hasText = segments.isNotEmpty;
+    final normalizedText =
+        widget.ocrText.replaceAll('\r\n', '\n').replaceAll('\r', '\n').trim();
+    final hasText = normalizedText.isNotEmpty;
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final runeCount = widget.ocrText.trim().runes.length;
+    final runeCount = normalizedText.runes.length;
+    final animDuration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 180);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3453,12 +3440,12 @@ class _CollapsibleOcrSectionState extends State<_CollapsibleOcrSection> {
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
                 onPressed: () {
-                  Clipboard.setData(ClipboardData(text: widget.ocrText));
-                  showAppSnackBar(context, '已复制全部文字');
+                  Clipboard.setData(ClipboardData(text: normalizedText));
+                  showAppSnackBar(context, '已复制文字');
                 },
-                icon: const Icon(Icons.copy_all_rounded, size: 16),
+                icon: const Icon(Icons.copy_rounded, size: 16),
                 label: const Text(
-                  '复制全部',
+                  '复制文字',
                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                 ),
               ),
@@ -3474,79 +3461,27 @@ class _CollapsibleOcrSectionState extends State<_CollapsibleOcrSection> {
           )
         else
           AnimatedSize(
-            duration: const Duration(milliseconds: 180),
+            duration: animDuration,
             alignment: Alignment.topCenter,
             child: _expanded
-                ? Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (segments.length > 1)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 6),
-                          child: Text(
-                            '共 ${segments.length} 段 · $runeCount 字，可长按自由划词或点右侧复制单段',
-                            style:
-                                Theme.of(context).textTheme.labelSmall?.copyWith(
-                                      color: scheme.onSurfaceVariant,
-                                    ),
+                ? Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: scheme.surfaceContainerHighest.withValues(
+                        alpha: isDark ? 0.36 : 0.50,
+                      ),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: SelectableText(
+                      normalizedText,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            height: 1.48,
                           ),
-                        ),
-                      for (var i = 0; i < segments.length; i++) ...[
-                        if (i > 0) const SizedBox(height: 8),
-                        Container(
-                          padding: const EdgeInsets.fromLTRB(12, 9, 6, 9),
-                          decoration: BoxDecoration(
-                            color: scheme.surfaceContainerHighest.withValues(
-                              alpha: isDark ? 0.42 : 0.58,
-                            ),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: scheme.outlineVariant.withValues(
-                                alpha: isDark ? 0.42 : 0.55,
-                              ),
-                              width: 0.8,
-                            ),
-                          ),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(
-                                child: SelectableText(
-                                  segments[i],
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .bodyMedium
-                                      ?.copyWith(height: 1.42),
-                                ),
-                              ),
-                              const SizedBox(width: 4),
-                              Tooltip(
-                                message: '复制此段',
-                                child: IconButton(
-                                  visualDensity: VisualDensity.compact,
-                                  padding: const EdgeInsets.all(6),
-                                  constraints: const BoxConstraints(
-                                    minWidth: 32,
-                                    minHeight: 32,
-                                  ),
-                                  onPressed: () {
-                                    Clipboard.setData(
-                                      ClipboardData(text: segments[i]),
-                                    );
-                                    showAppSnackBar(context, '已复制此段文字');
-                                  },
-                                  icon: Icon(
-                                    Icons.content_copy_rounded,
-                                    size: 16,
-                                    color: scheme.primary,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ],
+                    ),
                   )
                 : InkWell(
                     borderRadius: BorderRadius.circular(10),
@@ -3554,7 +3489,7 @@ class _CollapsibleOcrSectionState extends State<_CollapsibleOcrSection> {
                     child: Padding(
                       padding: const EdgeInsets.symmetric(vertical: 4),
                       child: Text(
-                        '已收起 · 共 ${segments.length} 段 $runeCount 字，点击展开',
+                        '已收起 · 共 $runeCount 字，点击展开',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -3712,7 +3647,7 @@ class _RenameMediaDialogState extends State<_RenameMediaDialog> {
     final hasExt = widget.preservedExtension.isNotEmpty;
 
     return AlertDialog(
-      title: Text(widget.isVideo ? '重命名视频' : '重命名照片'),
+      title: const Text('修改文件名'),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -3770,8 +3705,8 @@ class _RenameMediaDialogState extends State<_RenameMediaDialog> {
             const SizedBox(height: 10),
             Text(
               hasExt
-                  ? '将自动保留原扩展名 ${widget.preservedExtension}，重命名记录可随时在整理账本中撤销。'
-                  : '重命名记录将写入整理账本，可随时一键撤销。',
+                  ? '将直接修改磁盘原文件名并自动保留扩展名 ${widget.preservedExtension}，记录可随时在整理账本中撤销。'
+                  : '将直接修改磁盘原文件名，记录会写入整理账本，可随时一键撤销。',
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: scheme.onSurfaceVariant,
                   ),
@@ -3786,7 +3721,7 @@ class _RenameMediaDialogState extends State<_RenameMediaDialog> {
         ),
         FilledButton(
           onPressed: _submit,
-          child: const Text('确认重命名'),
+          child: const Text('确认修改'),
         ),
       ],
     );

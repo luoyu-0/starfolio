@@ -1273,7 +1273,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
     final newStem = await showDialog<String>(
       context: context,
       builder: (_) => _RenameMediaDialog(
-        title: target!.isVideo ? '重命名视频' : '重命名照片',
+        title: '修改文件名',
         initialStem: parts.stem,
         extension: parts.ext,
       ),
@@ -1288,7 +1288,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
       if (!mounted) return;
       if (summary.needsAllFilesPermission) {
         await _promptAllFilesPermission(
-          reason: '重命名原文件需要开启“所有文件访问权限”。操作全程记录账本，可随时一键撤销。',
+          reason: '修改原文件名需要开启“所有文件访问权限”。操作全程记录账本，可随时一键撤销。',
         );
         return;
       }
@@ -1300,13 +1300,19 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
         });
         await _loadPhotos();
         if (!mounted) return;
-        showAppSnackBar(context, '已重命名为 ${summary.updatedDisplayName ?? '$newStem${parts.ext}'}');
+        showAppSnackBar(
+          context,
+          '已修改文件名为「${summary.updatedDisplayName ?? '$newStem${parts.ext}'}」',
+        );
       } else {
-        showAppSnackBar(context, summary.errors.isNotEmpty ? summary.errors.first : '重命名失败');
+        showAppSnackBar(
+          context,
+          summary.errors.isNotEmpty ? summary.errors.first : '修改文件名失败',
+        );
       }
     } catch (e) {
       if (!mounted) return;
-      showAppSnackBar(context, '重命名失败：$e');
+      showAppSnackBar(context, '修改文件名失败：$e');
     } finally {
       if (mounted) setState(() => _organizing = false);
     }
@@ -2053,7 +2059,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
             Expanded(
               child: _SelectionBarAction(
                 icon: Icons.drive_file_rename_outline,
-                label: '重命名',
+                label: '修改文件名',
                 onTap: busy ? null : _renameSingleSelected,
               ),
             ),
@@ -2099,7 +2105,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
           Expanded(
             child: _SelectionBarAction(
               icon: Icons.drive_file_rename_outline,
-              label: '重命名',
+              label: '修改文件名',
               onTap: busy ? null : _renameSingleSelected,
             ),
           ),
@@ -2410,7 +2416,7 @@ class _RenameMediaDialogState extends State<_RenameMediaDialog> {
             ),
             const SizedBox(height: 8),
             Text(
-              '仅在原目录就地改名，保留原扩展名并记录到整理账本。',
+              '仅在原目录就地修改磁盘文件名，保留原扩展名并记录到整理账本。',
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
                     color: scheme.onSurfaceVariant,
                   ),
@@ -2425,7 +2431,7 @@ class _RenameMediaDialogState extends State<_RenameMediaDialog> {
         ),
         FilledButton(
           onPressed: _submit,
-          child: const Text('确定'),
+          child: const Text('确认修改'),
         ),
       ],
     );

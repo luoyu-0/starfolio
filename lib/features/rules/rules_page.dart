@@ -48,28 +48,7 @@ class _RulesPageState extends ConsumerState<RulesPage>
 
     final scope = await showDialog<RuleRerunScope>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('分类规则已更新'),
-        content: const Text(
-          '请选择如何处理之前已归类的照片（你手动确认过的结果会始终保留）：',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(RuleRerunScope.newOnly),
-            child: const Text('仅对新图生效'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx)
-                .pop(RuleRerunScope.uncategorizedAndLowConfidence),
-            child: const Text('重跑待确认图'),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.of(ctx).pop(RuleRerunScope.allExceptManual),
-            child: const Text('全部重跑'),
-          ),
-        ],
-      ),
+      builder: (_) => const RuleRerunPromptDialog(),
     );
 
     await ref
@@ -852,6 +831,267 @@ class _RuleTemplatePacksSheet extends StatelessWidget {
                       );
                     },
                   ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 分类规则变更后的重跑策略弹窗：双色液态玻璃卡片风格，仅保留「仅对新图生效」与「全部重跑」。
+class RuleRerunPromptDialog extends StatelessWidget {
+  const RuleRerunPromptDialog({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final g = StarfolioGlassTheme.of(context);
+
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: LiquidGlassSurface(
+          borderRadius: BorderRadius.circular(28),
+          blurSigma: 22,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const SizedBox(width: 40),
+                    Expanded(
+                      child: Center(
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Container(
+                            width: 48,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              color: g.accentSoft,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: g.accent.withValues(
+                                  alpha: g.isDark ? 0.42 : 0.24,
+                                ),
+                              ),
+                            ),
+                            child: Icon(
+                              Icons.auto_awesome_rounded,
+                              size: 24,
+                              color: g.accent,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 40,
+                      height: 40,
+                      child: IconButton(
+                        tooltip: '关闭',
+                        padding: EdgeInsets.zero,
+                        onPressed: () => Navigator.of(context).pop(),
+                        icon: Icon(
+                          Icons.close_rounded,
+                          size: 20,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  '分类规则已更新',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.2,
+                      ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '手动确认过的分类结果会始终保留',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        fontSize: 13,
+                        height: 1.4,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                ),
+                const SizedBox(height: 18),
+                _RuleRerunOptionCard(
+                  icon: Icons.bolt_rounded,
+                  title: '仅对新图生效',
+                  badge: '推荐 · 省 Token',
+                  subtitle: '保留已有分类结果，仅按新规则处理后续新图',
+                  recommended: true,
+                  onTap: () => Navigator.of(context).pop(RuleRerunScope.newOnly),
+                ),
+                const SizedBox(height: 10),
+                _RuleRerunOptionCard(
+                  icon: Icons.refresh_rounded,
+                  title: '全部重跑',
+                  subtitle: '按最新规则重新归类已识别的照片',
+                  recommended: false,
+                  onTap: () => Navigator.of(context)
+                      .pop(RuleRerunScope.allExceptManual),
+                ),
+                const SizedBox(height: 8),
+                Center(
+                  child: TextButton(
+                    style: TextButton.styleFrom(
+                      foregroundColor: scheme.onSurfaceVariant,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 8,
+                      ),
+                    ),
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('稍后再说'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RuleRerunOptionCard extends StatelessWidget {
+  const _RuleRerunOptionCard({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.recommended,
+    required this.onTap,
+    this.badge,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final String? badge;
+  final bool recommended;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final g = StarfolioGlassTheme.of(context);
+    final radius = BorderRadius.circular(18);
+
+    final bgColor = recommended
+        ? g.accent.withValues(alpha: g.isDark ? 0.18 : 0.10)
+        : g.cardTint;
+    final borderColor = recommended
+        ? g.accent.withValues(alpha: g.isDark ? 0.52 : 0.34)
+        : (g.isDark
+            ? g.cardBorder
+            : scheme.outlineVariant.withValues(alpha: 0.58));
+    final iconBg = recommended ? g.accent : g.subtleFill;
+    final iconColor = recommended ? Colors.white : scheme.onSurfaceVariant;
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: radius,
+        border: Border.all(
+          color: borderColor,
+          width: recommended ? 1.2 : 1.0,
+        ),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: radius,
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+            child: Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: iconBg,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(icon, size: 20, color: iconColor),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            title,
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleSmall
+                                ?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  color: scheme.onSurface,
+                                ),
+                          ),
+                          if (badge != null)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: g.accent.withValues(
+                                  alpha: g.isDark ? 0.28 : 0.14,
+                                ),
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                              child: Text(
+                                badge!,
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: g.accent,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        subtitle,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              fontSize: 12,
+                              height: 1.35,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 20,
+                  color: recommended ? g.accent : scheme.onSurfaceVariant,
                 ),
               ],
             ),

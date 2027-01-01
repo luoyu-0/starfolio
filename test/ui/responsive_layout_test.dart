@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:starfolio/app/app.dart';
@@ -376,9 +377,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('详情'), findsOneWidget);
     expect(find.text('改分类'), findsOneWidget);
+    expect(find.text('编辑智能标题'), findsOneWidget);
     expect(find.text('重新 AI 分类'), findsOneWidget);
     expect(find.text('记入角色词典'), findsOneWidget);
-    expect(find.text('重命名'), findsOneWidget);
+    expect(find.text('修改文件名'), findsOneWidget);
+    expect(find.text('重命名'), findsNothing);
     expect(find.text('物理移动到'), findsOneWidget);
 
     // 从「更多」进入详情抽屉，确认只展示信息而不重复堆叠 5 个操作按钮
@@ -388,6 +391,7 @@ void main() {
     expect(find.text('所在文件夹'), findsOneWidget);
     expect(find.text('重新 AI 分类'), findsNothing);
     expect(find.text('记入角色词典'), findsNothing);
+    expect(find.text('修改文件名'), findsNothing);
     expect(find.text('重命名'), findsNothing);
     expect(find.text('定位文件位置'), findsNothing);
     expect(find.text('物理整理'), findsNothing);
@@ -1800,12 +1804,6 @@ void main() {
     await tester.tap(find.text('物理整理与后台自动化'), warnIfMissed: false);
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
-      find.text('后台定时自动扫描'),
-      160,
-      scrollable: find.byType(Scrollable).first,
-    );
-    expect(find.text('后台定时自动扫描'), findsOneWidget);
-    await tester.scrollUntilVisible(
       find.text('后台自动整理（AI 分类）'),
       160,
       scrollable: find.byType(Scrollable).first,
@@ -2474,6 +2472,313 @@ void main() {
     await tester.pump(const Duration(milliseconds: 1600));
     await tester.pumpAndSettle();
     expect(find.text('已移入回收站（1 项）'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final (label, logicalSize, dpr) in viewports) {
+    testWidgets(
+        'RuleRerunPromptDialog omits low-confidence rerun and fits cleanly in light/dark on $label',
+        (tester) async {
+      tester.view.devicePixelRatio = dpr;
+      tester.view.physicalSize = Size(
+        logicalSize.width * dpr,
+        logicalSize.height * dpr,
+      );
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      for (final isDark in [false, true]) {
+        RuleRerunScope? picked;
+        await tester.pumpWidget(
+          MaterialApp(
+            key: ValueKey('rerun_${label}_$isDark'),
+            theme: isDark ? AppTheme.dark() : AppTheme.light(),
+            home: Builder(
+              builder: (ctx) => Scaffold(
+                body: Center(
+                  child: ElevatedButton(
+                    onPressed: () async {
+                      picked = await showDialog<RuleRerunScope>(
+                        context: ctx,
+                        builder: (_) => const RuleRerunPromptDialog(),
+                      );
+                    },
+                    child: const Text('打开弹窗'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('打开弹窗'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('分类规则已更新'), findsOneWidget);
+        expect(find.text('手动确认过的分类结果会始终保留'), findsOneWidget);
+        expect(find.text('仅对新图生效'), findsOneWidget);
+        expect(find.text('推荐 · 省 Token'), findsOneWidget);
+        expect(find.text('全部重跑'), findsOneWidget);
+        expect(find.text('稍后再说'), findsOneWidget);
+        expect(find.text('重跑待确认图'), findsNothing);
+        expect(tester.takeException(), isNull);
+
+        await tester.tap(find.text(isDark ? '全部重跑' : '仅对新图生效'));
+        await tester.pumpAndSettle();
+        expect(
+          picked,
+          isDark ? RuleRerunScope.allExceptManual : RuleRerunScope.newOnly,
+        );
+        expect(tester.takeException(), isNull);
+      }
+    });
+  }
+
+  testWidgets(
+      'PhotoDetailPage OCR section renders single unified block without per-segment cards and uses 修改文件名 copy',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    final nowMs = DateTime(2027, 1, 1).millisecondsSinceEpoch;
+    const multiParagraphOcr = '第一段标题文字\n第二行详情内容\n\n第三段备注信息';
+    await db.upsertPhoto(
+      PhotosCompanion.insert(
+        id: 'p_ocr_single',
+        mediaStoreId: 'ms_ocr_single',
+        displayName: 'IMG_20270101.jpg',
+        relativePath: const Value('DCIM/Camera'),
+        ocrText: const Value(multiParagraphOcr),
+        dateModified: nowMs,
+        updatedAt: nowMs,
+      ),
+    );
+    await db.upsertPhoto(
+      PhotosCompanion.insert(
+        id: 'v_rename_check',
+        mediaStoreId: 'ms_v_rename_check',
+        displayName: 'VID_20270101.mp4',
+        relativePath: const Value('Movies/Camera'),
+        mediaType: const Value(MediaTypes.video),
+        durationMs: const Value(12000),
+        dateModified: nowMs,
+        updatedAt: nowMs,
+      ),
+    );
+
+    tester.view.devicePixelRatio = 2.75;
+    tester.view.physicalSize = const Size(1080, 2340);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    // 1. 照片详情页：「更多」菜单显示「修改文件名」与「编辑智能标题」，弹窗标题为「修改文件名」
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const PhotoDetailPage(photoId: 'p_ocr_single'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('更多'));
+    await tester.pumpAndSettle();
+    expect(find.text('编辑智能标题'), findsOneWidget);
+    expect(find.text('修改文件名'), findsOneWidget);
+    expect(find.text('重命名'), findsNothing);
+
+    // 进入「修改文件名」弹窗核对标题与按钮文案
+    await tester.tap(find.text('修改文件名'));
+    await tester.pumpAndSettle();
+    expect(find.text('修改文件名'), findsOneWidget);
+    expect(find.text('确认修改'), findsOneWidget);
+    expect(find.text('重命名照片'), findsNothing);
+    expect(find.text('确认重命名'), findsNothing);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+
+    // 2. 详情抽屉 OCR 区域：单块完整 SelectableText，无逐段小卡片与单段复制按钮
+    await tester.tap(find.text('更多'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('详情'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('图片文字（离线识别）'), findsOneWidget);
+    expect(find.text('复制文字'), findsOneWidget);
+    expect(find.widgetWithText(SelectableText, multiParagraphOcr), findsOneWidget);
+    expect(find.byTooltip('复制此段'), findsNothing);
+    expect(find.byIcon(Icons.copy_rounded), findsOneWidget);
+    expect(find.textContaining('共 3 段'), findsNothing);
+    expect(find.textContaining('复制单段'), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    // 折叠与展开交互正常
+    await tester.tap(find.text('图片文字（离线识别）'));
+    await tester.pumpAndSettle();
+    expect(find.text('展开'), findsOneWidget);
+    expect(find.textContaining('已收起 · 共'), findsOneWidget);
+    await tester.tap(find.text('图片文字（离线识别）'));
+    await tester.pumpAndSettle();
+    expect(find.text('收起'), findsOneWidget);
+    expect(find.text(multiParagraphOcr), findsOneWidget);
+
+    // 关闭详情抽屉
+    Navigator.of(tester.element(find.text('照片详情与 AI 信息'))).pop();
+    await tester.pumpAndSettle();
+
+    // 3. 视频模式「更多」菜单同样统一为「修改文件名」
+    await tester.pumpWidget(
+      ProviderScope(
+        key: const ValueKey('video_rename_scope'),
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          key: const ValueKey('video_rename_app'),
+          theme: AppTheme.dark(),
+          home: const PhotoDetailPage(
+            key: ValueKey('video_rename_page'),
+            photoId: 'v_rename_check',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('更多'));
+    await tester.pumpAndSettle();
+    expect(find.text('修改文件名'), findsOneWidget);
+    expect(find.text('重命名'), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    // 4. CategoryPhotosPage 单选操作栏也统一为「修改文件名」
+    await tester.pumpWidget(
+      ProviderScope(
+        key: const ValueKey('cat_rename_scope'),
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          key: const ValueKey('cat_rename_app'),
+          theme: AppTheme.light(),
+          home: const CategoryPhotosPage(
+            categoryId: SystemCategories.allPhotos,
+            categoryName: SystemCategories.allPhotosName,
+            categoryColor: Color(SystemCategories.uncategorizedColor),
+            isSystem: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.longPress(find.text('IMG_20270101.jpg'));
+    await tester.pumpAndSettle();
+    expect(find.text('修改文件名'), findsOneWidget);
+    expect(find.text('重命名'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'RulesPage triggers RuleRerunPromptDialog after rule update and reruns only non-manual photos',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    final now = DateTime(2027, 1, 1);
+    final nowMs = now.millisecondsSinceEpoch;
+    await db.upsertCategory(
+      CategoryRuleModel(
+        id: 'cat_keep',
+        name: '旅行风景',
+        description: '风景照',
+        priority: 1,
+        colorValue: 0xFF3B5BFF,
+        sortOrder: 1,
+        updatedAt: now,
+      ),
+    );
+    await db.upsertPhoto(
+      PhotosCompanion.insert(
+        id: 'p_auto',
+        mediaStoreId: 'ms_auto',
+        displayName: 'auto.jpg',
+        dateModified: nowMs,
+        updatedAt: nowMs,
+      ),
+    );
+    await db.upsertPhoto(
+      PhotosCompanion.insert(
+        id: 'p_manual',
+        mediaStoreId: 'ms_manual',
+        displayName: 'manual.jpg',
+        dateModified: nowMs,
+        updatedAt: nowMs,
+      ),
+    );
+    await db.saveClassificationResult(
+      photoId: 'p_auto',
+      categoryId: 'cat_keep',
+      confidence: 0.92,
+      suggestedName: '自动分类图',
+      reason: 'auto',
+      tags: const [],
+      ruleSetHash: 'old_hash',
+      modelName: 'qwen3.8-flash',
+    );
+    await db.saveClassificationResult(
+      photoId: 'p_manual',
+      categoryId: 'cat_keep',
+      confidence: 1.0,
+      suggestedName: '手动确认图',
+      reason: 'manual',
+      tags: const [],
+      ruleSetHash: 'old_hash',
+      modelName: 'manual',
+      isManualOverride: true,
+    );
+
+    tester.view.devicePixelRatio = 2.75;
+    tester.view.physicalSize = const Size(1080, 2340);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const Scaffold(body: RulesPage()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 导入一套灵感规则包触发 _handleRuleChangeCheck -> RuleRerunPromptDialog
+    await tester.tap(find.text('灵感规则包'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('一键导入').first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('分类规则已更新'), findsOneWidget);
+    expect(find.text('仅对新图生效'), findsOneWidget);
+    expect(find.text('全部重跑'), findsOneWidget);
+    expect(find.text('重跑待确认图'), findsNothing);
+
+    await tester.tap(find.text('全部重跑'));
+    await tester.pumpAndSettle();
+
+    final autoDetail = await db.getPhotoDetail('p_auto');
+    final manualDetail = await db.getPhotoDetail('p_manual');
+    expect(autoDetail?.categoryId, SystemCategories.uncategorized);
+    expect(manualDetail?.categoryId, 'cat_keep');
+    expect(manualDetail?.isManualOverride, isTrue);
+
+    // 等待 SnackBar 自动消散避免 pending Timer
+    await tester.pump(const Duration(milliseconds: 2200));
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
 }
