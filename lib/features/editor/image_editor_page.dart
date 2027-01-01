@@ -1817,85 +1817,145 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
     List<SavedSignatureTemplate> savedSignatures, {
     required bool compact,
   }) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final panelBg =
         g.isDark ? const Color(0xF2151A2A) : Colors.white.withValues(alpha: 0.96);
     final borderColor =
         g.isDark ? const Color(0x2EFFFFFF) : const Color(0x14000000);
+    final isCrop = _mode == EditorPrimaryMode.crop;
+    final radius = BorderRadius.circular(isCrop ? 20 : 22);
+    final padding = isCrop
+        ? EdgeInsets.symmetric(horizontal: 12, vertical: compact ? 6 : 8)
+        : EdgeInsets.fromLTRB(
+            16,
+            compact ? 8 : 12,
+            16,
+            compact ? 8 : 12,
+          );
 
-    if (_mode == EditorPrimaryMode.crop) {
-      return Container(
-        key: const ValueKey('editor_floating_panel'),
-        padding: EdgeInsets.symmetric(
-          horizontal: 12,
-          vertical: compact ? 6 : 8,
-        ),
-        decoration: BoxDecoration(
-          color: panelBg,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: borderColor),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: g.isDark ? 0.38 : 0.08),
-              blurRadius: 18,
-              offset: const Offset(0, 6),
-            ),
-          ],
-        ),
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (var i = 0; i < CropAspectPreset.values.length; i++) ...[
-                if (i > 0) const SizedBox(width: 6),
-                ChoiceChip(
-                  label: Text(CropAspectPreset.values[i].label),
-                  visualDensity: VisualDensity.compact,
-                  selected: _history.current.transform.aspectPreset ==
-                      CropAspectPreset.values[i],
-                  onSelected: (_) =>
-                      _selectAspectPreset(CropAspectPreset.values[i]),
-                ),
+    // 仅在真正改变结构布局（模式/子工具/文字与签名选中态）时触发内容切换，
+    // 避免调滑杆或选色时反复重建内部控件。
+    final bool hasEditableSelection =
+        (_tool == MarkupTool.text || _tool == MarkupTool.signature) &&
+            _selectedItemId != null;
+    final panelKey = isCrop
+        ? const ValueKey('crop_aspect_panel')
+        : ValueKey('markup_$_tool:$hasEditableSelection');
+
+    final Widget innerContent = isCrop
+        ? SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = 0; i < CropAspectPreset.values.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 6),
+                  ChoiceChip(
+                    label: Text(CropAspectPreset.values[i].label),
+                    visualDensity: VisualDensity.compact,
+                    selected: _history.current.transform.aspectPreset ==
+                        CropAspectPreset.values[i],
+                    onSelected: (_) =>
+                        _selectAspectPreset(CropAspectPreset.values[i]),
+                  ),
+                ],
               ],
-            ],
-          ),
-        ),
-      );
-    }
-
-    return Container(
-      key: const ValueKey('editor_floating_panel'),
-      padding: EdgeInsets.fromLTRB(
-        16,
-        compact ? 8 : 12,
-        16,
-        compact ? 8 : 12,
-      ),
-      decoration: BoxDecoration(
-        color: panelBg,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: borderColor),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: g.isDark ? 0.38 : 0.08),
-            blurRadius: 20,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
-      child: AnimatedSwitcher(
-        duration: MediaQuery.disableAnimationsOf(context)
-            ? Duration.zero
-            : const Duration(milliseconds: 160),
-        switchInCurve: Curves.easeOutCubic,
-        switchOutCurve: Curves.easeInCubic,
-        child: KeyedSubtree(
-          key: ValueKey('$_mode:$_tool:${_selectedItemId != null}'),
-          child: _buildToolParamsContent(
+            ),
+          )
+        : _buildToolParamsContent(
             context,
             g,
             savedSignatures,
             compact: compact,
+          );
+
+    final sizeDuration =
+        reduceMotion ? Duration.zero : const Duration(milliseconds: 240);
+    final switchDuration =
+        reduceMotion ? Duration.zero : const Duration(milliseconds: 200);
+    final switchReverse =
+        reduceMotion ? Duration.zero : const Duration(milliseconds: 110);
+
+    return AnimatedContainer(
+      key: const ValueKey('editor_floating_panel'),
+      duration: sizeDuration,
+      curve: const Cubic(0.2, 0.0, 0.0, 1.0),
+      decoration: BoxDecoration(
+        color: panelBg,
+        borderRadius: radius,
+        border: Border.all(color: borderColor),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: g.isDark ? 0.38 : 0.08),
+            blurRadius: isCrop ? 18 : 20,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: radius,
+        child: AnimatedSize(
+          duration: sizeDuration,
+          reverseDuration: sizeDuration,
+          curve: const Cubic(0.2, 0.0, 0.0, 1.0),
+          alignment: Alignment.bottomCenter,
+          child: AnimatedPadding(
+            duration: sizeDuration,
+            curve: const Cubic(0.2, 0.0, 0.0, 1.0),
+            padding: padding,
+            child: AnimatedSwitcher(
+              duration: switchDuration,
+              reverseDuration: switchReverse,
+              switchInCurve: const Interval(
+                0.22,
+                1.0,
+                curve: Curves.easeOutCubic,
+              ),
+              switchOutCurve: const Interval(
+                0.55,
+                1.0,
+                curve: Curves.easeInQuad,
+              ),
+              layoutBuilder: (currentChild, previousChildren) {
+                return Stack(
+                  alignment: Alignment.bottomCenter,
+                  clipBehavior: Clip.none,
+                  children: [
+                    for (final prev in previousChildren)
+                      IgnorePointer(
+                        child: Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          child: prev,
+                        ),
+                      ),
+                    ?currentChild,
+                  ],
+                );
+              },
+              transitionBuilder: (child, animation) {
+                if (reduceMotion) return child;
+                final isIncoming = child.key == panelKey;
+                if (!isIncoming) {
+                  return FadeTransition(opacity: animation, child: child);
+                }
+                return FadeTransition(
+                  opacity: animation,
+                  child: SlideTransition(
+                    position: Tween<Offset>(
+                      begin: const Offset(0, 0.035),
+                      end: Offset.zero,
+                    ).animate(animation),
+                    child: child,
+                  ),
+                );
+              },
+              child: KeyedSubtree(
+                key: panelKey,
+                child: innerContent,
+              ),
+            ),
           ),
         ),
       ),

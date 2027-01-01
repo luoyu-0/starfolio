@@ -59,8 +59,12 @@ class CategoryPhotosPage extends ConsumerStatefulWidget {
   ConsumerState<CategoryPhotosPage> createState() => _CategoryPhotosPageState();
 }
 
-class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
+class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
+    with SingleTickerProviderStateMixin {
   final ScrollController _scrollController = ScrollController();
+  late final AnimationController _relayoutController;
+  late final CurvedAnimation _relayoutCurve;
+  Map<String, Offset> _relayoutDeltas = const {};
   List<PhotoWithClassification>? _photos;
   String? _error;
   bool _loading = true;
@@ -141,6 +145,21 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
   @override
   void initState() {
     super.initState();
+    _relayoutController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 280),
+    );
+    _relayoutCurve = CurvedAnimation(
+      parent: _relayoutController,
+      curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+    );
+    _relayoutController.addStatusListener((status) {
+      if (status == AnimationStatus.completed && _relayoutDeltas.isNotEmpty) {
+        if (mounted) {
+          setState(() => _relayoutDeltas = const {});
+        }
+      }
+    });
     _scrollController.addListener(_onScroll);
     _loadPhotos();
   }
@@ -149,6 +168,8 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
   void dispose() {
     _scrollerHideTimer?.cancel();
     _scrollerNotifier.dispose();
+    _relayoutCurve.dispose();
+    _relayoutController.dispose();
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     super.dispose();
@@ -318,7 +339,101 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
     }
   }
 
-  /// 对目标照片执行原位缩小淡出退场，并在退场后直接从本地列表移除（零整页闪白）。
+  /// 在更新列表的同一帧同步预计算留存瓦片的二维位移差（FLIP First-Invert），
+  /// 确保新布局首帧即停留在原坐标、零 1 帧瞬移闪跳，随后由 GPU `Transform.translate` 平滑滑入新坑位。
+  Map<String, Offset> _computeSameFrameRelayoutDeltas({
+    required List<PhotoWithClassification> beforeDisplay,
+    required List<PhotoWithClassification> afterDisplay,
+    required Set<String> removeSet,
+    required int crossAxisCount,
+  }) {
+    final visiblePos = <String, Offset>{};
+    double tileHeight = 0.0;
+    for (final entry in _tileKeys.entries) {
+      if (removeSet.contains(entry.key)) continue;
+      final ctx = entry.value.currentContext;
+      if (ctx == null) continue;
+      final box = ctx.findRenderObject();
+      if (box is RenderBox && box.hasSize && box.attached) {
+        visiblePos[entry.key] = box.localToGlobal(Offset.zero);
+        if (tileHeight <= 0) tileHeight = box.size.height;
+      }
+    }
+    if (visiblePos.isEmpty || tileHeight <= 0) return const {};
+
+    final beforeGroups = _useMonthGrouping
+        ? _groupByMonth(beforeDisplay)
+        : [_MonthGroup(label: '__all__', photos: beforeDisplay)];
+    final afterGroups = _useMonthGrouping
+        ? _groupByMonth(afterDisplay)
+        : [_MonthGroup(label: '__all__', photos: afterDisplay)];
+
+    final beforeSlotPos = <String, Map<int, Offset>>{};
+    final beforeRowCount = <String, int>{};
+    for (final g in beforeGroups) {
+      beforeRowCount[g.label] =
+          ((g.photos.length + crossAxisCount - 1) ~/ crossAxisCount);
+      final slots = <int, Offset>{};
+      for (var i = 0; i < g.photos.length; i++) {
+        final pid = g.photos[i].photoId;
+        final pos = visiblePos[pid];
+        if (pos != null) {
+          slots[i] = pos;
+        } else {
+          // 已被删格子的坐标也采集出来作为前移项的目标槽位。
+          final ctx = _tileKeys[pid]?.currentContext;
+          final box = ctx?.findRenderObject();
+          if (box is RenderBox && box.hasSize && box.attached) {
+            slots[i] = box.localToGlobal(Offset.zero);
+          }
+        }
+      }
+      beforeSlotPos[g.label] = slots;
+    }
+
+    final afterRowCount = <String, int>{
+      for (final g in afterGroups)
+        g.label: ((g.photos.length + crossAxisCount - 1) ~/ crossAxisCount),
+    };
+    final rowPitch = tileHeight + 4.0;
+    const groupHeaderApproxHeight = 40.0;
+
+    // 累计前序分组行数变化或整组消失带来的垂直上移量。
+    final groupShiftY = <String, double>{};
+    var accumulatedShiftY = 0.0;
+    for (final g in beforeGroups) {
+      groupShiftY[g.label] = accumulatedShiftY;
+      final oldRows = beforeRowCount[g.label] ?? 0;
+      final newRows = afterRowCount[g.label] ?? 0;
+      if (newRows == 0 && oldRows > 0) {
+        accumulatedShiftY += oldRows * rowPitch +
+            (_useMonthGrouping ? groupHeaderApproxHeight : 0.0);
+      } else if (newRows < oldRows) {
+        accumulatedShiftY += (oldRows - newRows) * rowPitch;
+      }
+    }
+
+    final deltas = <String, Offset>{};
+    for (final g in afterGroups) {
+      final slots = beforeSlotPos[g.label];
+      if (slots == null || slots.isEmpty) continue;
+      final shiftY = groupShiftY[g.label] ?? 0.0;
+      for (var newIdx = 0; newIdx < g.photos.length; newIdx++) {
+        final pid = g.photos[newIdx].photoId;
+        final oldPos = visiblePos[pid];
+        final targetBase = slots[newIdx];
+        if (oldPos == null || targetBase == null) continue;
+        final expectedNewPos = Offset(targetBase.dx, targetBase.dy - shiftY);
+        final delta = oldPos - expectedNewPos;
+        if (delta.distance > 0.5) {
+          deltas[pid] = delta;
+        }
+      }
+    }
+    return deltas;
+  }
+
+  /// 对目标照片执行原位缩小淡出退场，并在移除同帧通过 FLIP 坐标插值让留存瓦片平滑滑行补位（零 1 帧瞬移闪跳）。
   Future<void> _animateRemoveFromLocalList(
     Iterable<String> photoIds, {
     required Future<void> Function() commitDb,
@@ -327,6 +442,13 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
     if (removeSet.isEmpty) return;
     final reduceMotion =
         mounted && MediaQuery.disableAnimationsOf(context);
+
+    // 若上一轮补位动画仍在运行，先定格清理再采集干净坐标。
+    if (_relayoutController.isAnimating || _relayoutDeltas.isNotEmpty) {
+      _relayoutController.stop();
+      _relayoutDeltas = const {};
+    }
+
     setState(() {
       _removingIds.addAll(removeSet);
       _selectedIds.removeAll(removeSet);
@@ -336,19 +458,46 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
     });
     final animDelay = reduceMotion
         ? Future<void>.value()
-        : Future<void>.delayed(const Duration(milliseconds: 190));
+        : Future<void>.delayed(const Duration(milliseconds: 165));
     try {
       await Future.wait<void>([commitDb(), animDelay]);
       if (!mounted) return;
+
+      final nextPhotos = (_photos ?? const [])
+          .where((p) => !removeSet.contains(p.photoId))
+          .toList(growable: false);
+      final screenW = MediaQuery.sizeOf(context).width;
+      final crossAxisCount = screenW >= 900
+          ? 8
+          : screenW >= 600
+              ? 6
+              : 4;
+
+      final afterDisplay = _currentDisplayList
+          .where((p) => !removeSet.contains(p.photoId))
+          .toList(growable: false);
+
+      final initialDeltas = reduceMotion
+          ? const <String, Offset>{}
+          : _computeSameFrameRelayoutDeltas(
+              beforeDisplay: _currentDisplayList,
+              afterDisplay: afterDisplay,
+              removeSet: removeSet,
+              crossAxisCount: crossAxisCount,
+            );
+
       setState(() {
-        _photos = (_photos ?? const [])
-            .where((p) => !removeSet.contains(p.photoId))
-            .toList(growable: false);
+        _photos = nextPhotos;
         _removingIds.removeAll(removeSet);
         for (final id in removeSet) {
           _tileKeys.remove(id);
         }
+        _relayoutDeltas = initialDeltas;
       });
+
+      if (initialDeltas.isNotEmpty) {
+        _relayoutController.forward(from: 0.0);
+      }
     } catch (e) {
       if (mounted) {
         setState(() => _removingIds.removeAll(removeSet));
@@ -1780,8 +1929,9 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
         final selected = _selectedIds.contains(item.photoId);
         final removing = _removingIds.contains(item.photoId);
         final tileKey = _tileKeys.putIfAbsent(item.photoId, GlobalKey.new);
-        return _PhotoGridTile(
-          key: tileKey,
+        final relayoutDelta = _relayoutDeltas[item.photoId];
+        final tile = _PhotoGridTile(
+          key: ValueKey('tile_${item.photoId}'),
           photo: item,
           selected: selected,
           removing: removing,
@@ -1802,6 +1952,23 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
               }
             });
           },
+        );
+        return KeyedSubtree(
+          key: tileKey,
+          child: relayoutDelta == null
+              ? tile
+              : AnimatedBuilder(
+                  animation: _relayoutCurve,
+                  child: RepaintBoundary(child: tile),
+                  builder: (_, child) {
+                    final offset = Offset.lerp(
+                      relayoutDelta,
+                      Offset.zero,
+                      _relayoutCurve.value,
+                    )!;
+                    return Transform.translate(offset: offset, child: child);
+                  },
+                ),
         );
       },
     );
