@@ -28,12 +28,13 @@
 - [x] 角色词典精简为外层单「添加」按钮，编辑弹窗 AI 提取选图上限提升至 3 张（多图交叉提炼不变特征），并新增可选「优先归属分类」绑定直通 System Prompt
 - [x] 重构置信度排他校准（反向排除思维链 + `has_rule_overlap` / `runner_up_confidence` 硬折扣封顶 `0.78`），解耦大类自报高分对跨类防漏网复判的截断，参考样图超 4 张自动合成多宫格拼图（覆盖全部 9 张样图）
 - [x] 重绘极简「星匣」矢量超采样应用图标（晴空靛蓝渐变底 + 双层叠卡 + 柔和四芒星 + 克制微星）并替换全套 5 密度 PNG 与 Adaptive Icon 资源
+- [x] 角色词典「优先归属分类」替换为统一圆角边框 + 底部弹窗选择器（含分类色标圆点），顶部提取按钮文案精简为单行 `≤3 张`；图片详情 OCR 文本新增默认展开的折叠/展开切换（`AnimatedSize` + 字数提示）
 
 ## 最新验证基线
 
-- `flutter analyze --no-pub`：`No issues found!`（4.3s）
-- `flutter test --no-pub`：98/98 全部通过（含排他置信度校准、`scanUserDirsOnly` 迁移、3 图提取、4 视口 + 360dp 窄屏 + 软键盘回归）
-- APK 构建：`build/app/outputs/flutter-apk/app-debug.apk`（214.74 MB）成功（44.7s），已覆盖安装并冷启真机 `2710407a`（Xiaomi `24129PN74C`，PID `14606`）
+- `flutter analyze --no-pub`：`No issues found!`（4.1s）
+- `flutter test --no-pub`：98/98 全部通过（含优先归属分类弹窗选择与 OCR 默认展开/收起/展开回归）
+- APK 构建：`build/app/outputs/flutter-apk/app-debug.apk`（214.74 MB）成功（32.8s），已覆盖安装并冷启真机 `2710407a`（Xiaomi `24129PN74C`，PID `20568`）
 
 ## 下一步建议
 

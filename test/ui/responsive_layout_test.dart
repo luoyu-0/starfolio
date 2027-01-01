@@ -790,6 +790,17 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final db = AppDatabase(NativeDatabase.memory());
     addTearDown(db.close);
+    await db.upsertCategory(
+      CategoryRuleModel(
+        id: 'ai_avatar',
+        name: 'AI形象',
+        description: '专属 AI 角色',
+        priority: 1,
+        colorValue: AppDefaults.categoryPalette.first,
+        sortOrder: 1,
+        updatedAt: DateTime(2027, 1, 1),
+      ),
+    );
 
     await tester.pumpWidget(
       ProviderScope(
@@ -813,6 +824,18 @@ void main() {
     // 列表弹窗仅保留一个「添加」按钮，不在外层重复展示「选图 AI 提取」按钮。
     expect(find.widgetWithText(FilledButton, '添加'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, '选图 AI 提取'), findsNothing);
+
+    // 验证添加弹窗内「优先归属分类」使用统一圆角底部弹窗选择器而非原生 Dropdown。
+    await tester.tap(find.widgetWithText(FilledButton, '添加'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DropdownButtonFormField<String>), findsNothing);
+    expect(find.text('优先归属分类（选填）'), findsOneWidget);
+    await tester.tap(find.text('优先归属分类（选填）'));
+    await tester.pumpAndSettle();
+    expect(find.text('选择优先归属分类'), findsOneWidget);
+    await tester.tap(find.text('AI形象'));
+    await tester.pumpAndSettle();
+    expect(find.text('AI形象'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -1115,6 +1138,7 @@ void main() {
         id: 'p_excluded_fallback',
         mediaStoreId: 'ms_excluded_fallback',
         displayName: 'hidden.jpg',
+        ocrText: const Value('第一行识别文字\n第二行识别文字\n第三行识别文字'),
         status: const Value(PhotoStatus.excluded),
         dateModified: nowMs,
         updatedAt: nowMs,
@@ -1167,6 +1191,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('隐私/排除原因'), findsOneWidget);
     expect(find.text('命中系统路径或排除相册规则'), findsOneWidget);
+
+    // 验证 OCR 文本默认展开，可一键收起与再次展开。
+    expect(find.text('收起'), findsOneWidget);
+    expect(find.textContaining('已收起 · 共'), findsNothing);
+    await tester.tap(find.text('图片文字（离线识别）'));
+    await tester.pumpAndSettle();
+    expect(find.text('展开'), findsOneWidget);
+    expect(find.textContaining('已收起 · 共'), findsOneWidget);
+    await tester.tap(find.text('图片文字（离线识别）'));
+    await tester.pumpAndSettle();
+    expect(find.text('收起'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

@@ -4,6 +4,7 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../app/providers.dart';
+import '../../core/theme/app_theme.dart';
 import '../../data/models/domain_models.dart';
 import '../pipeline/classification_pipeline.dart';
 import '../rules/gallery_picker_dialog.dart';
@@ -354,6 +355,83 @@ class _CharacterProfileEditorDialogState
     }
   }
 
+  Future<void> _pickPreferredCategory(
+    List<CategoryRuleModel> customCategories,
+    String currentId,
+  ) async {
+    final chosen = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) {
+        final maxHeight = MediaQuery.sizeOf(ctx).height * 0.65;
+        final scheme = Theme.of(ctx).colorScheme;
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: maxHeight),
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              children: [
+                Text(
+                  '选择优先归属分类',
+                  style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+                const SizedBox(height: 8),
+                ListTile(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  leading: Icon(
+                    Icons.block_rounded,
+                    size: 18,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  title: const Text(
+                    '不指定（仅辅助命名）',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  trailing: currentId.isEmpty
+                      ? Icon(Icons.check_rounded, color: scheme.primary)
+                      : null,
+                  onTap: () => Navigator.of(ctx).pop(''),
+                ),
+                for (final cat in customCategories)
+                  ListTile(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    leading: Container(
+                      width: 14,
+                      height: 14,
+                      decoration: BoxDecoration(
+                        color: Color(cat.colorValue),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    title: Text(
+                      cat.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    trailing: currentId == cat.id
+                        ? Icon(Icons.check_rounded, color: scheme.primary)
+                        : null,
+                    onTap: () => Navigator.of(ctx).pop(cat.id),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (chosen == null || !mounted) return;
+    setState(() => _preferredCategoryId = chosen);
+  }
+
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _saving = true);
@@ -387,6 +465,10 @@ class _CharacterProfileEditorDialogState
     final availableIds = {for (final c in customCategories) c.id};
     final effectiveCategoryId =
         availableIds.contains(_preferredCategoryId) ? _preferredCategoryId : '';
+    final selectedCategory = effectiveCategoryId.isEmpty
+        ? null
+        : customCategories.firstWhere((c) => c.id == effectiveCategoryId);
+    final g = StarfolioGlassTheme.of(context);
 
     return AlertDialog(
       title: Text(isEdit ? '编辑角色词典' : '记入角色词典'),
@@ -409,7 +491,7 @@ class _CharacterProfileEditorDialogState
                         )
                       : const Icon(Icons.auto_awesome_outlined, size: 17),
                   label: Text(
-                    _extracting ? '正在提取核心外貌与作品…' : '从相册选图 AI 提取（最多 3 张）',
+                    _extracting ? '正在提取核心外貌与作品…' : '从相册选图 AI 提取（≤3 张）',
                   ),
                 ),
                 if (_extractError != null) ...[
@@ -441,31 +523,83 @@ class _CharacterProfileEditorDialogState
                 ),
                 const SizedBox(height: 10),
                 if (customCategories.isNotEmpty) ...[
-                  DropdownButtonFormField<String>(
-                    initialValue: effectiveCategoryId,
-                    isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: '优先归属分类（选填）',
-                      helperText: '命中该角色特征时优先归入指定相簿（如 AI形象）',
-                      isDense: true,
-                    ),
-                    items: [
-                      const DropdownMenuItem<String>(
-                        value: '',
-                        child: Text('不指定（仅辅助命名）'),
+                  Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () => _pickPreferredCategory(
+                        customCategories,
+                        effectiveCategoryId,
                       ),
-                      for (final cat in customCategories)
-                        DropdownMenuItem<String>(
-                          value: cat.id,
-                          child: Text(
-                            cat.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 11,
                         ),
-                    ],
-                    onChanged: (v) =>
-                        setState(() => _preferredCategoryId = v ?? ''),
+                        decoration: BoxDecoration(
+                          color: g.isDark
+                              ? const Color(0x14FFFFFF)
+                              : const Color(0xB8FFFFFF),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: scheme.outline),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '优先归属分类（选填）',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .labelSmall
+                                  ?.copyWith(color: scheme.onSurfaceVariant),
+                            ),
+                            const SizedBox(height: 4),
+                            Row(
+                              children: [
+                                if (selectedCategory != null) ...[
+                                  Container(
+                                    width: 10,
+                                    height: 10,
+                                    decoration: BoxDecoration(
+                                      color: Color(selectedCategory.colorValue),
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                ],
+                                Expanded(
+                                  child: Text(
+                                    selectedCategory?.name ?? '不指定（仅辅助命名）',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodyMedium
+                                        ?.copyWith(fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                                Icon(
+                                  Icons.keyboard_arrow_down_rounded,
+                                  size: 20,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: Text(
+                      '命中该角色特征时优先归入指定相簿（如 AI形象）',
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                    ),
                   ),
                   const SizedBox(height: 10),
                 ],

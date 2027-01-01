@@ -2235,43 +2235,126 @@ class _PhotoMetaSheet extends StatelessWidget {
             ],
             if (!isVideo) ...[
               const Divider(height: 24),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '图片文字（离线识别）',
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                    ),
-                  ),
-                  if (photo.ocrText.isNotEmpty)
-                    IconButton(
-                      tooltip: '复制文字',
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () {
-                        Clipboard.setData(ClipboardData(text: photo.ocrText));
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('已复制文字')),
-                        );
-                      },
-                      icon: const Icon(Icons.copy_rounded, size: 18),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              SelectableText(
-                photo.ocrText.isEmpty ? '（未识别到明显文字）' : photo.ocrText,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: photo.ocrText.isEmpty
-                          ? Theme.of(context).colorScheme.onSurfaceVariant
-                          : null,
-                    ),
-              ),
+              _CollapsibleOcrSection(ocrText: photo.ocrText),
             ],
           ],
         ),
       ),
+    );
+  }
+}
+
+/// 图片离线识别 OCR 文本区：有文字时默认展开并支持一键收起/展开。
+class _CollapsibleOcrSection extends StatefulWidget {
+  const _CollapsibleOcrSection({required this.ocrText});
+
+  final String ocrText;
+
+  @override
+  State<_CollapsibleOcrSection> createState() => _CollapsibleOcrSectionState();
+}
+
+class _CollapsibleOcrSectionState extends State<_CollapsibleOcrSection> {
+  bool _expanded = true;
+
+  @override
+  Widget build(BuildContext context) {
+    final hasText = widget.ocrText.isNotEmpty;
+    final scheme = Theme.of(context).colorScheme;
+    final runeCount = widget.ocrText.runes.length;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: hasText
+                    ? () => setState(() => _expanded = !_expanded)
+                    : null,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    children: [
+                      Text(
+                        '图片文字（离线识别）',
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                      ),
+                      if (hasText) ...[
+                        const SizedBox(width: 6),
+                        Text(
+                          _expanded ? '收起' : '展开',
+                          style:
+                              Theme.of(context).textTheme.labelSmall?.copyWith(
+                                    color: scheme.primary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                        ),
+                        Icon(
+                          _expanded
+                              ? Icons.expand_less_rounded
+                              : Icons.expand_more_rounded,
+                          size: 18,
+                          color: scheme.primary,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            if (hasText)
+              IconButton(
+                tooltip: '复制文字',
+                visualDensity: VisualDensity.compact,
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: widget.ocrText));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('已复制文字')),
+                  );
+                },
+                icon: const Icon(Icons.copy_rounded, size: 18),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        if (!hasText)
+          SelectableText(
+            '（未识别到明显文字）',
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+          )
+        else
+          AnimatedSize(
+            duration: const Duration(milliseconds: 180),
+            alignment: Alignment.topCenter,
+            child: _expanded
+                ? SelectableText(
+                    widget.ocrText,
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  )
+                : InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => setState(() => _expanded = true),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Text(
+                        '已收起 · 共 $runeCount 字，点击展开',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                      ),
+                    ),
+                  ),
+          ),
+      ],
     );
   }
 }
