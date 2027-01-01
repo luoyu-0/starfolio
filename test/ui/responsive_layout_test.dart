@@ -15,6 +15,7 @@ import 'package:starfolio/core/utils/perceptual_hash.dart';
 import 'package:starfolio/data/database/app_database.dart';
 import 'package:starfolio/data/models/domain_models.dart';
 import 'package:starfolio/data/services/external_picker_service.dart';
+import 'package:starfolio/data/services/media_scan_service.dart';
 import 'package:starfolio/features/albums/category_photos_page.dart';
 import 'package:starfolio/features/albums/duplicates_page.dart';
 import 'package:starfolio/features/albums/photo_detail_page.dart';
@@ -338,7 +339,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('AI 分类'), findsOneWidget);
 
-    // 单张照片详情页：底部 5 键为 分享、收藏、编辑、改分类、删除；顶栏保留详情与重命名
+    // 单张照片详情页：底部 5 键严格按序为 分享、编辑、收藏、删除、更多；顶栏移除重复的详情与重命名
     await tester.pumpWidget(
       ProviderScope(
         overrides: [appDatabaseProvider.overrideWithValue(db)],
@@ -350,22 +351,44 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('分享'), findsOneWidget);
-    expect(find.text('收藏'), findsOneWidget);
     expect(find.text('编辑'), findsOneWidget);
-    expect(find.text('改分类'), findsOneWidget);
+    expect(find.text('收藏'), findsOneWidget);
     expect(find.text('删除'), findsOneWidget);
-    // 顶部右上角不保留重复的快速添加角色按钮，保留详情按钮
+    expect(find.text('更多'), findsOneWidget);
+    final shareX = tester.getCenter(find.text('分享')).dx;
+    final editX = tester.getCenter(find.text('编辑')).dx;
+    final favX = tester.getCenter(find.text('收藏')).dx;
+    final delX = tester.getCenter(find.text('删除')).dx;
+    final moreX = tester.getCenter(find.text('更多')).dx;
+    expect(shareX, lessThan(editX));
+    expect(editX, lessThan(favX));
+    expect(favX, lessThan(delX));
+    expect(delX, lessThan(moreX));
+    // 顶部右上角已移除重命名、详情与快速添加角色按钮
     expect(find.byIcon(Icons.person_add_alt_1_outlined), findsNothing);
-    expect(find.byIcon(Icons.info_outline_rounded), findsOneWidget);
+    expect(find.byTooltip('重命名'), findsNothing);
+    expect(find.byTooltip('详情'), findsNothing);
 
-    // 打开详情抽屉验证 AI 信息、重分类与物理整理入口
-    await tester.tap(find.byTooltip('详情'));
+    // 点击「更多」弹出右下角悬浮菜单并核对收口项
+    await tester.tap(find.text('更多'));
+    await tester.pumpAndSettle();
+    expect(find.text('详情'), findsOneWidget);
+    expect(find.text('改分类'), findsOneWidget);
+    expect(find.text('重新 AI 分类'), findsOneWidget);
+    expect(find.text('记入角色词典'), findsOneWidget);
+    expect(find.text('重命名'), findsOneWidget);
+    expect(find.text('物理移动到'), findsOneWidget);
+
+    // 从「更多」进入详情抽屉，确认只展示信息而不重复堆叠 5 个操作按钮
+    await tester.tap(find.text('详情'));
     await tester.pumpAndSettle();
     expect(find.text('照片详情与 AI 信息'), findsOneWidget);
-    expect(find.text('重新 AI 分类'), findsOneWidget);
-    expect(find.text('物理整理'), findsOneWidget);
     expect(find.text('所在文件夹'), findsOneWidget);
-    expect(find.text('记入角色词典'), findsOneWidget);
+    expect(find.text('重新 AI 分类'), findsNothing);
+    expect(find.text('记入角色词典'), findsNothing);
+    expect(find.text('重命名'), findsNothing);
+    expect(find.text('定位文件位置'), findsNothing);
+    expect(find.text('物理整理'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -1207,7 +1230,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('详情'));
+    await tester.tap(find.text('更多'));
+    await tester.pumpAndSettle();
+    expect(find.text('定位文件所在位置'), findsOneWidget);
+    await tester.tap(find.text('详情'));
     await tester.pumpAndSettle();
     expect(find.text('隐私/排除原因'), findsOneWidget);
     expect(find.text('非标准照片目录（GameData/textures）'), findsOneWidget);
@@ -1233,7 +1259,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('详情'));
+    await tester.tap(find.text('更多'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('详情'));
     await tester.pumpAndSettle();
     expect(find.text('隐私/排除原因'), findsOneWidget);
     expect(find.text('命中系统路径或排除相册规则'), findsOneWidget);
@@ -1355,6 +1383,93 @@ void main() {
     expect(find.byTooltip('静音'), findsOneWidget);
     expect(find.byTooltip('使用外部播放器打开'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'PhotoDetailPage more menu and folder picker stay clean across 4 viewports',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    const fileOpsChannel = MethodChannel('com.starfolio.album/file_ops');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      fileOpsChannel,
+      (call) async {
+        if (call.method == 'hasAllFilesAccess') return true;
+        return null;
+      },
+    );
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        fileOpsChannel,
+        null,
+      );
+    });
+
+    final now = DateTime(2027, 1, 1).millisecondsSinceEpoch;
+    await db.upsertScannedPhotoAsUncategorized(
+      photoId: 'p_more_vp',
+      photoCompanion: PhotosCompanion.insert(
+        id: 'p_more_vp',
+        mediaStoreId: 'ms_more_vp',
+        displayName: 'demo.png',
+        relativePath: const Value('Pictures/Bilibili'),
+        dateModified: now,
+        updatedAt: now,
+      ),
+    );
+
+    const viewports = [
+      (name: 'phone_portrait', size: Size(1080, 2340), dpr: 3.0),
+      (name: 'tablet_portrait', size: Size(1600, 2560), dpr: 2.0),
+      (name: 'tablet_landscape_16_10', size: Size(2560, 1600), dpr: 2.0),
+      (name: 'tablet_landscape_4_3', size: Size(2048, 1536), dpr: 2.0),
+    ];
+
+    for (final vp in viewports) {
+      tester.view.devicePixelRatio = vp.dpr;
+      tester.view.physicalSize = vp.size;
+      await tester.pumpWidget(
+        ProviderScope(
+          key: ValueKey('scope_${vp.name}'),
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            mediaScanServiceProvider.overrideWithValue(
+              _StubMediaScanService(db),
+            ),
+          ],
+          child: MaterialApp(
+            key: ValueKey('app_${vp.name}'),
+            theme: vp.name.contains('4_3') ? AppTheme.dark() : AppTheme.light(),
+            home: const PhotoDetailPage(photoId: 'p_more_vp'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('更多'));
+      await tester.pumpAndSettle();
+      expect(find.text('物理移动到'), findsOneWidget, reason: vp.name);
+      expect(find.text('定位文件所在位置'), findsOneWidget, reason: vp.name);
+      expect(tester.takeException(), isNull, reason: vp.name);
+
+      if (vp.name == 'phone_portrait') {
+        await tester.tap(find.text('物理移动到'));
+        await tester.pumpAndSettle();
+        expect(find.text('物理移动到文件夹'), findsOneWidget);
+        expect(find.text('新建文件夹'), findsOneWidget);
+        expect(find.text('当前所在'), findsOneWidget);
+        expect(find.text('Wallpaper'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        Navigator.of(tester.element(find.text('物理移动到文件夹'))).pop();
+        await tester.pumpAndSettle();
+      } else {
+        Navigator.of(tester.element(find.text('物理移动到'))).pop();
+        await tester.pumpAndSettle();
+      }
+    }
+    tester.view.resetPhysicalSize();
+    tester.view.resetDevicePixelRatio();
   });
 
   testWidgets(
@@ -2049,4 +2164,26 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+}
+
+class _StubMediaScanService extends MediaScanService {
+  _StubMediaScanService(super.db);
+
+  @override
+  Future<List<AlbumFolderInfo>> fetchAlbums() async {
+    return const [
+      AlbumFolderInfo(
+        id: 'alb_bili',
+        name: 'Bilibili',
+        assetCount: 12,
+        relativePath: 'Pictures/Bilibili',
+      ),
+      AlbumFolderInfo(
+        id: 'alb_wp',
+        name: 'Wallpaper',
+        assetCount: 5,
+        relativePath: 'Pictures/Wallpaper',
+      ),
+    ];
+  }
 }

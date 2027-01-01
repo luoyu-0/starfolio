@@ -2,6 +2,17 @@
 
 > 按日期倒序记录每轮迭代的核心变更、验证结果与 Commit 索引。
 
+## 2027-01-01（第十九轮）— 详情页「更多」悬浮菜单、精简抽屉与「物理移动到」选文件夹
+
+- **详情页操作收口（ADR-022）**：
+  - 移除 `PhotoDetailPage` 顶栏右上角重复的「重命名」「详情」按钮；照片底栏 5 键按序调整为 **分享、编辑、收藏、删除、更多**（视频同步收口「更多」），`_ViewerActionButton` 新增选中态柔和胶囊高亮。
+  - 新增右下角锚定悬浮磨砂「更多」菜单（`showGeneralDialog` + `FadeTransition`/`ScaleTransition(bottomRight)`），照片菜单分组收口 `详情 / 改分类 / 重新 AI 分类 / 记入角色词典` 与 `重命名 / 物理移动到 / 定位文件所在位置`，视频菜单收口 `详情 / 重命名 / 移至视频目录 / 定位文件所在位置`。
+  - 精简 `_PhotoMetaSheet`：移除照片抽屉内的 5 个操作按钮（视频抽屉仅保留「播放视频」），保留完整元数据、可点击「所在文件夹」、归类说明、标签、OCR 折叠区与上滑打开手势。
+- **单图「物理移动到」指定文件夹**：
+  - `PhysicalOrganizerService` 新增静态 `sanitizeTargetRelativeFolder` 与 `movePhotoToFolder`（校验权限、拦截应用缓存目录、同目录跳过并写 `move_ledger` 支持一键撤销）。
+  - `PhotoDetailPage` 新增 `_MoveTargetFolderSheet`（合并系统相册与分类目标目录、标记「当前所在」并禁用）与 `_NewFolderDialog`（支持自定义相对路径，仅填名称默认建在 `Pictures/` 下）。
+- **测试**：新增 `test/core/physical_move_to_folder_test.dart`，更新并新增 `PhotoDetailPage` 4 视口「更多」菜单与文件夹选择器测试（`flutter analyze --no-pub` 0 issues，`flutter test --no-pub` 133/133 通过）。
+
 ## 2027-01-01（第十八轮）— 编辑器恒定画布与双指缩放重构、首页 3×2 对称布局及状态横幅精修
 
 - **图片编辑器重构（ADR-021）**：
