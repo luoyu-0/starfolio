@@ -26,18 +26,20 @@
 - **第 19 轮：照片详情页底栏收口（「更多」悬浮磨砂菜单）、精简详情抽屉与「物理移动到」选文件夹**：已完成。
 - **第 20 轮：编辑器液态玻璃选项菜单、文件定位真实应用图标与默认切换、非表单页防键盘顶起**：已完成。
 - **第 21 轮：多选点图放大与角标热区分离、视频播放旋转校正、深色底栏对比度与精简播放条**：已完成。
-- **第 22 轮：顶部搜索框点击热区扩大与用量页精简（移除两项柱状对比卡片）**：**已完成代码、测试、真机安装与提交**。
+- **第 22 轮：顶部搜索框点击热区扩大与用量页精简（移除两项柱状对比卡片）**：已完成。
+- **第 23 轮：多选删除零闪白、带撤销 SnackBar 1.5s 准时关闭与全应用灵动微动效升级**：**已完成代码、测试、真机安装与提交**。
 
 ## 本轮完成清单
 
-- [x] `AlbumsPage` 顶部搜索胶囊热区扩大：外层包裹 `GestureDetector(behavior: HitTestBehavior.opaque)` 主动聚焦 `_searchFocus` 并外扩上下各 4dp 透明热区，内部 `TextField` 移除 `isDense: true` / `contentPadding: EdgeInsets.zero` 改为 `vertical: 12`，彻底消除搜索胶囊上下边界与左侧图标区域的点击死区
-- [x] 精简 `UsageStatsPage` 用量统计页：移除「预设模型千张成本对比」与「各模型实际消耗对比」两张卡片，同步彻底清扫不再使用的 `PricingComparisonBarItem`、`UsageChartBuilder.buildPricingComparisonBars` 及柱状图相关私有绘制/明细组件
+- [x] 根治多选删除整页闪白：`CategoryPhotosPage` 新增 `_removingIds` 与 `_animateRemoveFromLocalList`，并发执行数据库写入与 190ms 原位缩小淡出退场，再直接剔除本地列表让其余照片自然补齐（零全屏 loading 重置）；`_loadPhotos(silent: true)` 避免撤销刷新闪屏
+- [x] 根治带「撤销」`SnackBar` 常驻：针对 Android 开启无障碍服务时原生带 `SnackBarAction` 提示会常驻的机制，`app_toast.dart` 内置生命周期绑定的 `_AutoDismissSnackContent` 定时器，1.5s 到点安全调用 `controller.close()` 准时关闭
+- [x] 全应用统一灵动微动效（独立提交 `d5c73a6`）：新增 `lib/shared/widgets/motion_widgets.dart`（`AnimatedFloatingOverlay` / `AnimatedExpandableSection` / `AnimatedExpandArrow`，全量响应系统降动效），接入 `ImageEditorPage`、`CategoryPhotosPage`、`PhotoDetailPage`、`AlbumsPage`、`SettingsPage`、`RuleEditorPage` 共 6 大核心页面（悬浮条/复位胶囊/多选栏/FAB/角标/识别中/播放控制/状态横幅/设置与规则折叠区）
 
 ## 最新验证基线
 
-- `flutter analyze`：`No issues found!`（3.9s）
-- `flutter test --no-pub`：136/136 全部通过（新增搜索框左侧图标与顶部 1px 边界点击聚焦测试，更新用量页 4 视口断言）
-- APK 构建：`build/app/outputs/flutter-apk/app-debug.apk` 成功（33.8s，增量构建）
+- `flutter analyze`：`No issues found!`（4.2s）
+- `flutter test --no-pub`：138/138 全部通过（新增 `accessibleNavigation: true` 下带按钮 SnackBar 1.5s 自动关闭与多选删除无整页 loading 闪白回归测试）
+- APK 构建：`build/app/outputs/flutter-apk/app-debug.apk` 成功（34.6s，增量构建）
 - 真机安装：`2710407a`（`24129PN74C`）覆盖安装成功并已冷启拉起 `com.starfolio.album`
 
 ## 下一步建议

@@ -2,6 +2,17 @@
 
 > 按日期倒序记录每轮迭代的核心变更、验证结果与 Commit 索引。
 
+## 2027-01-01（第二十三轮）— 多选删除零闪白、SnackBar 准时关闭与全应用灵动动效升级
+
+- **多选删除零闪白**：
+  - `CategoryPhotosPage` 移除删除后强制置空/全屏 loading 的旧刷新方式，新增 `_removingIds` 与 `_animateRemoveFromLocalList`：目标项原位执行 180ms 缩小淡出退场，并发写库后从本地列表直接移除，其余照片自然补齐位置；撤销恢复改为 `_loadPhotos(silent: true)` 静默刷新。
+- **带撤销 SnackBar 1.5s 准时关闭**：
+  - `app_toast.dart` 引入 `_AutoDismissSnackContent`，用绑定组件生命周期的定时器兜底调用 `controller.close()`，解决 Android 开启无障碍服务时带 `SnackBarAction` 提示永久常驻的问题。
+- **全应用统一灵动微动效（独立 Commit `d5c73a6`）**：
+  - 新增 `lib/shared/widgets/motion_widgets.dart`（`AnimatedFloatingOverlay`、`AnimatedExpandableSection`、`AnimatedExpandArrow`，自动响应 `MediaQuery.disableAnimationsOf` 且收起后卸载子树防空转 Blur）。
+  - 统一接入 `ImageEditorPage`（悬浮参数面板、100% 复位胶囊、工具内容与裁切/标记工具条切换）、`CategoryPhotosPage`（底部多选栏、FAB、角标与 AppBar 标题）、`PhotoDetailPage`（识别中胶囊与居中视频播放态切换）、`AlbumsPage`（状态横幅与清空搜索按钮）、`SettingsPage`（3 个折叠区、自定义模板与 2 个子项）、`RuleEditorPage`（进阶选项折叠区）。
+- **测试**：在 `responsive_layout_test.dart` 新增 `accessibleNavigation: true` 下带按钮 SnackBar 1.5s 自动关闭与多选删除无整页 loading 闪白回归测试（138/138 全部通过）。
+
 ## 2027-01-01（第二十二轮）— 扩大搜索框点击热区与精简用量统计页
 
 - **顶部搜索框点击热区扩大**：

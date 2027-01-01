@@ -29,6 +29,7 @@ import 'package:starfolio/features/settings/character_glossary_sheet.dart';
 import 'package:starfolio/features/settings/move_ledger_page.dart';
 import 'package:starfolio/features/settings/settings_page.dart';
 import 'package:starfolio/features/settings/usage_stats_page.dart';
+import 'package:starfolio/shared/widgets/app_toast.dart';
 import 'package:starfolio/shared/widgets/liquid_glass.dart';
 import 'package:starfolio/shared/widgets/photo_selection_badge.dart';
 
@@ -2340,6 +2341,139 @@ void main() {
     await tester.tapAt(Offset(rect.center.dx, rect.top + 1));
     await tester.pumpAndSettle();
     expect(find.text('支持组合搜索，如「上周 发票」「截图 猫」'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'showAppSnackBar auto-dismisses after 1.5s even with action and accessibleNavigation',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(accessibleNavigation: true),
+          child: Scaffold(
+            body: Builder(
+              builder: (context) => Center(
+                child: ElevatedButton(
+                  onPressed: () {
+                    showAppSnackBar(
+                      context,
+                      '已移入回收站（2 项）',
+                      action: SnackBarAction(
+                        label: '撤销',
+                        onPressed: () {},
+                      ),
+                    );
+                  },
+                  child: const Text('触发提示'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('触发提示'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('已移入回收站（2 项）'), findsOneWidget);
+    expect(find.text('撤销'), findsOneWidget);
+
+    // 超过 1.5s 并完成关闭动画后应自动消失，不再永久常驻
+    await tester.pump(const Duration(milliseconds: 1400));
+    await tester.pumpAndSettle();
+    expect(find.text('已移入回收站（2 项）'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'CategoryPhotosPage multi-delete animates removal without full-screen loading flash',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    await db.upsertCategory(
+      CategoryRuleModel(
+        id: 'del_cat',
+        name: '删除动画测试',
+        description: 'test',
+        priority: 1,
+        colorValue: 0xFF3B5BFF,
+        sortOrder: 1,
+        updatedAt: DateTime(2027, 1, 1),
+      ),
+    );
+    final now = DateTime(2027, 1, 1).millisecondsSinceEpoch;
+    for (final id in ['d1', 'd2', 'd3']) {
+      await db.upsertPhoto(
+        PhotosCompanion.insert(
+          id: id,
+          mediaStoreId: '910${id.substring(1)}',
+          displayName: '$id.jpg',
+          dateModified: now,
+          updatedAt: now,
+        ),
+      );
+      await db.saveClassificationResult(
+        photoId: id,
+        categoryId: 'del_cat',
+        confidence: 0.92,
+        suggestedName: '照片$id',
+        reason: 'ok',
+        tags: const [],
+        ruleSetHash: 'r1',
+        modelName: 'qwen3.8-flash',
+      );
+    }
+
+    tester.view.devicePixelRatio = 2.75;
+    tester.view.physicalSize = const Size(1080, 2340);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const CategoryPhotosPage(
+            categoryId: 'del_cat',
+            categoryName: '删除动画测试',
+            categoryColor: Color(0xFF3B5BFF),
+            isSystem: false,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('照片d1'), findsOneWidget);
+    expect(find.text('照片d2'), findsOneWidget);
+    expect(find.text('照片d3'), findsOneWidget);
+
+    await tester.longPress(find.text('照片d1'));
+    await tester.pumpAndSettle();
+    expect(find.text('已选 1 张'), findsOneWidget);
+
+    await tester.tap(find.text('删除'));
+    // 删除瞬间与退场动画期间均不得出现整页 loading 指示器闪白
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    await tester.pump(const Duration(milliseconds: 90));
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+
+    await tester.pump(const Duration(milliseconds: 220));
+    await tester.pumpAndSettle();
+    expect(find.text('照片d1'), findsNothing);
+    expect(find.text('照片d2'), findsOneWidget);
+    expect(find.text('照片d3'), findsOneWidget);
+
+    // 等待带撤销 SnackBar 准时关闭（1.5s），确认不常驻且无 pending Timer
+    await tester.pump(const Duration(milliseconds: 1600));
+    await tester.pumpAndSettle();
+    expect(find.text('已移入回收站（1 项）'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }
