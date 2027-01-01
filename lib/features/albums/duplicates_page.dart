@@ -252,6 +252,7 @@ class _DuplicatesPageState extends ConsumerState<DuplicatesPage> {
 
     return LiquidGlassBackground(
       child: Scaffold(
+        resizeToAvoidBottomInset: false,
         backgroundColor: Colors.transparent,
         appBar: AppBar(
           title: const Text('重复与相似'),
@@ -637,6 +638,7 @@ class _DuplicateComparePageState extends State<_DuplicateComparePage> {
     final isKeepHint = photo.photoId == widget.group.recommendedKeepPhotoId;
 
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       backgroundColor: Colors.black,
       body: Stack(
         fit: StackFit.expand,

@@ -1090,6 +1090,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage> {
       },
       child: LiquidGlassBackground(
         child: Scaffold(
+          resizeToAvoidBottomInset: false,
           backgroundColor: Colors.transparent,
           appBar: AppBar(
             leading: _selectionMode

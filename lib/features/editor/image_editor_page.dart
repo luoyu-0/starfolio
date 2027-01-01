@@ -570,6 +570,7 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
       child: AnnotatedRegion<SystemUiOverlayStyle>(
         value: g.isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
         child: Scaffold(
+          resizeToAvoidBottomInset: false,
           backgroundColor:
               g.isDark ? const Color(0xFF0A0D16) : const Color(0xFFF3F5F9),
           body: SafeArea(
@@ -691,60 +692,249 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
                     ),
             ),
             const SizedBox(width: 6),
-            PopupMenuButton<String>(
+            circleBtn(
+              icon: Icons.more_horiz_rounded,
               tooltip: '保存选项',
-              onSelected: (value) {
-                if (value == 'copy') {
-                  setState(() => _overwriteOriginal = false);
-                  showAppSnackBar(context, '已切换为：另存为新图（推荐）');
-                } else if (value == 'overwrite') {
-                  setState(() => _overwriteOriginal = true);
-                  showAppSnackBar(context, '已切换为：覆盖原图');
-                } else if (value == 'reset') {
-                  setState(() {
-                    _history.resetToInitial();
-                    _selectedItemId = null;
-                    _resetZoomState();
-                  });
-                  showAppSnackBar(context, '已重置全部编辑');
-                }
-              },
-              itemBuilder: (_) => [
-                CheckedPopupMenuItem<String>(
-                  value: 'copy',
-                  checked: !_overwriteOriginal,
-                  child: const Text('另存为新图（推荐）'),
-                ),
-                CheckedPopupMenuItem<String>(
-                  value: 'overwrite',
-                  checked: _overwriteOriginal,
-                  child: const Text('覆盖原图'),
-                ),
-                const PopupMenuDivider(),
-                const PopupMenuItem<String>(
-                  value: 'reset',
-                  child: Text('重置全部编辑'),
-                ),
-              ],
-              child: Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  color: circleBg,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: borderColor),
-                ),
-                child: Icon(
-                  Icons.more_vert_rounded,
-                  size: 20,
-                  color: scheme.onSurface,
-                ),
-              ),
+              onTap: () => _showEditorOptionsMenu(g),
             ),
           ],
         ),
       ),
     );
+  }
+
+  Future<void> _showEditorOptionsMenu(StarfolioGlassTheme g) async {
+    final mediaQuery = MediaQuery.of(context);
+    final topOffset = mediaQuery.viewPadding.top + _topBarHeight + 6.0;
+    final canReset = _history.current.isDirty || _history.canUndo;
+
+    final selected = await showGeneralDialog<String>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: '关闭保存选项',
+      barrierColor: Colors.black.withValues(alpha: 0.12),
+      transitionDuration: const Duration(milliseconds: 170),
+      pageBuilder: (dialogCtx, animation, secondaryAnimation) {
+        final isDark = Theme.of(dialogCtx).brightness == Brightness.dark;
+        final scheme = Theme.of(dialogCtx).colorScheme;
+        final bgColor = isDark
+            ? const Color(0xDF1C212E)
+            : const Color(0xF0FFFFFF);
+        final borderColor = isDark
+            ? Colors.white.withValues(alpha: 0.16)
+            : Colors.white.withValues(alpha: 0.90);
+        final dividerColor = scheme.outlineVariant.withValues(
+          alpha: isDark ? 0.34 : 0.45,
+        );
+
+        Widget optionTile({
+          required String value,
+          required IconData icon,
+          required String title,
+          String? subtitle,
+          bool selectedItem = false,
+          bool destructive = false,
+          bool enabled = true,
+        }) {
+          final fg = !enabled
+              ? scheme.onSurface.withValues(alpha: 0.36)
+              : destructive
+                  ? scheme.error
+                  : selectedItem
+                      ? scheme.primary
+                      : scheme.onSurface;
+          return Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: enabled ? () => Navigator.of(dialogCtx).pop(value) : null,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: selectedItem
+                      ? scheme.primary.withValues(alpha: isDark ? 0.20 : 0.10)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  children: [
+                    Icon(icon, size: 19, color: fg),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: selectedItem
+                                  ? FontWeight.w700
+                                  : FontWeight.w600,
+                              color: fg,
+                            ),
+                          ),
+                          if (subtitle != null) ...[
+                            const SizedBox(height: 1),
+                            Text(
+                              subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: scheme.onSurfaceVariant.withValues(
+                                  alpha: enabled ? 0.85 : 0.45,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    if (selectedItem) ...[
+                      const SizedBox(width: 6),
+                      Icon(
+                        Icons.check_rounded,
+                        size: 17,
+                        color: scheme.primary,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
+
+        return Stack(
+          children: [
+            Positioned(
+              top: topOffset,
+              right: 12,
+              child: Material(
+                color: Colors.transparent,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minWidth: 214,
+                    maxWidth: 244,
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(20),
+                    child: BackdropFilter(
+                      filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                      child: Container(
+                        padding: const EdgeInsets.all(6),
+                        decoration: BoxDecoration(
+                          color: bgColor,
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: borderColor, width: 0.9),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(
+                                alpha: isDark ? 0.42 : 0.14,
+                              ),
+                              blurRadius: 22,
+                              offset: const Offset(0, 8),
+                            ),
+                          ],
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+                              child: Text(
+                                '保存方式',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                            optionTile(
+                              value: 'copy',
+                              icon: Icons.copy_all_rounded,
+                              title: '另存为新图',
+                              subtitle: '保留原图（推荐）',
+                              selectedItem: !_overwriteOriginal,
+                            ),
+                            const SizedBox(height: 2),
+                            optionTile(
+                              value: 'overwrite',
+                              icon: Icons.save_as_rounded,
+                              title: '覆盖原图',
+                              subtitle: '直接替换当前文件',
+                              selectedItem: _overwriteOriginal,
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 5,
+                              ),
+                              child: Divider(
+                                height: 1,
+                                thickness: 0.8,
+                                color: dividerColor,
+                              ),
+                            ),
+                            optionTile(
+                              value: 'reset',
+                              icon: Icons.restart_alt_rounded,
+                              title: '重置全部编辑',
+                              destructive: true,
+                              enabled: canReset,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+      transitionBuilder: (ctx, animation, secondaryAnimation, child) {
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+          reverseCurve: Curves.easeInCubic,
+        );
+        return FadeTransition(
+          opacity: curved,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.90, end: 1.0).animate(curved),
+            alignment: Alignment.topRight,
+            child: child,
+          ),
+        );
+      },
+    );
+
+    if (!mounted || selected == null) return;
+    if (selected == 'copy') {
+      setState(() => _overwriteOriginal = false);
+      showAppSnackBar(context, '已切换为：另存为新图（推荐）');
+    } else if (selected == 'overwrite') {
+      setState(() => _overwriteOriginal = true);
+      showAppSnackBar(context, '已切换为：覆盖原图');
+    } else if (selected == 'reset') {
+      setState(() {
+        _history.resetToInitial();
+        _selectedItemId = null;
+        _resetZoomState();
+      });
+      showAppSnackBar(context, '已重置全部编辑');
+    }
   }
 
   Rect _computeBaseImageRect(Size viewportSize, double canvasAspect) {
