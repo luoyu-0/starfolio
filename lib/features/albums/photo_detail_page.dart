@@ -842,7 +842,10 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
     );
   }
 
-  Future<void> _openFolder(PhotoWithClassification photo) async {
+  Future<void> _openFolder(
+    PhotoWithClassification photo, {
+    bool forceChoose = false,
+  }) async {
     final trimmed = photo.relativePath.trim();
     if (trimmed.isEmpty || _openingFolder) return;
     setState(() => _openingFolder = true);
@@ -856,13 +859,56 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
       );
       if (!mounted) return;
 
-      final picked = await showModalBottomSheet<FolderOpenerOption>(
+      final settings = ref.read(settingsProvider);
+      final savedDefaultId = settings.defaultFolderOpenerId.trim();
+
+      if (!forceChoose && savedDefaultId.isNotEmpty) {
+        FolderOpenerOption? matched;
+        for (final opt in options) {
+          if (opt.id == savedDefaultId) {
+            matched = opt;
+            break;
+          }
+        }
+        if (matched != null) {
+          final ok = await nativeOps.openFolderWithOption(
+            option: matched,
+            folderPath: trimmed,
+            mediaStoreId: photo.mediaStoreId,
+            mimeType: photo.mimeType,
+            isVideo: photo.isVideo,
+          );
+          if (!mounted || ok) return;
+          // 默认应用启动失败时自动清除失效默认，避免死锁，并继续弹出列表重选。
+          await ref.read(settingsProvider.notifier).update(
+                settings.copyWith(
+                  defaultFolderOpenerId: '',
+                  defaultFolderOpenerLabel: '',
+                ),
+              );
+          if (!mounted) return;
+          showAppSnackBar(context, '默认应用「${matched.label}」启动失败，请重新选择');
+        } else {
+          await ref.read(settingsProvider.notifier).update(
+                settings.copyWith(
+                  defaultFolderOpenerId: '',
+                  defaultFolderOpenerLabel: '',
+                ),
+              );
+          if (!mounted) return;
+          showAppSnackBar(context, '原默认定位应用不可用，请重新选择');
+        }
+      }
+
+      final currentSettings = ref.read(settingsProvider);
+      final picked = await showModalBottomSheet<_FolderOpenerPickResult>(
         context: context,
         isScrollControlled: true,
         backgroundColor: Colors.transparent,
         builder: (ctx) => _FolderOpenerPickerSheet(
           folderPath: trimmed,
           options: options,
+          currentDefaultId: currentSettings.defaultFolderOpenerId,
           onCopyPath: () async {
             await Clipboard.setData(ClipboardData(text: trimmed));
             if (!ctx.mounted) return;
@@ -870,21 +916,61 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
             if (!mounted) return;
             showAppSnackBar(context, '已复制文件夹路径');
           },
+          onClearDefault: () async {
+            final latest = ref.read(settingsProvider);
+            await ref.read(settingsProvider.notifier).update(
+                  latest.copyWith(
+                    defaultFolderOpenerId: '',
+                    defaultFolderOpenerLabel: '',
+                  ),
+                );
+            if (!mounted) return;
+            showAppSnackBar(context, '已切换为：每次手动选择');
+          },
         ),
       );
       if (picked == null || !mounted) return;
 
+      final selectedOption = picked.option;
+      if (picked.setAsDefault) {
+        final latest = ref.read(settingsProvider);
+        await ref.read(settingsProvider.notifier).update(
+              latest.copyWith(
+                defaultFolderOpenerId: selectedOption.id,
+                defaultFolderOpenerLabel: selectedOption.label,
+              ),
+            );
+      }
+
       final ok = await nativeOps.openFolderWithOption(
-        option: picked,
+        option: selectedOption,
         folderPath: trimmed,
         mediaStoreId: photo.mediaStoreId,
         mimeType: photo.mimeType,
         isVideo: photo.isVideo,
       );
-      if (!mounted || ok) return;
+      if (!mounted) return;
+      if (ok) {
+        if (picked.setAsDefault) {
+          showAppSnackBar(
+            context,
+            '已设「${selectedOption.label}」为默认（长按定位或设置页可改回每次选择）',
+          );
+        }
+        return;
+      }
+      if (picked.setAsDefault) {
+        final latest = ref.read(settingsProvider);
+        await ref.read(settingsProvider.notifier).update(
+              latest.copyWith(
+                defaultFolderOpenerId: '',
+                defaultFolderOpenerLabel: '',
+              ),
+            );
+      }
       await Clipboard.setData(ClipboardData(text: trimmed));
       if (!mounted) return;
-      showAppSnackBar(context, '无法启动「${picked.label}」，已复制文件夹路径');
+      showAppSnackBar(context, '无法启动「${selectedOption.label}」，已复制文件夹路径');
     } finally {
       if (mounted) setState(() => _openingFolder = false);
     }
@@ -926,6 +1012,10 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
               Navigator.of(ctx).pop();
               _openFolder(latestPhoto);
             },
+            onChooseFolderOpener: () {
+              Navigator.of(ctx).pop();
+              _openFolder(latestPhoto, forceChoose: true);
+            },
           );
         },
       ),
@@ -947,6 +1037,8 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
     VoidCallback? selectedAction;
     try {
       final hasPath = photo.relativePath.trim().isNotEmpty;
+      final defaultOpenerLabel =
+          ref.read(settingsProvider).defaultFolderOpenerLabel.trim();
       final mediaQuery = MediaQuery.of(context);
       final bottomOffset = mediaQuery.viewPadding.bottom + 94.0;
       final maxMenuHeight = (mediaQuery.size.height * 0.62).clamp(220.0, 540.0);
@@ -998,7 +1090,12 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                   _MoreMenuTile(
                     icon: Icons.my_location_rounded,
                     label: '定位文件所在位置',
+                    subtitle: defaultOpenerLabel.isNotEmpty
+                        ? '默认：$defaultOpenerLabel（长按重选）'
+                        : null,
                     onTap: () => pick(() => _openFolder(photo)),
+                    onLongPress: () =>
+                        pick(() => _openFolder(photo, forceChoose: true)),
                   ),
               ];
             }
@@ -1049,7 +1146,12 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
                 _MoreMenuTile(
                   icon: Icons.my_location_rounded,
                   label: '定位文件所在位置',
+                  subtitle: defaultOpenerLabel.isNotEmpty
+                      ? '默认：$defaultOpenerLabel（长按重选）'
+                      : null,
                   onTap: () => pick(() => _openFolder(photo)),
+                  onLongPress: () =>
+                      pick(() => _openFolder(photo, forceChoose: true)),
                 ),
             ];
           }
@@ -1213,6 +1315,7 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
         systemNavigationBarIconBrightness: Brightness.light,
       ),
       child: Scaffold(
+        resizeToAvoidBottomInset: false,
         backgroundColor: Colors.black.withValues(alpha: bgOpacity),
         body: _loading
             ? const Center(
@@ -2309,6 +2412,7 @@ class _PhotoMetaSheet extends StatelessWidget {
     this.reclassifyOk,
     required this.onPlayVideo,
     required this.onOpenFolder,
+    required this.onChooseFolderOpener,
   });
 
   final PhotoWithClassification photo;
@@ -2317,6 +2421,7 @@ class _PhotoMetaSheet extends StatelessWidget {
   final bool? reclassifyOk;
   final VoidCallback onPlayVideo;
   final VoidCallback onOpenFolder;
+  final VoidCallback onChooseFolderOpener;
 
   @override
   Widget build(BuildContext context) {
@@ -2681,6 +2786,7 @@ class _PhotoMetaSheet extends StatelessWidget {
                       : InkWell(
                           borderRadius: BorderRadius.circular(6),
                           onTap: onOpenFolder,
+                          onLongPress: onChooseFolderOpener,
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
@@ -3043,23 +3149,96 @@ class _RenameMediaDialogState extends State<_RenameMediaDialog> {
   }
 }
 
-class _FolderOpenerPickerSheet extends StatelessWidget {
+class _FolderOpenerPickResult {
+  const _FolderOpenerPickResult({
+    required this.option,
+    required this.setAsDefault,
+  });
+
+  final FolderOpenerOption option;
+  final bool setAsDefault;
+}
+
+class _FolderOpenerPickerSheet extends StatefulWidget {
   const _FolderOpenerPickerSheet({
     required this.folderPath,
     required this.options,
+    required this.currentDefaultId,
     required this.onCopyPath,
+    required this.onClearDefault,
   });
 
   final String folderPath;
   final List<FolderOpenerOption> options;
+  final String currentDefaultId;
   final VoidCallback onCopyPath;
+  final Future<void> Function() onClearDefault;
+
+  @override
+  State<_FolderOpenerPickerSheet> createState() =>
+      _FolderOpenerPickerSheetState();
+}
+
+class _FolderOpenerPickerSheetState extends State<_FolderOpenerPickerSheet> {
+  late bool _setAsDefault;
+  late String _activeDefaultId;
+
+  @override
+  void initState() {
+    super.initState();
+    _activeDefaultId = widget.currentDefaultId.trim();
+    _setAsDefault = false;
+  }
+
+  Widget _buildAppIcon(BuildContext context, FolderOpenerOption opt) {
+    final scheme = Theme.of(context).colorScheme;
+    final isMt = opt.isMtManager;
+    final isSystem = opt.isSystemChooser;
+    final bytes = opt.iconBytes;
+
+    if (bytes != null && bytes.isNotEmpty) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(11),
+        child: Image.memory(
+          bytes,
+          width: 40,
+          height: 40,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+          errorBuilder: (_, _, _) => _buildFallbackIcon(scheme, isMt, isSystem),
+        ),
+      );
+    }
+    return _buildFallbackIcon(scheme, isMt, isSystem);
+  }
+
+  Widget _buildFallbackIcon(ColorScheme scheme, bool isMt, bool isSystem) {
+    return Container(
+      width: 40,
+      height: 40,
+      decoration: BoxDecoration(
+        color: isMt
+            ? scheme.primary.withValues(alpha: 0.16)
+            : scheme.surfaceContainerHighest.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(11),
+      ),
+      child: Icon(
+        isMt
+            ? Icons.my_location_rounded
+            : (isSystem ? Icons.apps_rounded : Icons.folder_open_rounded),
+        size: 20,
+        color: isMt ? scheme.primary : scheme.onSurfaceVariant,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final items = options.isEmpty
+    final items = widget.options.isEmpty
         ? const [FolderOpenerOption.systemChooserFallback]
-        : options;
+        : widget.options;
+    final hasDefault = _activeDefaultId.isNotEmpty;
 
     return SafeArea(
       child: Center(
@@ -3069,12 +3248,12 @@ class _FolderOpenerPickerSheet extends StatelessWidget {
           child: ConstrainedBox(
             constraints: BoxConstraints(
               maxWidth: 540,
-              maxHeight: MediaQuery.sizeOf(context).height * 0.72,
+              maxHeight: MediaQuery.sizeOf(context).height * 0.76,
             ),
             child: LiquidGlassSurface(
               borderRadius: BorderRadius.circular(28),
               blurSigma: 16,
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -3105,7 +3284,7 @@ class _FolderOpenerPickerSheet extends StatelessWidget {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              folderPath,
+                              widget.folderPath,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: Theme.of(context)
@@ -3118,7 +3297,7 @@ class _FolderOpenerPickerSheet extends StatelessWidget {
                       ),
                       IconButton(
                         tooltip: '复制路径',
-                        onPressed: onCopyPath,
+                        onPressed: widget.onCopyPath,
                         icon: const Icon(Icons.copy_rounded, size: 19),
                       ),
                     ],
@@ -3132,59 +3311,49 @@ class _FolderOpenerPickerSheet extends StatelessWidget {
                       itemBuilder: (ctx, index) {
                         final opt = items[index];
                         final isMt = opt.isMtManager;
-                        final isSystem = opt.isSystemChooser;
-                        final badgeText = opt.subtitle.trim().isNotEmpty
+                        final isDefault =
+                            hasDefault && opt.id == _activeDefaultId;
+                        final subtitleText = opt.subtitle.trim().isNotEmpty
                             ? opt.subtitle.trim()
-                            : '官方适配 · 直达高亮定位';
+                            : (isMt
+                                ? '官方适配 · 直达高亮定位'
+                                : opt.packageName.trim());
 
                         return Material(
                           type: MaterialType.transparency,
                           child: InkWell(
                             borderRadius: BorderRadius.circular(16),
-                            onTap: () => Navigator.of(ctx).pop(opt),
+                            onTap: () => Navigator.of(ctx).pop(
+                              _FolderOpenerPickResult(
+                                option: opt,
+                                setAsDefault: _setAsDefault,
+                              ),
+                            ),
                             child: Container(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 12,
                                 vertical: 10,
                               ),
                               decoration: BoxDecoration(
-                                color: isMt
-                                    ? scheme.primary.withValues(alpha: 0.11)
+                                color: (isDefault || isMt)
+                                    ? scheme.primary.withValues(
+                                        alpha: isDefault ? 0.14 : 0.09,
+                                      )
                                     : scheme.surface.withValues(alpha: 0.36),
                                 borderRadius: BorderRadius.circular(16),
                                 border: Border.all(
-                                  color: isMt
-                                      ? scheme.primary.withValues(alpha: 0.34)
+                                  color: (isDefault || isMt)
+                                      ? scheme.primary.withValues(
+                                          alpha: isDefault ? 0.45 : 0.28,
+                                        )
                                       : scheme.outlineVariant
                                           .withValues(alpha: 0.45),
-                                  width: 0.9,
+                                  width: isDefault ? 1.1 : 0.9,
                                 ),
                               ),
                               child: Row(
                                 children: [
-                                  Container(
-                                    width: 38,
-                                    height: 38,
-                                    decoration: BoxDecoration(
-                                      color: isMt
-                                          ? scheme.primary
-                                              .withValues(alpha: 0.16)
-                                          : scheme.surfaceContainerHighest
-                                              .withValues(alpha: 0.72),
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                    child: Icon(
-                                      isMt
-                                          ? Icons.my_location_rounded
-                                          : (isSystem
-                                              ? Icons.apps_rounded
-                                              : Icons.folder_open_rounded),
-                                      size: 20,
-                                      color: isMt
-                                          ? scheme.primary
-                                          : scheme.onSurfaceVariant,
-                                    ),
-                                  ),
+                                  _buildAppIcon(context, opt),
                                   const SizedBox(width: 12),
                                   Expanded(
                                     child: Column(
@@ -3207,59 +3376,75 @@ class _FolderOpenerPickerSheet extends StatelessWidget {
                                                     ),
                                               ),
                                             ),
-                                            if (isMt) ...[
+                                            if (isDefault) ...[
                                               const SizedBox(width: 6),
                                               Container(
                                                 padding:
                                                     const EdgeInsets.symmetric(
-                                                  horizontal: 7,
-                                                  vertical: 2,
+                                                  horizontal: 6,
+                                                  vertical: 1.5,
                                                 ),
                                                 decoration: BoxDecoration(
-                                                  color: scheme.primary
-                                                      .withValues(alpha: 0.16),
+                                                  color: scheme.primary,
                                                   borderRadius:
                                                       BorderRadius.circular(99),
                                                 ),
                                                 child: Text(
-                                                  badgeText,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
+                                                  '当前默认',
                                                   style: TextStyle(
-                                                    fontSize: 10.5,
+                                                    fontSize: 10,
                                                     fontWeight: FontWeight.w700,
-                                                    color: scheme.primary,
+                                                    color: scheme.onPrimary,
                                                   ),
                                                 ),
                                               ),
                                             ],
                                           ],
                                         ),
-                                        if (!isMt &&
-                                            (opt.subtitle.trim().isNotEmpty ||
-                                                opt.packageName
-                                                    .trim()
-                                                    .isNotEmpty)) ...[
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            opt.subtitle.trim().isNotEmpty
-                                                ? opt.subtitle.trim()
-                                                : opt.packageName.trim(),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .bodySmall
-                                                ?.copyWith(
-                                                  color:
-                                                      scheme.onSurfaceVariant,
+                                        if (subtitleText.isNotEmpty) ...[
+                                          const SizedBox(height: 3),
+                                          if (isMt)
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 7,
+                                                vertical: 1.5,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: scheme.primary
+                                                    .withValues(alpha: 0.14),
+                                                borderRadius:
+                                                    BorderRadius.circular(99),
+                                              ),
+                                              child: Text(
+                                                subtitleText,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: scheme.primary,
                                                 ),
-                                          ),
+                                              ),
+                                            )
+                                          else
+                                            Text(
+                                              subtitleText,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .bodySmall
+                                                  ?.copyWith(
+                                                    color:
+                                                        scheme.onSurfaceVariant,
+                                                  ),
+                                            ),
                                         ],
                                       ],
                                     ),
                                   ),
+                                  const SizedBox(width: 6),
                                   Icon(
                                     Icons.chevron_right_rounded,
                                     size: 20,
@@ -3271,6 +3456,85 @@ class _FolderOpenerPickerSheet extends StatelessWidget {
                           ),
                         );
                       },
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: scheme.surface.withValues(alpha: 0.34),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: scheme.outlineVariant.withValues(alpha: 0.42),
+                        width: 0.8,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () =>
+                                setState(() => _setAsDefault = !_setAsDefault),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 6),
+                              child: Row(
+                                children: [
+                                  SizedBox(
+                                    width: 22,
+                                    height: 22,
+                                    child: Checkbox(
+                                      value: _setAsDefault,
+                                      visualDensity: VisualDensity.compact,
+                                      materialTapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                      onChanged: (v) => setState(
+                                        () => _setAsDefault = v == true,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      '设为默认，下次直接打开',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (hasDefault)
+                          TextButton(
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                            ),
+                            onPressed: () async {
+                              await widget.onClearDefault();
+                              if (!mounted) return;
+                              setState(() => _activeDefaultId = '');
+                            },
+                            child: const Text(
+                              '改为每次询问',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ],
@@ -3320,14 +3584,18 @@ class _MoreMenuTile extends StatelessWidget {
   const _MoreMenuTile({
     required this.icon,
     required this.label,
+    this.subtitle,
     required this.onTap,
+    this.onLongPress,
     this.enabled = true,
     this.loading = false,
   });
 
   final IconData icon;
   final String label;
+  final String? subtitle;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
   final bool enabled;
   final bool loading;
 
@@ -3339,10 +3607,11 @@ class _MoreMenuTile extends StatelessWidget {
         : scheme.onSurface.withValues(alpha: 0.42);
     return InkWell(
       onTap: enabled ? onTap : null,
+      onLongPress: enabled ? onLongPress : null,
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 46),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
           child: Row(
             children: [
               if (loading)
@@ -3361,15 +3630,33 @@ class _MoreMenuTile extends StatelessWidget {
                 Icon(icon, size: 20, color: fg),
               const SizedBox(width: 14),
               Expanded(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w500,
-                    color: fg,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w500,
+                        color: fg,
+                      ),
+                    ),
+                    if (subtitle != null && subtitle!.isNotEmpty) ...[
+                      const SizedBox(height: 1),
+                      Text(
+                        subtitle!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ],

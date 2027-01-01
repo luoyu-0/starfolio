@@ -8,6 +8,10 @@ import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
@@ -17,8 +21,10 @@ import android.provider.MediaStore
 import android.provider.Settings
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -59,6 +65,9 @@ class FileOpsHandler(
 
     // 所有物理文件事务严格串行执行，杜绝并发 worker 同名目标文件竞态误删。
     private val ioExecutor = Executors.newSingleThreadExecutor()
+
+    // 缓存已提取的应用图标 PNG 字节，避免每次弹窗重复解码与压缩。
+    private val iconBytesCache = ConcurrentHashMap<String, ByteArray>()
 
     private data class ResolvedFolderUri(
         val uri: Uri,
@@ -146,7 +155,14 @@ class FileOpsHandler(
                 val mediaStoreId = call.argument<String>("mediaStoreId") ?: ""
                 val mimeType = call.argument<String>("mimeType") ?: ""
                 val isVideo = call.argument<Boolean>("isVideo")
-                result.success(queryFolderOpeners(folderPath, mediaStoreId, mimeType, isVideo))
+                ioExecutor.execute {
+                    val openers = queryFolderOpeners(folderPath, mediaStoreId, mimeType, isVideo)
+                    activity.runOnUiThread {
+                        if (!activity.isFinishing && !activity.isDestroyed) {
+                            result.success(openers)
+                        }
+                    }
+                }
             }
             "openFolderWithTarget" -> {
                 val folderPath = call.argument<String>("folderPath") ?: ""
@@ -718,8 +734,8 @@ class FileOpsHandler(
 
         // 1. 若已安装 MT 管理器（正式版 / Canary），作为官方内置定位补丁项前置展示。
         val mtSpecs = listOf(
-            MT_PKG_STABLE to "MT 管理器（定位文件）",
-            MT_PKG_CANARY to "MT 管理器 Canary（定位文件）",
+            MT_PKG_STABLE to "MT 管理器",
+            MT_PKG_CANARY to "MT 管理器 Canary",
         )
         for ((pkg, label) in mtSpecs) {
             val activityName = "$pkg.OpenFileActivity"
@@ -733,7 +749,19 @@ class FileOpsHandler(
                 null
             }
             if (resolved != null) {
-                seenKeys.add("$pkg/$activityName")
+                val cacheKey = "$pkg/$activityName"
+                seenKeys.add(cacheKey)
+                val iconBytes = loadCachedIconBytes(cacheKey) {
+                    try {
+                        resolved.loadIcon(pm)
+                    } catch (_: Exception) {
+                        try {
+                            pm.getApplicationIcon(pkg)
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                }
                 results.add(
                     mapOf(
                         "id" to "mt:$pkg",
@@ -742,6 +770,7 @@ class FileOpsHandler(
                         "activityName" to activityName,
                         "isMtManager" to true,
                         "subtitle" to "官方适配 · 直达高亮定位",
+                        "iconBytes" to iconBytes,
                     ),
                 )
             }
@@ -796,6 +825,18 @@ class FileOpsHandler(
                     "打开所在文件夹"
                 }
 
+                val iconBytes = loadCachedIconBytes(dedupKey) {
+                    try {
+                        info.loadIcon(pm)
+                    } catch (_: Exception) {
+                        try {
+                            actInfo.applicationInfo.loadIcon(pm)
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                }
+
                 results.add(
                     mapOf(
                         "id" to dedupKey,
@@ -804,6 +845,7 @@ class FileOpsHandler(
                         "activityName" to act,
                         "isMtManager" to false,
                         "subtitle" to subtitle,
+                        "iconBytes" to iconBytes,
                     ),
                 )
             }
@@ -818,9 +860,53 @@ class FileOpsHandler(
                 "activityName" to "",
                 "isMtManager" to false,
                 "subtitle" to "由系统弹出可用文件管理器",
+                "iconBytes" to null,
             ),
         )
         return results
+    }
+
+    private fun loadCachedIconBytes(
+        cacheKey: String,
+        loader: () -> Drawable?,
+    ): ByteArray? {
+        iconBytesCache[cacheKey]?.let { return it }
+        val drawable = try {
+            loader()
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        val bytes = drawableToPngBytes(drawable, sizePx = 96) ?: return null
+        iconBytesCache[cacheKey] = bytes
+        return bytes
+    }
+
+    private fun drawableToPngBytes(drawable: Drawable, sizePx: Int): ByteArray? {
+        return try {
+            val bitmap = if (drawable is BitmapDrawable && drawable.bitmap != null) {
+                val src = drawable.bitmap
+                if (src.width == sizePx && src.height == sizePx) {
+                    src
+                } else {
+                    Bitmap.createScaledBitmap(src, sizePx, sizePx, true)
+                }
+            } else {
+                val out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(out)
+                drawable.setBounds(0, 0, canvas.width, canvas.height)
+                drawable.draw(canvas)
+                out
+            }
+            val stream = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.PNG, 90, stream)
+            val bytes = stream.toByteArray()
+            if (drawable !is BitmapDrawable || drawable.bitmap != bitmap) {
+                bitmap.recycle()
+            }
+            bytes.takeIf { it.isNotEmpty() }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun openFolderWithTarget(

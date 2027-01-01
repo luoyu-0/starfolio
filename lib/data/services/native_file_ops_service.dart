@@ -101,6 +101,7 @@ class FolderOpenerOption {
     required this.activityName,
     required this.isMtManager,
     required this.subtitle,
+    this.iconBytes,
   });
 
   /// 系统默认文件选择器兜底项 ID。
@@ -112,10 +113,24 @@ class FolderOpenerOption {
   final String activityName;
   final bool isMtManager;
   final String subtitle;
+  final Uint8List? iconBytes;
 
   bool get isSystemChooser => id == systemChooserId;
 
   factory FolderOpenerOption.fromMap(Map<dynamic, dynamic> map) {
+    final rawIcon = map['iconBytes'];
+    Uint8List? iconBytes;
+    if (rawIcon is Uint8List && rawIcon.isNotEmpty) {
+      iconBytes = rawIcon;
+    } else if (rawIcon is List && rawIcon.isNotEmpty) {
+      try {
+        iconBytes = Uint8List.fromList(
+          rawIcon.map((e) => (e as num).toInt()).toList(growable: false),
+        );
+      } catch (_) {
+        iconBytes = null;
+      }
+    }
     return FolderOpenerOption(
       id: map['id']?.toString() ?? '',
       label: map['label']?.toString() ?? '',
@@ -123,6 +138,7 @@ class FolderOpenerOption {
       activityName: map['activityName']?.toString() ?? '',
       isMtManager: map['isMtManager'] == true,
       subtitle: map['subtitle']?.toString() ?? '',
+      iconBytes: iconBytes,
     );
   }
 

@@ -44,6 +44,8 @@ class AppSettings {
     this.modelUsageStats = const {},
     this.channelUsageStats = const {},
     this.dailyUsageStats = const {},
+    this.defaultFolderOpenerId = '',
+    this.defaultFolderOpenerLabel = '',
   });
 
   final String baseUrl;
@@ -84,6 +86,10 @@ class AppSettings {
   final Map<String, ModelUsageStat> modelUsageStats;
   final Map<String, ChannelUsageStat> channelUsageStats;
   final Map<String, DailyUsageStat> dailyUsageStats;
+  final String defaultFolderOpenerId;
+  final String defaultFolderOpenerLabel;
+
+  bool get hasDefaultFolderOpener => defaultFolderOpenerId.trim().isNotEmpty;
 
   bool get hasApiKey => apiKey.trim().isNotEmpty;
 
@@ -149,6 +155,8 @@ class AppSettings {
     Map<String, ModelUsageStat>? modelUsageStats,
     Map<String, ChannelUsageStat>? channelUsageStats,
     Map<String, DailyUsageStat>? dailyUsageStats,
+    String? defaultFolderOpenerId,
+    String? defaultFolderOpenerLabel,
   }) {
     return AppSettings(
       baseUrl: baseUrl ?? this.baseUrl,
@@ -191,6 +199,10 @@ class AppSettings {
       modelUsageStats: modelUsageStats ?? this.modelUsageStats,
       channelUsageStats: channelUsageStats ?? this.channelUsageStats,
       dailyUsageStats: dailyUsageStats ?? this.dailyUsageStats,
+      defaultFolderOpenerId:
+          defaultFolderOpenerId ?? this.defaultFolderOpenerId,
+      defaultFolderOpenerLabel:
+          defaultFolderOpenerLabel ?? this.defaultFolderOpenerLabel,
     );
   }
 }
@@ -240,6 +252,8 @@ class SettingsRepository {
   static const _kModelUsageStats = 'model_usage_stats';
   static const _kChannelUsageStats = 'channel_usage_stats';
   static const _kDailyUsageStats = 'daily_usage_stats';
+  static const _kDefaultFolderOpenerId = 'default_folder_opener_id';
+  static const _kDefaultFolderOpenerLabel = 'default_folder_opener_label';
   static const int maxRetainedDailyStatsDays = 90;
 
   Future<SharedPreferences> _ensurePrefs() async {
@@ -355,6 +369,10 @@ class SettingsRepository {
           _decodeChannelUsageStats(prefs.getString(_kChannelUsageStats)),
       dailyUsageStats:
           _decodeDailyUsageStats(prefs.getString(_kDailyUsageStats)),
+      defaultFolderOpenerId:
+          prefs.getString(_kDefaultFolderOpenerId)?.trim() ?? '',
+      defaultFolderOpenerLabel:
+          prefs.getString(_kDefaultFolderOpenerLabel)?.trim() ?? '',
     );
   }
 
@@ -444,6 +462,14 @@ class SettingsRepository {
             .map((e) => e.toJson())
             .toList(growable: false),
       ),
+    );
+    await prefs.setString(
+      _kDefaultFolderOpenerId,
+      settings.defaultFolderOpenerId.trim(),
+    );
+    await prefs.setString(
+      _kDefaultFolderOpenerLabel,
+      settings.defaultFolderOpenerLabel.trim(),
     );
   }
 
