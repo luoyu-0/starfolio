@@ -181,6 +181,17 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
     );
   }
 
+  /// 仅当开关已启用且归入非系统兜底的自定义分类时，执行自动物理整理（不再设置 85% 把握度硬门槛）。
+  static bool shouldAutoPhysicalOrganize({
+    required bool canAutoPhysical,
+    required String categoryId,
+  }) {
+    final trimmed = categoryId.trim();
+    return canAutoPhysical &&
+        trimmed.isNotEmpty &&
+        !SystemCategories.isSystemId(trimmed);
+  }
+
   /// 纯本地无感增量同步（冷启/回前台/MediaStore 变动触发）：
   /// - 仅在已授权时静默运行，绝不弹出权限窗、不展示顶部横幅、不重算去重哈希、不消耗 AI Token；
   /// - 仅在检出新增、修改或外部删除媒体时才刷新界面。
@@ -798,11 +809,12 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
             completionTokens: totalCompletionTok,
           );
 
-          // 5. M2 可选自动物理整理（仅 confidence >= 0.85 且非系统兜底类）。
-          if (canAutoPhysical &&
-              parsed.categoryId != SystemCategories.uncategorized &&
-              parsed.categoryId != SystemCategories.excluded &&
-              parsed.confidence >= AppDefaults.autoPhysicalConfidenceThreshold) {
+          // 5. M2 可选自动物理整理：只要开启开关且归入非系统自定义分类即执行，
+          // 仍由 organizer 严格保留 DCIM/Camera 保护与 move_ledger 可撤销账本。
+          if (shouldAutoPhysicalOrganize(
+            canAutoPhysical: canAutoPhysical,
+            categoryId: parsed.categoryId,
+          )) {
             final detail = await _db.getPhotoDetail(photo.id);
             if (detail != null) {
               final moveRes = await _organizer.organizePhotos(

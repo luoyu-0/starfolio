@@ -48,10 +48,8 @@ void starfolioWorkmanagerDispatcher() {
         return true;
       }
 
-      // 独立后台自动 AI 整理任务（充电+Wi-Fi 或 实时兜底）
-      if (settings.backgroundAutoClassifyMode ==
-              BackgroundAutoClassifyMode.off ||
-          !settings.hasApiKey) {
+      // 独立后台自动 AI 整理任务（充电+Wi-Fi 或 实时兜底），不依赖旧版定时扫描开关。
+      if (!BackgroundSyncService.shouldRunBackgroundClassify(settings)) {
         return true;
       }
 
@@ -227,9 +225,30 @@ void starfolioWorkmanagerDispatcher() {
   });
 }
 
-/// 后台定时本地扫描（无需充电/Wi-Fi）与独立自动 AI 整理（关闭 / 充电+Wi-Fi / 实时）调度服务。
+typedef BackgroundCancelTaskCallback = Future<void> Function(String uniqueName);
+typedef BackgroundRegisterPeriodicTaskCallback = Future<void> Function({
+  required String uniqueName,
+  required String taskName,
+  required Duration frequency,
+  required Constraints constraints,
+});
+
+/// 后台自动 AI 整理（关闭 / 充电+Wi-Fi / 实时）调度服务；旧版定时扫描任务会自动清理。
 class BackgroundSyncService {
-  const BackgroundSyncService();
+  const BackgroundSyncService({
+    this.onCancel,
+    this.onRegister,
+  });
+
+  final BackgroundCancelTaskCallback? onCancel;
+  final BackgroundRegisterPeriodicTaskCallback? onRegister;
+
+  /// 判断后台自动 AI 整理任务是否具备执行条件（独立于旧版 `backgroundScanEnabled` 开关）。
+  static bool shouldRunBackgroundClassify(AppSettings settings) {
+    final normalized =
+        BackgroundAutoClassifyMode.normalize(settings.backgroundAutoClassifyMode);
+    return normalized != BackgroundAutoClassifyMode.off && settings.hasApiKey;
+  }
 
   static Future<void> initialize() async {
     if (kIsWeb) return;
@@ -240,45 +259,72 @@ class BackgroundSyncService {
     }
   }
 
-  /// 统一同步定时本地扫描与三档后台自动 AI 整理任务。
+  Future<void> _cancelTask(String uniqueName) {
+    if (onCancel != null) {
+      return onCancel!(uniqueName);
+    }
+    return Workmanager().cancelByUniqueName(uniqueName);
+  }
+
+  Future<void> _registerPeriodicTask({
+    required String uniqueName,
+    required String taskName,
+    required Duration frequency,
+    required Constraints constraints,
+  }) {
+    if (onRegister != null) {
+      return onRegister!(
+        uniqueName: uniqueName,
+        taskName: taskName,
+        frequency: frequency,
+        constraints: constraints,
+      );
+    }
+    return Workmanager().registerPeriodicTask(
+      uniqueName,
+      taskName,
+      frequency: frequency,
+      existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
+      constraints: constraints,
+    );
+  }
+
+  /// 同步后台自动 AI 整理三档调度（独立于定时扫描开关；默认取消历史残留的定时扫描任务）。
   Future<void> syncSchedules({
-    required bool scanEnabled,
-    required int scanIntervalMinutes,
+    bool scanEnabled = false,
+    int scanIntervalMinutes = AppDefaults.defaultBackgroundScanIntervalMinutes,
     required String autoClassifyMode,
   }) async {
     if (kIsWeb) return;
     if (!scanEnabled) {
-      await Workmanager().cancelByUniqueName(kBackgroundScanUniqueName);
+      await _cancelTask(kBackgroundScanUniqueName);
     } else {
-      await Workmanager().registerPeriodicTask(
-        kBackgroundScanUniqueName,
-        kBackgroundScanTaskName,
+      await _registerPeriodicTask(
+        uniqueName: kBackgroundScanUniqueName,
+        taskName: kBackgroundScanTaskName,
         frequency: Duration(minutes: scanIntervalMinutes.clamp(15, 1440)),
-        existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
         constraints: Constraints(),
       );
     }
 
     final normalizedMode = BackgroundAutoClassifyMode.normalize(autoClassifyMode);
     if (normalizedMode == BackgroundAutoClassifyMode.off) {
-      await Workmanager().cancelByUniqueName(kBackgroundClassifyUniqueName);
+      await _cancelTask(kBackgroundClassifyUniqueName);
     } else if (normalizedMode == BackgroundAutoClassifyMode.chargingWifi) {
-      await Workmanager().registerPeriodicTask(
-        kBackgroundClassifyUniqueName,
-        kBackgroundClassifyTaskName,
+      await _registerPeriodicTask(
+        uniqueName: kBackgroundClassifyUniqueName,
+        taskName: kBackgroundClassifyTaskName,
         frequency: const Duration(hours: 1),
-        existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
         constraints: Constraints(
           networkType: NetworkType.unmetered,
           requiresCharging: true,
         ),
       );
     } else {
-      await Workmanager().registerPeriodicTask(
-        kBackgroundClassifyUniqueName,
-        kBackgroundClassifyTaskName,
+      await _registerPeriodicTask(
+        uniqueName: kBackgroundClassifyUniqueName,
+        taskName: kBackgroundClassifyTaskName,
         frequency: const Duration(minutes: 15),
-        existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
         constraints: Constraints(
           networkType: NetworkType.connected,
         ),

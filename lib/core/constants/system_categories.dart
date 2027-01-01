@@ -29,6 +29,9 @@ abstract final class SystemCategories {
 
 abstract final class AppDefaults {
   static const String appName = '星匣相册';
+  static const String appVersionName = '1.0.0';
+  static const int appBuildNumber = 1;
+  static String get appVersionDisplay => 'v$appVersionName ($appBuildNumber)';
   static const String defaultBaseUrl =
       'https://dashscope.aliyuncs.com/compatible-mode/v1';
   static const String defaultPrimaryModel = 'qwen3.5-flash';

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -7,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:starfolio/app/providers.dart';
 import 'package:starfolio/core/constants/rule_template_packs.dart';
@@ -132,6 +134,73 @@ void main() {
       expect(parsed.namingTemplate, '{分类}_{AI标题}');
       expect(parsed.confidenceThreshold, closeTo(0.72, 0.0001));
       expect(parsed.referenceVerifyMaxConfidence, closeTo(0.85, 0.0001));
+
+      // SFBK1: 压缩备份短码往返校验：单行无换行、显著压缩、仍严禁含 API Key，且容忍换行/BOM
+      final compactCode = ConfigBackupCodec.encodeCompact(
+        customRules: rules,
+        settings: settings,
+        exportedAt: DateTime.utc(2026, 4, 1, 10, 30),
+      );
+      expect(compactCode, startsWith(ConfigBackupCodec.compactPrefix));
+      expect(ConfigBackupCodec.isCompactCode(compactCode), isTrue);
+      expect(compactCode, isNot(contains('\n')));
+      expect(compactCode.length, lessThan(rawJson.length));
+
+      // 解压后的底层 UTF-8 明文也 100% 不包含 API Key
+      final rawCompressedBytes = base64Url.decode(
+        base64Url.normalize(
+          compactCode.substring(ConfigBackupCodec.compactPrefix.length),
+        ),
+      );
+      final decompressedJson = utf8.decode(gzip.decode(rawCompressedBytes));
+      expect(decompressedJson, isNot(contains(secretKey)));
+      expect(decompressedJson.toLowerCase(), isNot(contains('api_key')));
+      expect(decompressedJson.toLowerCase(), isNot(contains('apikey')));
+
+      // 容忍首尾空白、BOM 以及聊天软件自动插入的换行
+      final wrappedCompact =
+          '\uFEFF  ${compactCode.substring(0, 32)}\n${compactCode.substring(32)}  ';
+      final parsedCompact = ConfigBackupCodec.decode(wrappedCompact);
+      expect(parsedCompact.rules.length, 1);
+      expect(parsedCompact.rules.first.name, '二次元插画');
+      expect(parsedCompact.characterGlossary.first.name, '白洲梓');
+      expect(parsedCompact.customSensitiveKeywords, ['病历', '合同']);
+
+      // 原始明文 JSON 带 BOM 与首尾空白仍无缝兼容
+      final parsedWithBom = ConfigBackupCodec.decode('\uFEFF\n$rawJson\n');
+      expect(parsedWithBom.rules.first.id, 'rule-acg');
+    });
+
+    test('损坏或截断的 SFBK1: 压缩短码会被准确拦截', () {
+      expect(
+        () => ConfigBackupCodec.decode('SFBK1:'),
+        throwsA(isA<ConfigBackupException>()),
+      );
+      expect(
+        () => ConfigBackupCodec.decode('SFBK1:not_valid_gzip_data'),
+        throwsA(isA<ConfigBackupException>()),
+      );
+      final validCompact = ConfigBackupCodec.encodeCompact(
+        customRules: [
+          CategoryRuleModel(
+            id: 'trunc-1',
+            name: '截断测试分类',
+            description: '用于验证压缩短码截断与损坏拦截',
+            priority: 1,
+            targetFolder: 'Pictures/Sorted/截断测试分类',
+            colorValue: 0xFF3B5BFF,
+            sortOrder: 1,
+            updatedAt: DateTime.utc(2026, 4, 1),
+          ),
+        ],
+        settings: const AppSettings(),
+      );
+      final truncated =
+          validCompact.substring(0, (validCompact.length * 0.6).round());
+      expect(
+        () => ConfigBackupCodec.decode(truncated),
+        throwsA(isA<ConfigBackupException>()),
+      );
     });
   });
 
@@ -617,11 +686,12 @@ void main() {
       await tester.tap(find.text('配置备份与恢复'));
       await tester.pumpAndSettle();
 
-      expect(find.text('复制备份 JSON'), findsOneWidget);
+      expect(find.text('复制备份码'), findsOneWidget);
       expect(find.text('写入本机备份文件'), findsOneWidget);
+      expect(find.text('从本机备份文件恢复'), findsOneWidget);
 
-      // 输入有效备份 JSON 并校验预览 -> 确认导入
-      final backupJson = ConfigBackupCodec.encode(
+      // 输入有效 SFBK1: 压缩备份短码并校验预览 -> 确认导入
+      final backupCode = ConfigBackupCodec.encodeCompact(
         customRules: [
           CategoryRuleModel(
             id: 'imp-r1',
@@ -639,7 +709,7 @@ void main() {
           customSensitiveKeywords: ['私密合同'],
         ),
       );
-      await tester.enterText(find.byType(TextField).last, backupJson);
+      await tester.enterText(find.byType(TextField).last, backupCode);
       await tester.tap(find.text('校验并预览'));
       await tester.pumpAndSettle();
 
@@ -650,6 +720,105 @@ void main() {
 
       final saved = await db.getAllCategories(includeSystem: false);
       expect(saved.map((e) => e.name), contains('旅行风景'));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('ConfigBackupSheet 列出本机 backups/*.json 并支持一键加载恢复',
+        (tester) async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+
+      final tempDir = Directory.systemTemp.createTempSync('starfolio_bak_');
+      addTearDown(() {
+        if (tempDir.existsSync()) {
+          tempDir.deleteSync(recursive: true);
+        }
+      });
+
+      final olderJson = ConfigBackupCodec.encode(
+        customRules: [
+          CategoryRuleModel(
+            id: 'local-old',
+            name: '旧备份分类',
+            description: '旧文件',
+            priority: 1,
+            targetFolder: 'Pictures/Sorted/旧备份分类',
+            colorValue: 0xFF0EA5E9,
+            sortOrder: 1,
+            updatedAt: DateTime.utc(2026, 3, 1),
+          ),
+        ],
+        settings: const AppSettings(apiKey: 'sk-should-never-appear'),
+        exportedAt: DateTime.utc(2026, 3, 1, 9, 0),
+      );
+      final newerJson = ConfigBackupCodec.encode(
+        customRules: [
+          CategoryRuleModel(
+            id: 'local-new',
+            name: '本机一键恢复分类',
+            description: '来自本机备份文件',
+            priority: 1,
+            targetFolder: 'Pictures/Sorted/本机一键恢复分类',
+            colorValue: 0xFF7C3AED,
+            sortOrder: 1,
+            updatedAt: DateTime.utc(2026, 4, 2),
+          ),
+        ],
+        settings: const AppSettings(apiKey: 'sk-should-never-appear'),
+        exportedAt: DateTime.utc(2026, 4, 2, 12, 0),
+      );
+
+      final olderFile =
+          File(p.join(tempDir.path, 'starfolio_backup_20260301_090000.json'));
+      final newerFile =
+          File(p.join(tempDir.path, 'starfolio_backup_20260402_120000.json'));
+      olderFile.writeAsStringSync(olderJson, encoding: utf8);
+      newerFile.writeAsStringSync(newerJson, encoding: utf8);
+      olderFile.setLastModifiedSync(DateTime(2026, 3, 1, 9, 0));
+      newerFile.setLastModifiedSync(DateTime(2026, 4, 2, 12, 0));
+
+      tester.view.devicePixelRatio = 2.75;
+      tester.view.physicalSize = const Size(1080, 2340);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [appDatabaseProvider.overrideWithValue(db)],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: ConfigBackupSheet(
+                backupDirectoryResolver: () async => tempDir,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 验证最新文件排在较早文件之前
+      final newerFinder = find.text('starfolio_backup_20260402_120000.json');
+      final olderFinder = find.text('starfolio_backup_20260301_090000.json');
+      expect(newerFinder, findsOneWidget);
+      expect(olderFinder, findsOneWidget);
+      expect(
+        tester.getTopLeft(newerFinder).dy,
+        lessThan(tester.getTopLeft(olderFinder).dy),
+      );
+
+      // 点击本机文件条目直接加载并自动校验预览
+      await tester.tap(newerFinder);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('已加载本机文件'), findsOneWidget);
+      expect(find.textContaining('校验通过'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('确认导入'));
+      await tester.tap(find.text('确认导入'));
+      await tester.pumpAndSettle();
+
+      final saved = await db.getAllCategories(includeSystem: false);
+      expect(saved.map((e) => e.name), contains('本机一键恢复分类'));
       expect(tester.takeException(), isNull);
     });
   });

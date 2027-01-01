@@ -69,7 +69,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
   bool _customTemplateOpen = false;
   bool _automationOpen = false;
   bool _classifyAdvancedOpen = false;
+  bool _developerSectionOpen = true;
   bool _syncedFromSettings = false;
+  int _versionTapCount = 0;
+  DateTime? _lastVersionTapAt;
 
   @override
   bool get wantKeepAlive => true;
@@ -353,8 +356,52 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => const _ConfigBackupSheet(),
+      builder: (_) => const ConfigBackupSheet(),
     );
+  }
+
+  Future<void> _handleVersionTap() async {
+    final current = ref.read(settingsProvider);
+    if (current.developerModeEnabled) {
+      showAppSnackBar(context, '当前已处于开发者模式');
+      return;
+    }
+    final now = DateTime.now();
+    if (_lastVersionTapAt == null ||
+        now.difference(_lastVersionTapAt!) > const Duration(seconds: 2)) {
+      _versionTapCount = 1;
+    } else {
+      _versionTapCount++;
+    }
+    _lastVersionTapAt = now;
+
+    if (_versionTapCount >= 5) {
+      _versionTapCount = 0;
+      _lastVersionTapAt = null;
+      setState(() => _developerSectionOpen = true);
+      await ref
+          .read(settingsProvider.notifier)
+          .update(current.copyWith(developerModeEnabled: true));
+      if (!mounted) return;
+      showAppSnackBar(context, '已进入开发者模式');
+      return;
+    }
+    if (_versionTapCount >= 3) {
+      final remaining = 5 - _versionTapCount;
+      showAppSnackBar(context, '再点 $remaining 次进入开发者模式');
+    }
+  }
+
+  Future<void> _exitDeveloperMode() async {
+    final current = ref.read(settingsProvider);
+    ref.read(previewFirstLaunchProvider.notifier).state = false;
+    _versionTapCount = 0;
+    _lastVersionTapAt = null;
+    await ref
+        .read(settingsProvider.notifier)
+        .update(current.copyWith(developerModeEnabled: false));
+    if (!mounted) return;
+    showAppSnackBar(context, '已退出开发者模式');
   }
 
   Future<void> _toggleAutoPhysical(bool enabled) async {
@@ -369,7 +416,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
           builder: (ctx) => AlertDialog(
             title: const Text('开启所有文件访问权限'),
             content: const Text(
-              '开启自动整理需要文件管理权限。仅在 AI 把握度 ≥ 85% 时执行，且全程记录账本支持一键撤销。',
+              '开启自动物理整理需要文件管理权限。归入自定义分类的照片将自动整理，全程记录账本支持一键撤销。',
             ),
             actions: [
               TextButton(
@@ -395,23 +442,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
   }
 
   Future<void> _syncBackgroundSchedules({
-    bool? scanEnabled,
-    int? scanIntervalMinutes,
-    String? autoClassifyMode,
+    required String autoClassifyMode,
   }) async {
     final current = ref.read(settingsProvider);
     final next = current.copyWith(
-      backgroundScanEnabled: scanEnabled ?? current.backgroundScanEnabled,
-      backgroundScanIntervalMinutes:
-          scanIntervalMinutes ?? current.backgroundScanIntervalMinutes,
-      backgroundAutoClassifyMode:
-          autoClassifyMode ?? current.backgroundAutoClassifyMode,
+      backgroundScanEnabled: false,
+      backgroundAutoClassifyMode: autoClassifyMode,
     );
     await ref.read(settingsProvider.notifier).update(next);
     try {
       await ref.read(backgroundSyncServiceProvider).syncSchedules(
-            scanEnabled: next.backgroundScanEnabled,
-            scanIntervalMinutes: next.backgroundScanIntervalMinutes,
+            scanEnabled: false,
             autoClassifyMode: next.backgroundAutoClassifyMode,
           );
     } catch (_) {
@@ -419,21 +460,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
     }
   }
 
-  String _formatScanInterval(int minutes) {
-    if (minutes >= 60 && minutes % 60 == 0) {
-      return '${minutes ~/ 60} 小时';
-    }
-    return '$minutes 分钟';
-  }
-
   String _autoClassifyModeHint(String mode) {
     switch (mode) {
       case BackgroundAutoClassifyMode.chargingWifi:
-        return '仅在充电且连接 Wi-Fi 时后台自动整理新图（每小时检查，每轮最多 20 张）';
+        return '仅在充电且连接 Wi-Fi 时自动整理「待归类」中的照片（每小时检查，每轮最多 20 张）';
       case BackgroundAutoClassifyMode.realtime:
-        return '前台感知新图自动整理，后台每 15 分钟兜底（消耗网络流量，每轮最多 20 张）';
+        return '前台感知新图自动整理「待归类」中的照片，后台每 15 分钟兜底（消耗网络流量，每轮最多 20 张）';
       default:
-        return '仅在你手动点击「AI 整理」时调用云端模型';
+        return '仅整理「待归类」中的照片；当前仅在你手动点击「AI 整理」时调用云端模型';
     }
   }
 
@@ -1079,37 +1113,68 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                             children: [
                               SwitchListTile(
                                 contentPadding: EdgeInsets.zero,
-                                title: const Text('高把握度自动物理整理'),
-                                subtitle: const Text('≥ 85% 自动处理，全程记录可撤销'),
+                                title: const Text('自动物理整理'),
+                                subtitle: const Text(
+                                  '开启后，归入自定义分类的照片将自动整理，全程记录可撤销',
+                                ),
                                 value: settings.autoPhysicalOrganize,
                                 onChanged: _toggleAutoPhysical,
                               ),
                               AnimatedExpandableSection(
                                 expanded: settings.autoPhysicalOrganize,
                                 child: Padding(
-                                  padding: const EdgeInsets.only(bottom: 8),
-                                  child: Wrap(
-                                    spacing: 8,
-                                    runSpacing: 6,
-                                    children: [
-                                      for (final mode in const [
-                                        PhysicalActionType.moveAndRename,
-                                        PhysicalActionType.move,
-                                        PhysicalActionType.rename,
-                                      ])
-                                        ChoiceChip(
+                                  padding: const EdgeInsets.only(bottom: 10),
+                                  child: SizedBox(
+                                    width: double.infinity,
+                                    child: SegmentedButton<String>(
+                                      key: const ValueKey(
+                                        'physical_action_mode_segmented',
+                                      ),
+                                      showSelectedIcon: false,
+                                      style: const ButtonStyle(
+                                        visualDensity: VisualDensity.compact,
+                                        padding: WidgetStatePropertyAll(
+                                          EdgeInsets.symmetric(horizontal: 6),
+                                        ),
+                                      ),
+                                      segments: const [
+                                        ButtonSegment(
+                                          value:
+                                              PhysicalActionType.moveAndRename,
                                           label: Text(
-                                              PhysicalActionType.label(mode)),
-                                          selected:
-                                              settings.physicalActionMode ==
-                                                  mode,
-                                          onSelected: (_) => notifier.update(
-                                            settings.copyWith(
-                                              physicalActionMode: mode,
-                                            ),
+                                            '移动并重命名',
+                                            maxLines: 1,
+                                            softWrap: false,
+                                            overflow: TextOverflow.ellipsis,
                                           ),
                                         ),
-                                    ],
+                                        ButtonSegment(
+                                          value: PhysicalActionType.move,
+                                          label: Text(
+                                            '仅移动',
+                                            maxLines: 1,
+                                            softWrap: false,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                        ButtonSegment(
+                                          value: PhysicalActionType.rename,
+                                          label: Text(
+                                            '仅重命名',
+                                            maxLines: 1,
+                                            softWrap: false,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
+                                      selected: {settings.physicalActionMode},
+                                      onSelectionChanged: (next) =>
+                                          notifier.update(
+                                        settings.copyWith(
+                                          physicalActionMode: next.first,
+                                        ),
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
@@ -1121,41 +1186,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                                 value: settings.cameraVirtualOnly,
                                 onChanged: (v) => notifier.update(
                                   settings.copyWith(cameraVirtualOnly: v),
-                                ),
-                              ),
-                              SwitchListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: const Text('后台定时自动扫描'),
-                                subtitle: Text(
-                                  '每 ${_formatScanInterval(settings.backgroundScanIntervalMinutes)} 扫描新图入「待归类」并查重（无需充电和 Wi-Fi）',
-                                ),
-                                value: settings.backgroundScanEnabled,
-                                onChanged: (v) =>
-                                    _syncBackgroundSchedules(scanEnabled: v),
-                              ),
-                              AnimatedExpandableSection(
-                                expanded: settings.backgroundScanEnabled,
-                                child: Padding(
-                                  padding: const EdgeInsets.only(bottom: 10),
-                                  child: Wrap(
-                                    spacing: 8,
-                                    runSpacing: 6,
-                                    children: [
-                                      for (final mins in AppDefaults
-                                          .backgroundScanIntervalOptionsMinutes)
-                                        ChoiceChip(
-                                          label:
-                                              Text(_formatScanInterval(mins)),
-                                          selected: settings
-                                                  .backgroundScanIntervalMinutes ==
-                                              mins,
-                                          onSelected: (_) =>
-                                              _syncBackgroundSchedules(
-                                            scanIntervalMinutes: mins,
-                                          ),
-                                        ),
-                                    ],
-                                  ),
                                 ),
                               ),
                               const Divider(height: 12),
@@ -1306,7 +1336,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                             children: [
                               Expanded(
                                 child: Text(
-                                  '进阶识别与开发者工具（阈值 / 并发 / 日志）',
+                                  '高级识别偏好（阈值 / 并发）',
                                   style: Theme.of(context)
                                       .textTheme
                                       .bodySmall
@@ -1410,25 +1440,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                                   settings.copyWith(concurrency: v.round()),
                                 ),
                               ),
-                              const Divider(height: 20),
-                              SwitchListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: const Text('开发者 AI 诊断日志'),
-                                subtitle: const Text(
-                                  '仅本地脱敏记录输入输出，不存密钥、原图或敏感拦截正文',
-                                ),
-                                value: settings.aiDiagnosticLogEnabled,
-                                onChanged: (v) => notifier.update(
-                                  settings.copyWith(aiDiagnosticLogEnabled: v),
-                                ),
-                              ),
-                              ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: const Text('查看与导出诊断日志'),
-                                trailing:
-                                    const Icon(Icons.chevron_right_rounded),
-                                onTap: _openDiagnosticLogs,
-                              ),
                               const Divider(),
                               ListTile(
                                 contentPadding: EdgeInsets.zero,
@@ -1485,6 +1496,171 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                         ),
                         const SizedBox(width: 2),
                         const Icon(Icons.chevron_right_rounded, size: 18),
+                      ],
+                    ),
+                  ),
+                  if (settings.developerModeEnabled) ...[
+                    const SizedBox(height: 12),
+                    GlassSurfaceCard(
+                      key: const ValueKey('settings_developer_options_card'),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () => setState(
+                              () =>
+                                  _developerSectionOpen = !_developerSectionOpen,
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 2),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.developer_mode_rounded,
+                                    size: 18,
+                                    color: g.accent,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      '开发者选项',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleSmall
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                    ),
+                                  ),
+                                  AnimatedExpandArrow(
+                                    expanded: _developerSectionOpen,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          AnimatedExpandableSection(
+                            expanded: _developerSectionOpen,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                const SizedBox(height: 6),
+                                SwitchListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  title: const Text('切换为首次使用状态（预览新手引导）'),
+                                  subtitle: const Text(
+                                    '仅在首页预览冷启动新手引导，绝不删除 API Key、规则或相册数据',
+                                  ),
+                                  value: ref.watch(previewFirstLaunchProvider),
+                                  onChanged: (v) {
+                                    ref
+                                        .read(
+                                          previewFirstLaunchProvider.notifier,
+                                        )
+                                        .state = v;
+                                    showAppSnackBar(
+                                      context,
+                                      v
+                                          ? '已开启首次使用预览，返回相册首页即可查看'
+                                          : '已关闭首次使用预览',
+                                    );
+                                  },
+                                ),
+                                const Divider(height: 12),
+                                SwitchListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  title: const Text('开发者 AI 诊断日志'),
+                                  subtitle: const Text(
+                                    '仅本地脱敏记录输入输出，不存密钥、原图或敏感拦截正文',
+                                  ),
+                                  value: settings.aiDiagnosticLogEnabled,
+                                  onChanged: (v) => notifier.update(
+                                    settings.copyWith(
+                                      aiDiagnosticLogEnabled: v,
+                                    ),
+                                  ),
+                                ),
+                                ListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  title: const Text('查看与导出诊断日志'),
+                                  trailing: const Icon(
+                                    Icons.chevron_right_rounded,
+                                  ),
+                                  onTap: _openDiagnosticLogs,
+                                ),
+                                const Divider(height: 12),
+                                OutlinedButton.icon(
+                                  onPressed: _exitDeveloperMode,
+                                  icon: const Icon(
+                                    Icons.logout_rounded,
+                                    size: 18,
+                                  ),
+                                  label: const Text('退出开发者模式'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  // 6. 当前版本（连点 5 次进入开发者模式）
+                  GlassSurfaceCard(
+                    key: const ValueKey('settings_version_tile'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 14,
+                    ),
+                    onTap: _handleVersionTap,
+                    child: Row(
+                      children: [
+                        Text(
+                          '当前版本',
+                          style: Theme.of(context)
+                              .textTheme
+                              .bodyMedium
+                              ?.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                        if (settings.developerModeEnabled) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: g.accentSoft,
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                            child: Text(
+                              '开发者',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: g.accent,
+                              ),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            AppDefaults.appVersionDisplay,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.end,
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant,
+                                ),
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -2391,22 +2567,53 @@ class _DefaultFolderOpenerSheetState
   }
 }
 
-/// 配置备份与恢复弹窗：支持复制 JSON、保存本机文件、剪贴板粘贴校验预览与合并/覆盖导入（严禁包含 API Key）。
-class _ConfigBackupSheet extends ConsumerStatefulWidget {
-  const _ConfigBackupSheet();
+class _LocalBackupFileEntry {
+  const _LocalBackupFileEntry({
+    required this.file,
+    required this.fileName,
+    required this.sizeBytes,
+    required this.modifiedAt,
+  });
 
-  @override
-  ConsumerState<_ConfigBackupSheet> createState() => _ConfigBackupSheetState();
+  final File file;
+  final String fileName;
+  final int sizeBytes;
+  final DateTime modifiedAt;
 }
 
-class _ConfigBackupSheetState extends ConsumerState<_ConfigBackupSheet> {
+/// 配置备份与恢复弹窗：支持复制压缩短码（`SFBK1:`）、保存本机 JSON 文件、
+/// 枚举本机 `backups/*.json` 一键恢复、剪贴板完整粘贴校验预览与合并/覆盖导入（严禁包含 API Key）。
+class ConfigBackupSheet extends ConsumerStatefulWidget {
+  const ConfigBackupSheet({
+    super.key,
+    this.backupDirectoryResolver,
+  });
+
+  /// 可选自定义备份目录解析器（测试环境可注入临时目录，生产环境默认 `<appDocs>/backups`）。
+  final Future<Directory> Function()? backupDirectoryResolver;
+
+  @override
+  ConsumerState<ConfigBackupSheet> createState() => _ConfigBackupSheetState();
+}
+
+class _ConfigBackupSheetState extends ConsumerState<ConfigBackupSheet> {
   final _importController = TextEditingController();
   bool _exporting = false;
   bool _importing = false;
+  bool _loadingLocalBackups = false;
   String? _savedFilePath;
+  String _pastedPayload = '';
+  String? _payloadSourceLabel;
   String? _parseError;
   ConfigBackupPayload? _parsedBackup;
   BackupImportMode _mode = BackupImportMode.mergeKeepExisting;
+  List<_LocalBackupFileEntry> _localBackups = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadLocalBackups();
+  }
 
   @override
   void dispose() {
@@ -2414,24 +2621,100 @@ class _ConfigBackupSheetState extends ConsumerState<_ConfigBackupSheet> {
     super.dispose();
   }
 
-  Future<String> _buildBackupJson() async {
+  Future<Directory> _resolveBackupDir({bool create = false}) async {
+    final dir = widget.backupDirectoryResolver != null
+        ? await widget.backupDirectoryResolver!()
+        : Directory(
+            p.join((await getApplicationDocumentsDirectory()).path, 'backups'),
+          );
+    if (create && !dir.existsSync()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
+  }
+
+  Future<void> _loadLocalBackups() async {
+    if (!mounted) return;
+    setState(() => _loadingLocalBackups = true);
+    try {
+      final backupDir = await _resolveBackupDir();
+      if (!backupDir.existsSync()) {
+        if (!mounted) return;
+        setState(() {
+          _localBackups = const [];
+          _loadingLocalBackups = false;
+        });
+        return;
+      }
+      final entries = <_LocalBackupFileEntry>[];
+      for (final entity in backupDir.listSync(followLinks: false)) {
+        if (entity is! File) continue;
+        final name = p.basename(entity.path);
+        if (!name.toLowerCase().endsWith('.json')) continue;
+        try {
+          final stat = entity.statSync();
+          entries.add(
+            _LocalBackupFileEntry(
+              file: entity,
+              fileName: name,
+              sizeBytes: stat.size,
+              modifiedAt: stat.modified,
+            ),
+          );
+        } catch (_) {
+          // 跳过不可读的单条文件
+        }
+      }
+      entries.sort((a, b) {
+        final timeCmp = b.modifiedAt.compareTo(a.modifiedAt);
+        if (timeCmp != 0) return timeCmp;
+        return b.fileName.compareTo(a.fileName);
+      });
+      if (!mounted) return;
+      setState(() {
+        _localBackups = entries;
+        _loadingLocalBackups = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _localBackups = const [];
+        _loadingLocalBackups = false;
+      });
+    }
+  }
+
+  Future<({String compactCode, String prettyJson})> _buildBackupOutputs() async {
     final rules = await ref
         .read(appDatabaseProvider)
         .getAllCategories(includeSystem: false);
     final settings = ref.read(settingsProvider);
-    return ConfigBackupCodec.encode(
-      customRules: rules,
-      settings: settings,
+    final now = DateTime.now();
+    return (
+      compactCode: ConfigBackupCodec.encodeCompact(
+        customRules: rules,
+        settings: settings,
+        exportedAt: now,
+      ),
+      prettyJson: ConfigBackupCodec.encode(
+        customRules: rules,
+        settings: settings,
+        exportedAt: now,
+        pretty: true,
+      ),
     );
   }
 
-  Future<void> _copyBackupJson() async {
+  Future<void> _copyBackupCode() async {
     setState(() => _exporting = true);
     try {
-      final jsonText = await _buildBackupJson();
-      await Clipboard.setData(ClipboardData(text: jsonText));
+      final out = await _buildBackupOutputs();
+      await Clipboard.setData(ClipboardData(text: out.compactCode));
       if (!mounted) return;
-      showAppSnackBar(context, '已复制配置备份 JSON 到剪贴板（不含 API Key）');
+      showAppSnackBar(
+        context,
+        '已复制压缩备份码到剪贴板（${out.compactCode.length} 字符，不含 API Key）',
+      );
     } catch (e) {
       if (!mounted) return;
       showAppSnackBar(context, '导出失败：$e');
@@ -2443,12 +2726,8 @@ class _ConfigBackupSheetState extends ConsumerState<_ConfigBackupSheet> {
   Future<void> _saveBackupFile() async {
     setState(() => _exporting = true);
     try {
-      final jsonText = await _buildBackupJson();
-      final docDir = await getApplicationDocumentsDirectory();
-      final backupDir = Directory(p.join(docDir.path, 'backups'));
-      if (!backupDir.existsSync()) {
-        await backupDir.create(recursive: true);
-      }
+      final out = await _buildBackupOutputs();
+      final backupDir = await _resolveBackupDir(create: true);
       final now = DateTime.now();
       final stamp = '${now.year.toString().padLeft(4, '0')}'
           '${now.month.toString().padLeft(2, '0')}'
@@ -2458,9 +2737,11 @@ class _ConfigBackupSheetState extends ConsumerState<_ConfigBackupSheet> {
           '${now.second.toString().padLeft(2, '0')}';
       final filePath =
           p.join(backupDir.path, 'starfolio_backup_$stamp.json');
-      await File(filePath).writeAsString(jsonText, encoding: utf8);
+      await File(filePath).writeAsString(out.prettyJson, encoding: utf8);
       if (!mounted) return;
       setState(() => _savedFilePath = filePath);
+      await _loadLocalBackups();
+      if (!mounted) return;
       showAppSnackBar(context, '已写入备份文件：starfolio_backup_$stamp.json');
     } catch (e) {
       if (!mounted) return;
@@ -2470,22 +2751,104 @@ class _ConfigBackupSheetState extends ConsumerState<_ConfigBackupSheet> {
     }
   }
 
+  String _safePreviewText(String fullText) {
+    if (fullText.runes.length <= 1600) {
+      return fullText;
+    }
+    final head = String.fromCharCodes(fullText.runes.take(140));
+    return '$head…（已完整读取 ${fullText.length} 字符，校验时将使用完整原文）';
+  }
+
   Future<void> _pasteFromClipboard() async {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
-    final text = data?.text?.trim() ?? '';
+    final text = data?.text?.replaceFirst('\uFEFF', '').trim() ?? '';
     if (!mounted) return;
     if (text.isEmpty) {
       showAppSnackBar(context, '剪贴板中没有文本内容');
       return;
     }
-    _importController.text = text;
-    _validateInput();
+    _pastedPayload = text;
+    _payloadSourceLabel = ConfigBackupCodec.isCompactCode(text)
+        ? '已读取剪贴板压缩备份码（${text.length} 字符）'
+        : '已读取剪贴板完整内容（${text.length} 字符）';
+    _importController.text = _safePreviewText(text);
+    _validatePayload(text);
+  }
+
+  void _loadFromLocalBackupFile(_LocalBackupFileEntry entry) {
+    try {
+      final raw = entry.file.readAsStringSync(encoding: utf8);
+      final cleaned = raw.replaceFirst('\uFEFF', '').trim();
+      _pastedPayload = cleaned;
+      _payloadSourceLabel = '已加载本机文件：${entry.fileName}';
+      _importController.text = _safePreviewText(cleaned);
+      _validatePayload(cleaned);
+    } catch (e) {
+      setState(() {
+        _parsedBackup = null;
+        _parseError = '读取本机备份文件失败：$e';
+      });
+    }
+  }
+
+  Future<void> _copyCompactCodeFromLocalFile(
+    _LocalBackupFileEntry entry,
+  ) async {
+    try {
+      final raw = entry.file.readAsStringSync(encoding: utf8);
+      final parsed = ConfigBackupCodec.decode(raw);
+      final compact = ConfigBackupCodec.encodeCompact(
+        customRules: parsed.rules
+            .map(
+              (item) => CategoryRuleModel(
+                id: item.id,
+                name: item.name,
+                description: item.description,
+                negativeHint: item.negativeHint,
+                priority: item.priority,
+                referenceImages: item.referenceImageNames,
+                visualAnchorSummary: item.visualAnchorSummary,
+                targetFolder: item.targetFolder,
+                colorValue: item.colorValue,
+                enabled: item.enabled,
+                isSystem: false,
+                pinned: item.pinned,
+                sortOrder: item.sortOrder,
+                updatedAt: item.updatedAt,
+              ),
+            )
+            .toList(growable: false),
+        settings: AppSettings(
+          characterGlossary: parsed.characterGlossary,
+          customSensitiveKeywords: parsed.customSensitiveKeywords,
+          namingTemplate: parsed.namingTemplate,
+          confidenceThreshold: parsed.confidenceThreshold,
+          referenceVerifyMaxConfidence: parsed.referenceVerifyMaxConfidence,
+        ),
+        exportedAt: parsed.exportedAt,
+      );
+      await Clipboard.setData(ClipboardData(text: compact));
+      if (!mounted) return;
+      showAppSnackBar(
+        context,
+        '已复制 ${entry.fileName} 的压缩备份码（${compact.length} 字符）',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showAppSnackBar(context, '读取失败：$e');
+    }
   }
 
   void _validateInput() {
+    final effective =
+        _pastedPayload.trim().isNotEmpty ? _pastedPayload : _importController.text;
+    _validatePayload(effective);
+  }
+
+  void _validatePayload(String rawPayload) {
     FocusManager.instance.primaryFocus?.unfocus();
     try {
-      final parsed = ConfigBackupCodec.decode(_importController.text);
+      final parsed = ConfigBackupCodec.decode(rawPayload);
       setState(() {
         _parsedBackup = parsed;
         _parseError = null;
@@ -2565,6 +2928,14 @@ class _ConfigBackupSheetState extends ConsumerState<_ConfigBackupSheet> {
     return '$y-$m-$d $h:$min';
   }
 
+  String _formatFileSize(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    }
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -2602,7 +2973,7 @@ class _ConfigBackupSheetState extends ConsumerState<_ConfigBackupSheet> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '支持备份非系统分类规则、常驻角色词典、自定义敏感词、命名模板与识别阈值；严禁且绝不导出本机 API Key。',
+                  '支持复制单行压缩备份码（防剪贴板截断）与写入本机 JSON 备份文件；严禁且绝不导出本机 API Key。',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: scheme.onSurfaceVariant,
                       ),
@@ -2632,9 +3003,9 @@ class _ConfigBackupSheetState extends ConsumerState<_ConfigBackupSheet> {
                         runSpacing: 8,
                         children: [
                           FilledButton.icon(
-                            onPressed: _exporting ? null : _copyBackupJson,
+                            onPressed: _exporting ? null : _copyBackupCode,
                             icon: const Icon(Icons.copy_rounded, size: 17),
-                            label: const Text('复制备份 JSON'),
+                            label: const Text('复制备份码'),
                           ),
                           OutlinedButton.icon(
                             onPressed: _exporting ? null : _saveBackupFile,
@@ -2673,7 +3044,144 @@ class _ConfigBackupSheetState extends ConsumerState<_ConfigBackupSheet> {
                         children: [
                           Expanded(
                             child: Text(
-                              '从 JSON 恢复配置',
+                              '从本机备份文件恢复',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleSmall
+                                  ?.copyWith(fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: '刷新本机备份列表',
+                            visualDensity: VisualDensity.compact,
+                            onPressed:
+                                _loadingLocalBackups ? null : _loadLocalBackups,
+                            icon: const Icon(Icons.refresh_rounded, size: 18),
+                          ),
+                        ],
+                      ),
+                      if (_loadingLocalBackups)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Text(
+                            '正在读取本机备份列表…',
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(color: scheme.onSurfaceVariant),
+                          ),
+                        )
+                      else if (_localBackups.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(
+                            '暂无本机备份文件，点击上方「写入本机备份文件」即可保存到本地列表。',
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(color: scheme.onSurfaceVariant),
+                          ),
+                        )
+                      else ...[
+                        const SizedBox(height: 6),
+                        for (var i = 0; i < _localBackups.length; i++) ...[
+                          if (i > 0) const SizedBox(height: 6),
+                          Material(
+                            type: MaterialType.transparency,
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () =>
+                                  _loadFromLocalBackupFile(_localBackups[i]),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: g.subtleFill,
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.description_outlined,
+                                      size: 18,
+                                      color: g.accent,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            _localBackups[i].fileName,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .bodySmall
+                                                ?.copyWith(
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            '${_formatFileSize(_localBackups[i].sizeBytes)} · ${_formatExportTime(_localBackups[i].modifiedAt)}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .labelSmall
+                                                ?.copyWith(
+                                                  color:
+                                                      scheme.onSurfaceVariant,
+                                                ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    IconButton(
+                                      tooltip: '复制压缩备份码',
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: () =>
+                                          _copyCompactCodeFromLocalFile(
+                                        _localBackups[i],
+                                      ),
+                                      icon: const Icon(
+                                        Icons.copy_rounded,
+                                        size: 16,
+                                      ),
+                                    ),
+                                    Text(
+                                      '加载',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: g.accent,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                GlassSurfaceCard(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '从备份码或 JSON 恢复',
                               style: Theme.of(context)
                                   .textTheme
                                   .titleSmall
@@ -2697,6 +3205,29 @@ class _ConfigBackupSheetState extends ConsumerState<_ConfigBackupSheet> {
                           ),
                         ],
                       ),
+                      if (_payloadSourceLabel != null) ...[
+                        const SizedBox(height: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: g.accentSoft,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            _payloadSourceLabel!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: g.accent,
+                            ),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 6),
                       TextField(
                         controller: _importController,
@@ -2707,12 +3238,16 @@ class _ConfigBackupSheetState extends ConsumerState<_ConfigBackupSheet> {
                           fontFamily: 'monospace',
                         ),
                         decoration: const InputDecoration(
-                          hintText: '在此粘贴完整的星匣相册备份 JSON 文本…',
+                          hintText: '在此粘贴 SFBK1: 备份码或完整 JSON 配置文本…',
                           isDense: true,
                         ),
-                        onChanged: (_) {
-                          if (_parsedBackup != null || _parseError != null) {
+                        onChanged: (value) {
+                          _pastedPayload = value;
+                          if (_payloadSourceLabel != null ||
+                              _parsedBackup != null ||
+                              _parseError != null) {
                             setState(() {
+                              _payloadSourceLabel = null;
                               _parsedBackup = null;
                               _parseError = null;
                             });

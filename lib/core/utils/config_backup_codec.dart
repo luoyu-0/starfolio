@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:uuid/uuid.dart';
@@ -220,6 +221,10 @@ abstract final class ConfigBackupCodec {
   static const String appId = 'starfolio';
   static const int currentSchemaVersion = 1;
 
+  /// 紧凑压缩备份短码前缀：`SFBK1:` + `base64Url(gzip(utf8(compactJson)))`。
+  /// 单行无换行且体积较缩进 JSON 缩小 65%~75%，避免移动端剪贴板或输入法截断。
+  static const String compactPrefix = 'SFBK1:';
+
   static const Set<String> _forbiddenSecretKeys = {
     'api_key',
     'apikey',
@@ -298,11 +303,54 @@ abstract final class ConfigBackupCodec {
     return jsonEncode(envelope);
   }
 
-  /// 解析并校验备份 JSON（验证 JSON 合法性、schema_version、结构与 SHA-256 checksum）。
+  /// 将当前非系统规则与非敏感配置编码为单行压缩备份短码（`SFBK1:` 前缀）。
+  /// 绝对不读取或包含 `settings.apiKey`。
+  static String encodeCompact({
+    required List<CategoryRuleModel> customRules,
+    required AppSettings settings,
+    DateTime? exportedAt,
+  }) {
+    final compactJson = encode(
+      customRules: customRules,
+      settings: settings,
+      exportedAt: exportedAt,
+      pretty: false,
+    );
+    final compressed = gzip.encode(utf8.encode(compactJson));
+    final encoded = base64UrlEncode(compressed);
+    return '$compactPrefix$encoded';
+  }
+
+  /// 判断输入文本是否为 `SFBK1:` 压缩备份短码。
+  static bool isCompactCode(String rawInput) {
+    final cleaned = rawInput.replaceFirst('\uFEFF', '').trim();
+    return cleaned.startsWith(compactPrefix);
+  }
+
+  /// 解析并校验备份内容：无缝支持 `SFBK1:` 压缩短码与原始明文 JSON（自动清理首尾空白与 BOM）。
   static ConfigBackupPayload decode(String rawJson) {
-    final trimmed = rawJson.trim();
+    var trimmed = rawJson.replaceFirst('\uFEFF', '').trim();
     if (trimmed.isEmpty) {
-      throw const ConfigBackupException('备份内容为空，请先粘贴有效的 JSON 配置文本');
+      throw const ConfigBackupException('备份内容为空，请先粘贴有效的备份码或 JSON 配置文本');
+    }
+
+    if (trimmed.startsWith(compactPrefix)) {
+      final body = trimmed
+          .substring(compactPrefix.length)
+          .replaceAll(RegExp(r'\s+'), '');
+      if (body.isEmpty) {
+        throw const ConfigBackupException('备份码内容不完整，请确认已完整复制');
+      }
+      try {
+        final normalized = base64Url.normalize(body);
+        final compressed = base64Url.decode(normalized);
+        final jsonBytes = gzip.decode(compressed);
+        trimmed = utf8.decode(jsonBytes).replaceFirst('\uFEFF', '').trim();
+      } on FormatException {
+        throw const ConfigBackupException('备份码格式损坏，请确认已完整复制全部文本');
+      } catch (_) {
+        throw const ConfigBackupException('备份码解压失败，内容可能被截断或损坏');
+      }
     }
 
     final Object? decoded;
@@ -311,7 +359,7 @@ abstract final class ConfigBackupCodec {
     } on FormatException {
       throw const ConfigBackupException('JSON 格式损坏，请确认已完整复制全部文本');
     } catch (_) {
-      throw const ConfigBackupException('无法解析备份内容，请检查是否为有效 JSON');
+      throw const ConfigBackupException('无法解析备份内容，请检查是否为有效备份码或 JSON');
     }
 
     if (decoded is! Map) {

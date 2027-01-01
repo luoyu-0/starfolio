@@ -884,6 +884,10 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
     final summariesAsync = ref.watch(categorySummariesProvider);
     final stats = ref.watch(libraryStatsProvider).valueOrNull;
     final hasApiKey = ref.watch(settingsProvider.select((s) => s.hasApiKey));
+    final developerModeEnabled =
+        ref.watch(settingsProvider.select((s) => s.developerModeEnabled));
+    final previewFirstLaunch =
+        developerModeEnabled && ref.watch(previewFirstLaunchProvider);
     final pipeline = ref.watch(classificationPipelineProvider);
     final g = StarfolioGlassTheme.of(context);
     final useBottomInset = MediaQuery.sizeOf(context).width < 720;
@@ -934,7 +938,9 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                stats != null && stats.totalPhotos > 0
+                                !previewFirstLaunch &&
+                                        stats != null &&
+                                        stats.totalPhotos > 0
                                     ? '已索引 ${stats.totalPhotos} 张 · 待归类 ${stats.pendingCount} 张'
                                     : '本地索引相册，原文件默认零改动',
                                 maxLines: 1,
@@ -1024,6 +1030,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                   videoCount: stats?.videoCount ?? 0,
                   hasApiKey: hasApiKey,
                   hasPending: (stats?.pendingCount ?? 0) > 0,
+                  previewFirstLaunch: previewFirstLaunch,
                 ),
                 loading: () => const SliverFillRemaining(
                   child: Center(child: CircularProgressIndicator()),
@@ -1571,6 +1578,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
     required int videoCount,
     required bool hasApiKey,
     required bool hasPending,
+    bool previewFirstLaunch = false,
   }) {
     final customList = summaries.where((s) => !s.category.isSystem).toList();
     final systemMap = <String, CategorySummary>{
@@ -1587,22 +1595,80 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
         : width >= 600
             ? 4
             : 3;
-    final showOnboarding = !hasApiKey || customList.isEmpty;
     final excludedAlbumCount = ref.watch(settingsProvider).excludedAlbums.length;
     final sourceAlbumCount =
         ref.watch(sourceAlbumSummariesProvider).valueOrNull?.length ?? 0;
     final scheme = Theme.of(context).colorScheme;
+    final g = StarfolioGlassTheme.of(context);
+
+    // 首次使用预览仅做纯界面视图投影，绝不删除或改动用户的真实 API Key、分类规则或相册索引。
+    final displayHasApiKey = previewFirstLaunch ? false : hasApiKey;
+    final displayCustomList =
+        previewFirstLaunch ? const <CategorySummary>[] : customList;
+    final displayHasPending = previewFirstLaunch ? false : hasPending;
+    final displayExcludedCount = previewFirstLaunch ? 0 : excludedAlbumCount;
+    final showOnboarding =
+        previewFirstLaunch || !displayHasApiKey || displayCustomList.isEmpty;
 
     return SliverPadding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       sliver: SliverList(
         delegate: SliverChildListDelegate([
+          if (previewFirstLaunch) ...[
+            Material(
+              key: const ValueKey('first_launch_preview_banner'),
+              type: MaterialType.transparency,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () {
+                  ref.read(previewFirstLaunchProvider.notifier).state = false;
+                  showAppSnackBar(context, '已退出首次使用预览');
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: g.accentSoft,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: g.accent.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.visibility_outlined,
+                        size: 17,
+                        color: g.accent,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '当前处于首次使用预览 · 点此退出',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                color: g.accent,
+                                fontWeight: FontWeight.w600,
+                              ),
+                        ),
+                      ),
+                      Icon(Icons.close_rounded, size: 16, color: g.accent),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
           if (showOnboarding) ...[
             _OnboardingCard(
-              hasApiKey: hasApiKey,
-              hasRules: customList.isNotEmpty,
-              hasPending: hasPending,
-              excludedAlbumCount: excludedAlbumCount,
+              hasApiKey: displayHasApiKey,
+              hasRules: displayCustomList.isNotEmpty,
+              hasPending: displayHasPending,
+              excludedAlbumCount: displayExcludedCount,
               onConnectAi: () => widget.onNavigateTab(2),
               onCreateRule: () => widget.onNavigateTab(1),
               onConfigureExcludedAlbums: _pickExcludedAlbumsFromOnboarding,
@@ -1623,7 +1689,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                 ),
               ),
               Text(
-                '${customList.length} 个相簿',
+                '${displayCustomList.length} 个相簿',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: scheme.onSurfaceVariant,
                     ),
@@ -1631,7 +1697,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
             ],
           ),
           const SizedBox(height: 10),
-          if (customList.isEmpty)
+          if (displayCustomList.isEmpty)
             GlassSurfaceCard(
               child: Text(
                 '创建你的第一个分类规则后，新扫描的照片会先进入下方「待归类」，系统再从「待归类」自动归入这里。',
@@ -1650,11 +1716,11 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage>
                 mainAxisSpacing: 8,
                 childAspectRatio: 0.88,
               ),
-              itemCount: customList.length,
+              itemCount: displayCustomList.length,
               itemBuilder: (context, index) => _GalleryCategoryCard(
-                summary: customList[index],
-                onTap: () => _openCategory(customList[index]),
-                onLongPress: () => _showAlbumContextMenu(customList[index]),
+                summary: displayCustomList[index],
+                onTap: () => _openCategory(displayCustomList[index]),
+                onLongPress: () => _showAlbumContextMenu(displayCustomList[index]),
               ),
             ),
           const SizedBox(height: 20),

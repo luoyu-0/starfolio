@@ -8,6 +8,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/constants/system_categories.dart';
 import '../models/domain_models.dart';
 
+/// 开发者模式下的非破坏性「首次使用预览」内存态开关。
+///
+/// 仅影响首页视图是否投影为冷启动新手引导，绝不删除、清空或篡改用户真实 API Key、分类规则或相册数据，
+/// 且在退出开发者模式或冷重启后自动恢复为 `false`。
+final previewFirstLaunchProvider = StateProvider<bool>((ref) => false);
+
 class AppSettings {
   const AppSettings({
     this.baseUrl = AppDefaults.defaultBaseUrl,
@@ -38,6 +44,7 @@ class AppSettings {
     this.savedSignaturesJson = const [],
     this.searchHistory = const [],
     this.aiDiagnosticLogEnabled = false,
+    this.developerModeEnabled = false,
     this.excludeAppResourceDirs = true,
     this.scanUserDirsOnly = false,
     this.characterGlossary = const [],
@@ -80,6 +87,7 @@ class AppSettings {
   int get backgroundIntervalHours =>
       (backgroundScanIntervalMinutes / 60).round().clamp(1, 24);
   final bool aiDiagnosticLogEnabled;
+  final bool developerModeEnabled;
   final bool excludeAppResourceDirs;
   final bool scanUserDirsOnly;
   final List<CharacterProfile> characterGlossary;
@@ -149,6 +157,7 @@ class AppSettings {
     List<String>? savedSignaturesJson,
     List<String>? searchHistory,
     bool? aiDiagnosticLogEnabled,
+    bool? developerModeEnabled,
     bool? excludeAppResourceDirs,
     bool? scanUserDirsOnly,
     List<CharacterProfile>? characterGlossary,
@@ -192,6 +201,7 @@ class AppSettings {
       searchHistory: searchHistory ?? this.searchHistory,
       aiDiagnosticLogEnabled:
           aiDiagnosticLogEnabled ?? this.aiDiagnosticLogEnabled,
+      developerModeEnabled: developerModeEnabled ?? this.developerModeEnabled,
       excludeAppResourceDirs:
           excludeAppResourceDirs ?? this.excludeAppResourceDirs,
       scanUserDirsOnly: scanUserDirsOnly ?? this.scanUserDirsOnly,
@@ -245,6 +255,7 @@ class SettingsRepository {
   static const _kSavedSignatures = 'saved_signatures_json';
   static const _kSearchHistory = 'search_history';
   static const _kAiDiagnosticLogEnabled = 'ai_diagnostic_log_enabled';
+  static const _kDeveloperModeEnabled = 'developer_mode_enabled';
   static const _kExcludeAppResourceDirs = 'exclude_app_resource_dirs';
   static const _kScanUserDirsOnly = 'scan_user_dirs_only';
   static const _kScanUserDirsOnlyMigratedV2 = 'scan_user_dirs_only_migrated_v2';
@@ -358,6 +369,7 @@ class SettingsRepository {
       searchHistory: _decodeStringList(prefs.getString(_kSearchHistory)),
       aiDiagnosticLogEnabled:
           prefs.getBool(_kAiDiagnosticLogEnabled) ?? false,
+      developerModeEnabled: prefs.getBool(_kDeveloperModeEnabled) ?? false,
       excludeAppResourceDirs:
           prefs.getBool(_kExcludeAppResourceDirs) ?? true,
       scanUserDirsOnly: scanUserDirsOnly,
@@ -423,6 +435,10 @@ class SettingsRepository {
     await prefs.setBool(
       _kAiDiagnosticLogEnabled,
       settings.aiDiagnosticLogEnabled,
+    );
+    await prefs.setBool(
+      _kDeveloperModeEnabled,
+      settings.developerModeEnabled,
     );
     await prefs.setBool(
       _kExcludeAppResourceDirs,
