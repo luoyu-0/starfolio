@@ -262,13 +262,13 @@ void main() {
       estimatedCostCny: 0.005888,
     );
 
-    await repo.save(
-      initial.copyWith(
-        referenceVerifyMaxConfidence: 0.85,
-        characterGlossary: [charItem],
-        modelUsageStats: {'qwen3.8-flash': statItem},
-      ),
+    final updated = initial.copyWith(
+      referenceVerifyMaxConfidence: 0.85,
+      characterGlossary: [charItem],
+      modelUsageStats: {'qwen3.8-flash': statItem},
     );
+    await repo.save(updated);
+    await repo.saveUsageOnly(updated);
     final reloaded = await repo.load();
     expect(reloaded.referenceVerifyMaxConfidence, closeTo(0.85, 1e-6));
     expect(reloaded.characterGlossary.length, 1);
@@ -331,7 +331,7 @@ void main() {
     expect(reloaded.scanUserDirsOnly, isTrue);
   });
 
-  test('BailianApiClient extractCharacterProfileFromImages sends up to 3 images',
+  test('BailianApiClient extractCharacterProfileFromImages sends up to 4 images',
       () async {
     Map<String, dynamic>? capturedBody;
     final dio = Dio();
@@ -342,7 +342,8 @@ void main() {
         'choices': [
           {
             'message': {
-              'content': '{"name":"Gemini猫娘","work":"未知","traits":"蓝紫渐变长发、异色瞳"}',
+              'content':
+                  '{"name":"Gemini猫娘","work":"未知","traits":"蓝紫渐变长发、异色瞳","flexible_traits":"含Q版/换装变体，瞳色可偏移"}',
             },
           },
         ],
@@ -360,6 +361,7 @@ void main() {
         Uint8List.fromList([3, 4]),
         Uint8List.fromList([5, 6]),
         Uint8List.fromList([7, 8]),
+        Uint8List.fromList([9, 10]),
       ],
     );
 
@@ -368,10 +370,11 @@ void main() {
     final content = userMsg['content'] as List<dynamic>;
     final imageParts =
         content.where((e) => e is Map && e['type'] == 'image_url').toList();
-    expect(imageParts.length, 3);
-    expect(content.last['text'].toString(), contains('3 张'));
+    expect(imageParts.length, 4);
+    expect(content.last['text'].toString(), contains('4 张'));
     expect(res.name, 'Gemini猫娘');
     expect(res.work, '未知');
+    expect(res.flexibleTraits, '含Q版/换装变体，瞳色可偏移');
   });
   test('SettingsRepository persists defaultFolderOpenerId and label', () async {
     SharedPreferences.setMockInitialValues({});

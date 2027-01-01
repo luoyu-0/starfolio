@@ -821,5 +821,49 @@ void main() {
       expect(saved.map((e) => e.name), contains('本机一键恢复分类'));
       expect(tester.takeException(), isNull);
     });
+
+    test('导出保留 flexible_traits 但严禁泄露角色本地 reference_images 绝对路径', () {
+      final settings = AppSettings(
+        apiKey: 'sk-never-export',
+        characterGlossary: [
+          CharacterProfile(
+            id: 'c-local',
+            name: 'GPT龙娘',
+            work: '二创',
+            traits: '银白长发、白色龙角',
+            flexibleTraits: '含Q版与换装，瞳色可浮动',
+            referenceImages: const [
+              '/data/user/0/com.starfolio.album/app_flutter/character_reference_images/ref_1.jpg',
+            ],
+            updatedAt: DateTime.utc(2027, 1, 2),
+          ),
+        ],
+      );
+
+      final encoded = ConfigBackupCodec.encode(
+        customRules: const [],
+        settings: settings,
+      );
+      expect(encoded, isNot(contains('sk-never-export')));
+      expect(encoded, isNot(contains('/data/user/0/')));
+      expect(encoded, contains('flexible_traits'));
+      expect(encoded, contains('ref_1.jpg'));
+
+      final decoded = ConfigBackupCodec.decode(encoded);
+      expect(decoded.characterGlossary.single.flexibleTraits, '含Q版与换装，瞳色可浮动');
+      expect(decoded.characterGlossary.single.referenceImages, isEmpty);
+
+      // 合并覆盖同名角色时保留本机原有的本地样图路径
+      final plan = ConfigBackupCodec.buildImportPlan(
+        backup: decoded,
+        existingRules: const [],
+        existingSettings: settings,
+        mode: BackupImportMode.mergeOverwriteSameName,
+      );
+      expect(
+        plan.nextSettings.characterGlossary.single.referenceImages,
+        settings.characterGlossary.single.referenceImages,
+      );
+    });
   });
 }

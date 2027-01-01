@@ -30,34 +30,30 @@
 - **第 23 轮：多选删除零闪白、带撤销 SnackBar 1.5s 准时关闭与全应用灵动微动效升级**：已完成。
 - **第 24 轮：冷启动性能优化、AOT Release 正式包（含 ML Kit R8 修复）、无感自动增量同步、编辑器悬浮条形变与多选删除 FLIP 补位**：已完成。
 - **第 25 轮：11 项 C 端体验全量优化（上手引导/规则包、分 ABI 瘦身构建、本机来源相册、回收站空间提醒、隐私相册本地锁、配置 JSON 备份恢复、调教入口整合、大批量费用确认、去重新图增量检测、OCR 分段复制/搜索命中高亮、视频截帧存图）**：已完成。
-- **第 26 轮：开发者模式与首次使用预览、隐私锁安全区/生物识别优先/忘记 PIN 重置与恢复码、规则更新弹窗与整块 OCR 精修及独立可回滚架构重构**：**已完成三路合入、功能基线固化、独立可回滚重构、全量单测、分 ABI Release 构建与真机冷启实测**。
+- **第 26 轮：开发者模式与首次使用预览、隐私锁安全区/生物识别优先/忘记 PIN 重置与恢复码、规则更新弹窗与整块 OCR 精修及独立可回滚架构重构**：已完成。
+- **第 27 轮：Token 记账防丢修复、角色词典强骨架/允许浮动分层容错、OCR 装饰性外文降权与 0~4 张独立样图自动拼贴定向复判**：**已完成代码、210 项测试、分 ABI Release 构建与真机冷启实测**。
 
 ## 本轮完成清单
 
-- [x] 设置页开发者模式、首次使用预览、后台自动化精简与压缩配置备份升级（`5e53717`）：
-  - `SettingsPage` 底部版本号（`v1.0.0 (1)`）支持 2s 内连点 5 次解锁开发者模式，收拢「首次使用预览」「开发者 AI 诊断日志」与退出入口；`previewFirstLaunchProvider` 采用纯内存视图投影，零删改 API Key、规则与相册数据，顶部提供一键退出轻条；
-  - 移除「后台定时自动扫描」UI 选项与对应死常量，后台自动整理独立于旧 `backgroundScanEnabled` 正常调度并自动取消历史定时扫描任务；自动物理整理移除 `>=85%` 门槛（保留 `DCIM/Camera` 与 `move_ledger` 保护）且三档模式改为单行 `SegmentedButton`；
-  - `ConfigBackupCodec` 升级单行压缩短码 `SFBK1:`（gzip + base64Url，向后兼容明文 JSON），`ConfigBackupSheet` 支持剪贴板完整读取与本机 `backups/*.json` 列表一键加载恢复，严守不导出 API Key 红线。
-- [x] 隐私相册本地锁安全区、生物识别优先与忘记 PIN 重置/恢复码兜底（`74aece6`）：
-  - `PrivacyLockGate`、解锁弹窗与重置面板统一采用 `_computeModalBottomGap` + `SafeArea` 避让系统导航栏与软键盘；开启生物识别且设备可用时直调原生验证，不再提前露出 PIN 卡片，失败/取消平滑降级无死循环；
-  - `MainActivity.kt` 新增 `authenticateWithDeviceCredential` 兼容 API 28/29/30+，`PrivacyLockService` 新增机主认证强制重设/关闭（`resetPinWithDeviceAuth` / `disablePinWithDeviceAuth`）与一次性恢复码 `SF-XXXX-XXXX`（`Random.secure()`，16B 盐 + 4096 轮 SHA-256 常量时间比对 + 防暴力冷却，重设轮换、关闭全清）。
-- [x] 规则更新弹窗、详情页整块 OCR 与统一「修改文件名」文案（`042ae5d`、`a89be7a`）：
-  - `RulesPage` 移除「重跑待确认图」，重构为双色液态玻璃 `RuleRerunPromptDialog`（单层 `LiquidGlassSurface` 符合 Blur 上限）；
-  - `PhotoDetailPage` 恢复整块简洁 `SelectableText` OCR 展示（无逐段卡片），并与 `CategoryPhotosPage` 统一磁盘改名文案为「修改文件名」「确认修改」；同步更新 `responsive_layout_test.dart` 中「高级识别偏好（阈值 / 并发）」折叠文案断言。
-- [x] 独立可回滚架构重构与生命周期加固（`7f4e837`，可一键 `git revert 7f4e837` 不影响功能基线）：
-  - 新增 `lib/core/utils/formatters.dart`（`AppFormatters`）统一 7 处页面中重复的字节体积、存储占用、视频时长与分钟级日期时间格式化，并补齐 `test/core/formatters_test.dart`；
-  - 将 `settings_page.dart`（3418 → 1677 行）中 5 个独立重型弹窗抽至 `lib/features/settings/widgets/`（`settings_page.dart` re-export `ConfigBackupSheet` 保持兼容）；将 `photo_detail_page.dart`（4474 → 2744 行）中 `CollapsibleOcrSection`、`PhotoMetaSheet`、`FolderOpenerPickerSheet` 及详情弹窗/按钮组件抽至 `lib/features/albums/widgets/`；
-  - 系统排查并加固 `SettingsPage`、`AlbumsPage`、`PhotoDetailPage`、`CategoryPhotosPage`、`RulesPage`、`MoveLedgerPage` 中 `await` 后调用 `ref.read`/`setState`/`context` 的 `mounted` 生命周期守卫，清理废弃常量 `backgroundScanIntervalOptionsMinutes`。
+- [x] 根治前后台 Token 记账丢失（ADR-026）：
+  - `SettingsRepository.save()` 不再覆写 6 个用量统计键，新增 `recordTokenUsageDelta`（`prefs.reload()` 后增量累加落盘）与 `reloadUsageOnly`；
+  - `ClassificationPipelineNotifier._classifyAndMaybeVerify` 与 `background_sync_service.dart` 在拿到 HTTP 200 响应第一时间（`shouldAbort` 与 JSON 解析之前）立即记账；`AppShell` 回前台与 `UsageStatsPage` 打开时自动同步磁盘最新用量。
+- [x] 角色词典分层容错与 OCR 装饰性外文降权：
+  - `CharacterProfile` 新增 `flexibleTraits` 与 `referenceImages`（0~4 张本地绝对路径）；`ConfigBackupCodec` 导出保留 `flexible_traits` 并严禁泄露本地样图绝对路径，合并覆盖同名角色保留本机样图；
+  - `PromptBuilder` 新增 `isLikelyDecorativeOcr`（短纯拉丁词/`@` 水印改标低权重 `ocr_decorative_hint`）并在 System Prompt 写入反装饰字劫持原则与「核心强骨架 + 允许浮动」二创容错规则。
+- [x] 0~4 张独立角色样图管理与单图拼贴（Contact Sheet）定向复判：
+  - `ImageCompressor.composeSingleContactSheet` 支持 1 张原样、2~4 张自动拼贴为 1 张图；`BailianApiClient.verifyWithReferenceImages` 支持规则样图与角色拼贴图合并单次调用；
+  - `CharacterGlossarySheet` 按独立缩略图选择和展示 0~4 张样图（不强求填满），新增「允许浮动与多形态」输入框，AI 提取支持 1~4 张并自动回填；删除角色时安全清理无引用样图文件。
 
 ## 最新验证基线
 
-- `flutter analyze --no-pub`：`No issues found!`（5.0s）
-- `flutter test --no-pub`：204/204 全部通过（含 4 视口响应式布局、`settings_devmode_test`、`config_backup_codec_test`、`privacy_lock_and_search_hit_test`、`formatters_test`）
+- `flutter analyze --no-pub`：`No issues found!`（4.6s）
+- `flutter test --no-pub`：210/210 全部通过（含新增 `token_accounting_test.dart`、`prompt_builder_test.dart` 装饰字降权与角色定向复判、`config_backup_codec_test.dart` 角色样图隐私红线与 `bailian_models_test.dart` 4 图提取）
 - 分 ABI Release 构建（`scripts/build_release_split.ps1`）：
-  - `app-arm64-v8a-release.apk`：**35.92 MB**
-  - `app-armeabi-v7a-release.apk`：**29.63 MB**
+  - `app-arm64-v8a-release.apk`：**35.99 MB**
+  - `app-armeabi-v7a-release.apk`：**29.67 MB**
   - `app-x86_64-release.apk`：**38.01 MB**
-- 真机实测（`2710407a`，`arm64-v8a`）：`adb install -r` 覆盖安装 `app-arm64-v8a-release.apk` 成功，冷启动 `Status: ok`、`LaunchState: COLD`、`TotalTime: 226ms`，进程持续存活且 `logcat -b crash` 零报错
+- 真机实测（`2710407a`，`arm64-v8a`）：`adb install -r` 覆盖安装成功，冷启动 `Status: ok`、`LaunchState: COLD`、`TotalTime: 303ms`，进程存活（PID `15470`），`logcat -b crash` 零报错
 
 ## 下一步建议
 

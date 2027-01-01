@@ -2,6 +2,19 @@
 
 > 按日期倒序记录每轮迭代的核心变更、验证结果与 Commit 索引。
 
+## 2027-01-02（第二十七轮）— Token 记账防丢、角色分层容错与 0~4 张单图拼贴复判、OCR 装饰字降权
+
+- **根治前后台 Token 记账丢失（ADR-026）**：
+  - `SettingsRepository.save()` 停止写入 6 个用量统计键，彻底杜绝前台修改搜索历史/设置时用旧缓存覆盖后台 Isolate 记账。
+  - 新增 `recordTokenUsageDelta()`（写前 `prefs.reload()` 原子增量合并）与 `reloadUsageOnly()`；`ClassificationPipelineNotifier` 与 `background_sync_service.dart` 在 HTTP 200 返回后第一时间（`shouldAbort` 与 JSON 解析之前）记账；`AppShell` 回前台与 `UsageStatsPage` 初始化自动同步磁盘用量。
+- **角色分层容错与 OCR 装饰性外文降权**：
+  - `CharacterProfile` 新增 `flexibleTraits` 与 `referenceImages`（0~4 张）；`ConfigBackupCodec` 导出保留 `flexible_traits`、剥离本地样图绝对路径并在合并覆盖时保留本机样图。
+  - `PromptBuilder` 新增 `isLikelyDecorativeOcr`：低信息量纯英文/拉丁艺术字或 `@` 水印自动降权为 `ocr_decorative_hint`，System Prompt 补充反装饰字劫持原则与「核心强骨架 + 允许浮动」二创多形态容错。
+- **角色 0~4 张独立样图管理 + 单图拼贴定向复判**：
+  - `ImageCompressor.composeSingleContactSheet` 将 2~4 张角色样图本地拼贴为 1 张图（1 张直传、0 张跳过）；`BailianApiClient.verifyWithReferenceImages` 支持规则样图与角色拼贴图合并单次调用。
+  - `CharacterGlossarySheet` 支持用户按单独图片选择/展示/删除 0~4 张角色样图（不强求 4 张），新增「允许浮动与多形态」输入框，AI 提取支持 1~4 张并自动回填；删除角色时安全清理无引用样图文件。
+- **验证**：`flutter analyze --no-pub` 0 issues；`flutter test --no-pub` 210/210 全部通过；分 ABI Release 构建产出 `app-arm64-v8a-release.apk`（35.99 MB）、`app-armeabi-v7a-release.apk`（29.67 MB）、`app-x86_64-release.apk`（38.01 MB）；覆盖安装真机 `2710407a` 冷启 `303ms` 零崩溃。
+
 ## 2027-01-01（第二十六轮）— 开发者模式与首次预览、隐私锁 v2 重置与恢复码、规则/OCR 精修及独立可回滚重构
 
 - **开发者模式、首次使用预览、后台自动化精简与压缩配置备份（`5e53717`，ADR-025）**：

@@ -228,3 +228,12 @@
   - **隐私锁无后门自救链路**：原生层通过 `authenticateWithDeviceCredential` 兼容 API 28/29/30+ 机主锁屏认证作为忘记 PIN 的首要重置/关闭凭据，辅以 `Random.secure()` 生成的 `SF-XXXX-XXXX` 一次性恢复码（仅存 16B 随机盐 + 4096 轮 SHA-256 哈希与防暴力冷却，重设即轮换、关闭全清）；生物识别可用时直接触发原生验证不先露出 PIN 卡片。
   - **功能基线与架构重构严格分 Commit 隔离**：将 Phase 1 三分支功能合入与测试断言同步固化为干净功能基线（`5e53717` / `74aece6` / `042ae5d` / `a89be7a`），再将纯重构优化（`AppFormatters` 去重、拆分 `settings/widgets/` 与 `albums/widgets/`、`mounted` 生命周期守卫加固）独立打包为单笔 Commit `7f4e837`，确保如需回滚架构调整可直接 `git revert 7f4e837` 而不回退任何功能修复；`settings_page.dart` re-export `ConfigBackupSheet` 保持外部调用零破坏。
 - **状态**：已采纳并由 `flutter analyze --no-pub`（0 issues）、`flutter test --no-pub`（204/204）、分 ABI Release 构建（`arm64-v8a` 35.92 MB）与真机 `2710407a` 冷启 `226ms` 零崩溃实测守护。
+
+## ADR-026：前后台 Token 记账彻底解耦、OCR 装饰字降权与角色 0~4 张独立样图自动拼贴
+
+- **背景**：真机使用中暴露三类问题：① API 控制台累计消耗与 App 显示相差约 100K tokens（前台 `SettingsRepository.save()` 旧内存缓存覆盖后台 Isolate 写入，且 `shouldAbort`/JSON 解析异常跳过 `addTokenUsage`）；② 二创多形态角色（少女/Q版/换装/瞳色浮动）因 Prompt 过于严苛容易漏认；③ 画面中醒目的陌生英文艺术字（如 `"Aurelis"`）通过 `ocr_summary` 触发大模型文本锚定劫持，覆盖视觉特征导致误判。
+- **决策**：
+  - **记账隔离与响应即记账**：`SettingsRepository.save()` 不再触碰 6 个用量键，所有增量记账统一走 `recordTokenUsageDelta()`（先 `prefs.reload()` 再基于磁盘值累加），且在 HTTP 200 返回后、`shouldAbort` 与 JSON 解析之前第一时间落盘；前台恢复与用量页打开时自动调用 `refreshUsageFromDisk()`。
+  - **分层角色容错与装饰字降权**：`CharacterProfile` 增加 `flexibleTraits` 与 0~4 张 `referenceImages`；Prompt 将特征拆为「核心强骨架 + 允许浮动」并在 `isLikelyDecorativeOcr` 命中短拉丁艺术字/`@` 水印时改标低权重 `ocr_decorative_hint`，配合反装饰字劫持指令保护视觉角色判定。
+  - **用户独立管理 + 模型拼贴省流**：UI 坚持按单独图片选择/展示 0~4 张角色样图（不强制填满 4 张）；仅在定向复判命中时，通过 `ImageCompressor.composeSingleContactSheet` 在本地将 2~4 张图合成为 1 张图，并与规则参考图合并为单次 `verifyWithReferenceImages` 请求；配置备份严禁泄露本地样图绝对路径。
+- **状态**：已采纳并由 `token_accounting_test.dart`、`prompt_builder_test.dart`、`config_backup_codec_test.dart`、`bailian_models_test.dart`（210/210 全绿）守护。

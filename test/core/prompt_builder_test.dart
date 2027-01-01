@@ -367,9 +367,10 @@ void main() {
         characterGlossary: glossary,
       );
       expect(prompt, contains('常驻角色参考词典'));
-      expect(prompt, contains('严禁因表情（笑脸/哭泣/生气等）、瞬时姿势、服装、背景或画风相似就套用词典角色'));
-      expect(prompt, contains('角色="空崎日奈" | 作品="蔚蓝档案" | 核心外貌="白发紫瞳、黑色小角、光环"'));
-      expect(prompt, contains('角色="神秘OC" | 核心外貌="蓝紫渐变长发、异色瞳"'));
+      expect(prompt, contains('二创与多形态容错'));
+      expect(prompt, contains('反装饰字劫持原则'));
+      expect(prompt, contains('角色="空崎日奈" | 作品="蔚蓝档案" | 核心强骨架="白发紫瞳、黑色小角、光环"'));
+      expect(prompt, contains('角色="神秘OC" | 核心强骨架="蓝紫渐变长发、异色瞳"'));
       expect(prompt, isNot(contains('作品="未知"')));
 
       // 优先归属分类绑定会影响 ruleSetHash 并在 System Prompt 输出
@@ -460,6 +461,141 @@ void main() {
         parsedTruncated.reason.runes.length,
         PromptBuilder.maxReasonRunes,
       );
+    });
+
+    test('isLikelyDecorativeOcr downgrades short Latin text and keeps real OCR',
+        () {
+      expect(PromptBuilder.isLikelyDecorativeOcr('Aurelis'), isTrue);
+      expect(PromptBuilder.isLikelyDecorativeOcr('ART BY KAMI'), isTrue);
+      expect(PromptBuilder.isLikelyDecorativeOcr('@pixiv_artist'), isTrue);
+      expect(PromptBuilder.isLikelyDecorativeOcr('久留美祝你新年快乐'), isFalse);
+      expect(PromptBuilder.isLikelyDecorativeOcr('Total \$19.90 Invoice'), isFalse);
+      expect(
+        PromptBuilder.isLikelyDecorativeOcr('https://example.com/path'),
+        isFalse,
+      );
+      expect(PromptBuilder.isLikelyDecorativeOcr(''), isFalse);
+
+      final decorativePrompt = PromptBuilder.buildUserPromptText(
+        sourceAlbum: '二次元',
+        hasCameraExif: false,
+        aspectRatio: 0.75,
+        isGif: false,
+        ocrText: 'Aurelis',
+      );
+      expect(decorativePrompt, contains('ocr_decorative_hint'));
+      expect(decorativePrompt, contains('Aurelis'));
+      expect(decorativePrompt, isNot(contains('- ocr_summary: Aurelis')));
+
+      final chinesePrompt = PromptBuilder.buildUserPromptText(
+        sourceAlbum: '截图',
+        hasCameraExif: false,
+        aspectRatio: 0.5,
+        isGif: false,
+        ocrText: '付款成功 18.00 元',
+      );
+      expect(chinesePrompt, contains('- ocr_summary: 付款成功 18.00 元'));
+      expect(chinesePrompt, isNot(contains('ocr_decorative_hint')));
+    });
+
+    test(
+        'character flexibleTraits and referenceImages affect hash and trigger targeted verification',
+        () {
+      final baseChar = CharacterProfile(
+        id: 'ch-dragon',
+        name: 'GPT龙娘',
+        work: '二创',
+        traits: '银白长发、向内弯白色龙角、尖耳',
+        updatedAt: DateTime(2027, 1, 2),
+      );
+      final enhancedChar = baseChar.copyWith(
+        flexibleTraits: '含少女/Q版/换装变体，瞳色可随画风偏蓝紫',
+        referenceImages: const ['/local/dragon_1.jpg', '/local/dragon_2.jpg'],
+      );
+      final hBase = PromptBuilder.computeRuleSetHash(
+        rules,
+        characterGlossary: [baseChar],
+      );
+      final hEnhanced = PromptBuilder.computeRuleSetHash(
+        rules,
+        characterGlossary: [enhancedChar],
+      );
+      expect(hEnhanced, isNot(hBase));
+
+      final prompt = PromptBuilder.buildSystemPrompt(
+        rules,
+        characterGlossary: [enhancedChar],
+      );
+      expect(prompt, contains('允许浮动="含少女/Q版/换装变体，瞳色可随画风偏蓝紫"'));
+      expect(prompt, contains('含角色样图=是'));
+
+      // 优先归属分类之后落入低优先级大类 -> 定向召回该角色样图
+      final aiRule = CategoryRuleModel(
+        id: 'ai-avatar',
+        name: 'AI形象',
+        description: 'AI 拟人角色',
+        priority: 1,
+        colorValue: 0xFF7C3AED,
+        sortOrder: 1,
+        updatedAt: DateTime(2027, 1, 2),
+      );
+      final animeRule = CategoryRuleModel(
+        id: 'anime',
+        name: '二次元图片',
+        description: '动漫插画',
+        priority: 2,
+        colorValue: 0xFF3B5BFF,
+        sortOrder: 2,
+        updatedAt: DateTime(2027, 1, 2),
+      );
+      final boundChar = enhancedChar.copyWith(preferredCategoryId: 'ai-avatar');
+      final recall = PromptBuilder.planCharacterReferenceVerification(
+        parsed: const ParsedAiClassification(
+          categoryId: 'anime',
+          confidence: 0.88,
+          suggestedName: '银发龙角少女',
+          reason: '二次元插画',
+          tags: ['龙角'],
+        ),
+        enabledRules: [aiRule, animeRule],
+        characterGlossary: [boundChar],
+        ocrCompactLength: 7,
+      );
+      expect(recall.shouldVerify, isTrue);
+      expect(recall.reason, 'higher_priority_character_recall');
+      expect(recall.characterIds, ['ch-dragon']);
+
+      // 高密度文字图不触发角色拼贴复判
+      final skippedDense = PromptBuilder.planCharacterReferenceVerification(
+        parsed: const ParsedAiClassification(
+          categoryId: 'anime',
+          confidence: 0.7,
+          suggestedName: '长图',
+          reason: '二次元文字图',
+          tags: [],
+        ),
+        enabledRules: [aiRule, animeRule],
+        characterGlossary: [boundChar],
+        ocrCompactLength: 100,
+      );
+      expect(skippedDense.shouldVerify, isFalse);
+
+      // 首轮提及角色名但分类与优先归属不一致 -> 触发核实
+      final mentionMismatch = PromptBuilder.planCharacterReferenceVerification(
+        parsed: const ParsedAiClassification(
+          categoryId: 'anime',
+          confidence: 0.95,
+          suggestedName: 'GPT龙娘新春图',
+          reason: '像GPT龙娘',
+          tags: ['GPT龙娘'],
+        ),
+        enabledRules: [aiRule, animeRule],
+        characterGlossary: [boundChar],
+        ocrCompactLength: 5,
+      );
+      expect(mentionMismatch.shouldVerify, isTrue);
+      expect(mentionMismatch.reason, 'character_mention_verify');
+      expect(mentionMismatch.characterIds, ['ch-dragon']);
     });
   });
 }
