@@ -134,6 +134,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
   DateTime _lastRevisionBump = DateTime.fromMillisecondsSinceEpoch(0);
   bool _silentSyncing = false;
   DateTime _lastSilentSyncAt = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _trashPurgedThisSession = false;
 
   @override
   void dispose() {
@@ -199,7 +200,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
     if (_silentSyncing || state.isBusy) return;
     final now = DateTime.now();
     if (!force &&
-        now.difference(_lastSilentSyncAt) < const Duration(seconds: 8)) {
+        now.difference(_lastSilentSyncAt) < const Duration(seconds: 30)) {
       return;
     }
     _silentSyncing = true;
@@ -207,6 +208,22 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
       final hasPerm = await _scanner.hasPermissionSilently();
       if (!hasPerm || !mounted || state.isBusy) return;
       _lastSilentSyncAt = DateTime.now();
+
+      if (!_trashPurgedThisSession) {
+        _trashPurgedThisSession = true;
+        final purged = await _scanner.purgeExpiredTrashSilently(
+          nativeOps: _nativeOps,
+        );
+        if (!mounted) return;
+        if (purged > 0) {
+          _bumpDataRevision(immediate: true);
+        }
+      }
+
+      if (!force) {
+        final hasChanges = await _scanner.hasLikelyMediaChanges();
+        if (!hasChanges || !mounted || state.isBusy) return;
+      }
 
       final summary = await _scanner.incrementalScan(
         excludedAlbumNames: _settings.excludedAlbums.toSet(),
@@ -877,6 +894,7 @@ class ClassificationPipelineNotifier extends StateNotifier<PipelineState> {
     if (gen != _generation) return;
     _cancelToken = null;
     _bumpDataRevision(immediate: true);
+    unawaited(_ocr.releaseIfIdle());
 
     if (cancelToken.isCancelled) {
       state = state.copyWith(

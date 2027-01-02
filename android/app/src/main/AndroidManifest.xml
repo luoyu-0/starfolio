@@ -76,6 +76,15 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- 禁用 ML Kit 传递依赖附带的后台遥测调度服务，消除息屏无意义网络与唤醒开销；离线 OCR 零影响。 -->
+        <service
+            android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.JobInfoSchedulerService"
+            android:enabled="false"
+            tools:replace="android:enabled" />
+        <receiver
+            android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.AlarmManagerSchedulerBroadcastReceiver"
+            android:enabled="false"
+            tools:replace="android:enabled" />
     </application>
     <queries>
         <intent>

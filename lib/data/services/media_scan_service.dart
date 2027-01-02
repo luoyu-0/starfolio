@@ -12,6 +12,7 @@ import '../../core/constants/system_categories.dart';
 import '../../core/utils/media_path_guard.dart';
 import '../../core/utils/perceptual_hash.dart';
 import '../database/app_database.dart';
+import 'native_file_ops_service.dart';
 
 class AlbumFolderInfo {
   const AlbumFolderInfo({
@@ -84,6 +85,106 @@ class MediaScanService {
     } catch (_) {
       return false;
     }
+  }
+
+  /// 极速变更探测：对比 MediaStore 总数及前 5 条最新媒体的 ID/时间戳，避免切前台空扫全库。
+  /// 若无法确定（例如权限异常或查询失败），返回 `true` 以安全回退至常规增量扫描。
+  Future<bool> hasLikelyMediaChanges() async {
+    try {
+      final paths = await PhotoManager.getAssetPathList(
+        type: RequestType.common,
+        hasAll: true,
+        filterOption: FilterOptionGroup(
+          orders: const [
+            OrderOption(type: OrderOptionType.updateDate, asc: false),
+          ],
+        ),
+      );
+      final fingerprint = await _db.getQuickMediaFingerprint();
+      if (paths.isEmpty) {
+        return fingerprint.activeCount > 0;
+      }
+      final allPath = paths.firstWhere((e) => e.isAll, orElse: () => paths.first);
+      final total = await allPath.assetCountAsync;
+      if (total != fingerprint.activeCount) {
+        return true;
+      }
+      if (total == 0) {
+        return false;
+      }
+      final topAssets = await allPath.getAssetListPaged(page: 0, size: 5);
+      if (topAssets.isEmpty) {
+        return fingerprint.activeCount > 0;
+      }
+      var maxMod = 0;
+      final topIds = <String>{};
+      for (final asset in topAssets) {
+        topIds.add(asset.id);
+        final mod = asset.modifiedDateTime.millisecondsSinceEpoch;
+        if (mod > maxMod) maxMod = mod;
+      }
+      if (maxMod != fingerprint.maxDateModified) {
+        return true;
+      }
+      final localIds = fingerprint.latestIds.toSet();
+      if (localIds.isEmpty) return true;
+      return !topIds.every(localIds.contains);
+    } catch (_) {
+      return true;
+    }
+  }
+
+  /// 静默自动清理超过 [expireDays] 天的回收站到期项：
+  /// - 已授全文件访问权限时，静默删除原文件及 MediaStore 记录并同步清除 DB；
+  /// - 未授全文件权限时，仅清理原文件已被外部删除的 DB 记录，绝不弹窗或造成扫描复活。
+  Future<int> purgeExpiredTrashSilently({
+    NativeFileOpsService? nativeOps,
+    int expireDays = 30,
+    DateTime? now,
+  }) async {
+    final expired = await _db.getExpiredTrashPhotos(
+      expireDays: expireDays,
+      now: now,
+    );
+    if (expired.isEmpty) return 0;
+
+    final ops = nativeOps ?? const NativeFileOpsService();
+    final hasAccess = await ops.hasAllFilesAccess();
+    final idsToRemoveFromDb = <String>[];
+
+    if (hasAccess) {
+      final deleted = await ops.deleteFilesSilently(
+        items: [
+          for (final item in expired)
+            (
+              photoId: item.id,
+              mediaStoreId: item.mediaStoreId,
+              contentUri: item.contentUri,
+              mediaType: item.mediaType,
+            ),
+        ],
+      );
+      idsToRemoveFromDb.addAll(deleted);
+    } else {
+      for (final item in expired) {
+        final uri = item.contentUri.trim();
+        if (uri.startsWith('/')) {
+          final exists = await File(uri).exists();
+          if (!exists) {
+            idsToRemoveFromDb.add(item.id);
+            continue;
+          }
+        } else {
+          final asset = await AssetEntity.fromId(item.mediaStoreId);
+          if (asset == null) {
+            idsToRemoveFromDb.add(item.id);
+          }
+        }
+      }
+    }
+
+    if (idsToRemoveFromDb.isEmpty) return 0;
+    return _db.permanentlyDeletePhotos(idsToRemoveFromDb);
   }
 
   Future<List<AlbumFolderInfo>> fetchAlbums() async {

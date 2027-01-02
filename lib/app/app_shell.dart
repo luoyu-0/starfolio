@@ -12,6 +12,7 @@ import '../features/albums/albums_page.dart';
 import '../features/pipeline/classification_pipeline.dart';
 import '../features/rules/rules_page.dart';
 import '../features/settings/settings_page.dart';
+import '../shared/widgets/asset_thumbnail.dart';
 import '../shared/widgets/liquid_glass.dart';
 import 'providers.dart';
 
@@ -61,15 +62,39 @@ class _AppShellState extends ConsumerState<AppShell>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      _registerMediaObserver();
       ref.read(settingsProvider.notifier).refreshUsageFromDisk();
       _scheduleSilentSync(
-        delay: const Duration(milliseconds: 400),
-        force: true,
+        delay: const Duration(milliseconds: 500),
+        force: false,
       );
       final mode = ref.read(settingsProvider).backgroundAutoClassifyMode;
       if (mode == BackgroundAutoClassifyMode.realtime) {
         _scheduleRealtimeAutoOrganize();
       }
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      // 退后台立即注销 MediaStore 监听、取消防抖定时器并回收图像缓存与闲置 OCR 原生堆。
+      _realtimeDebounceTimer?.cancel();
+      _realtimeDebounceTimer = null;
+      _silentSyncTimer?.cancel();
+      _silentSyncTimer = null;
+      _unregisterMediaObserver();
+      _trimMemoryForBackground();
+    }
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    super.didHaveMemoryPressure();
+    _trimMemoryForBackground();
+  }
+
+  void _trimMemoryForBackground() {
+    AssetThumbImageProvider.clearMemoryCache();
+    PaintingBinding.instance.imageCache.clear();
+    if (!ref.read(classificationPipelineProvider).isBusy) {
+      unawaited(ref.read(ocrServiceProvider).releaseIfIdle());
     }
   }
 

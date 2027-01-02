@@ -466,7 +466,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
       case BackgroundAutoClassifyMode.chargingWifi:
         return '仅在充电且连接 Wi-Fi 时自动整理「待归类」中的照片（每小时检查，每轮最多 20 张）';
       case BackgroundAutoClassifyMode.realtime:
-        return '前台感知新图自动整理「待归类」中的照片，后台每 15 分钟兜底（消耗网络流量，每轮最多 20 张）';
+        return '前台感知新图自动整理「待归类」中的照片，后台每 30 分钟低耗电兜底（消耗网络流量，每轮最多 20 张）';
       default:
         return '仅整理「待归类」中的照片；当前仅在你手动点击「AI 整理」时调用云端模型';
     }

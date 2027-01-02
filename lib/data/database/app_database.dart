@@ -1285,6 +1285,73 @@ class AppDatabase extends _$AppDatabase {
     );
   }
 
+  /// 查询回收站中已超过 [expireDays] 天等待静默清理的条目元数据。
+  Future<
+      List<
+          ({
+            String id,
+            String mediaStoreId,
+            String contentUri,
+            String mediaType,
+          })>> getExpiredTrashPhotos({
+    int expireDays = 30,
+    DateTime? now,
+  }) async {
+    final referenceNow = now ?? DateTime.now();
+    final cutoffMs =
+        referenceNow.subtract(Duration(days: expireDays)).millisecondsSinceEpoch;
+    final rows = await customSelect(
+      '''
+      SELECT id, media_store_id, content_uri, media_type
+        FROM photos
+       WHERE deleted_at IS NOT NULL
+         AND status != 'missing'
+         AND deleted_at <= ?
+      ''',
+      variables: [Variable.withInt(cutoffMs)],
+    ).get();
+    return rows
+        .map(
+          (r) => (
+            id: r.read<String>('id'),
+            mediaStoreId: r.read<String>('media_store_id'),
+            contentUri: r.read<String>('content_uri'),
+            mediaType: r.read<String>('media_type'),
+          ),
+        )
+        .toList(growable: false);
+  }
+
+  /// 极速查询本地媒体指纹（用于切前台零扫描变更探测）。
+  /// 计数包含回收站中仍未从系统删除的媒体，以与 MediaStore 总数口径对齐。
+  Future<({int activeCount, int maxDateModified, List<String> latestIds})>
+      getQuickMediaFingerprint() async {
+    final summaryRow = await customSelect(
+      '''
+      SELECT COUNT(*) AS cnt,
+             COALESCE(MAX(date_modified), 0) AS max_mod
+        FROM photos
+       WHERE status != 'missing'
+      ''',
+    ).getSingle();
+    final latestRows = await customSelect(
+      '''
+      SELECT media_store_id
+        FROM photos
+       WHERE status != 'missing'
+       ORDER BY date_modified DESC, COALESCE(date_taken, date_modified) DESC
+       LIMIT 5
+      ''',
+    ).get();
+    return (
+      activeCount: summaryRow.read<int>('cnt'),
+      maxDateModified: summaryRow.read<int>('max_mod'),
+      latestIds: latestRows
+          .map((r) => r.read<String>('media_store_id'))
+          .toList(growable: false),
+    );
+  }
+
   /// 单遍聚合查询手机本机来源相册（按非空 `relative_path` 归类，排除回收站与 missing）。
   Future<List<SourceAlbumSummary>> getSourceAlbumSummaries() async {
     const normExpr =

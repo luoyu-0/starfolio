@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:path/path.dart' as p;
@@ -15,6 +16,10 @@ class OcrService {
 
   TextRecognizer? _recognizer;
   Future<void> _serialTail = Future<void>.value();
+  int _activeTasks = 0;
+
+  @visibleForTesting
+  bool get isRecognizerLoaded => _recognizer != null;
 
   TextRecognizer _ensureRecognizer() {
     return _recognizer ??= TextRecognizer(script: TextRecognitionScript.chinese);
@@ -31,9 +36,22 @@ class OcrService {
 
   Future<T> _runSerialized<T>(Future<T> Function() action) {
     final prev = _serialTail;
-    final next = prev.catchError((_) {}).then((_) => action());
+    _activeTasks++;
+    final next = prev.catchError((_) {}).then((_) => action()).whenComplete(() {
+      if (_activeTasks > 0) _activeTasks--;
+    });
     _serialTail = next.then((_) {}, onError: (_) {});
     return next;
+  }
+
+  /// 若当前无在途识别任务，立即关闭 ML Kit 原生识别器以释放 Native Heap；下次调用时自动重建。
+  Future<void> releaseIfIdle() async {
+    if (_activeTasks > 0) return;
+    final recognizer = _recognizer;
+    _recognizer = null;
+    if (recognizer != null) {
+      await recognizer.close();
+    }
   }
 
   Future<String> _recognizeFileInternal(

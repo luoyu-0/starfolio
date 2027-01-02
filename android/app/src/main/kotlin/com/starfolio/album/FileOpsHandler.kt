@@ -208,6 +208,17 @@ class FileOpsHandler(
                     }
                 }
             }
+            "deleteFilesSilently" -> {
+                val items = call.argument<List<Map<String, Any?>>>("items") ?: emptyList()
+                ioExecutor.execute {
+                    val deletedIds = deleteFilesSilently(items)
+                    activity.runOnUiThread {
+                        if (!activity.isFinishing && !activity.isDestroyed) {
+                            result.success(deletedIds)
+                        }
+                    }
+                }
+            }
             else -> result.notImplemented()
         }
     }
@@ -1398,6 +1409,64 @@ class FileOpsHandler(
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun deleteFilesSilently(items: List<Map<String, Any?>>): List<String> {
+        if (!hasAllFilesAccess() || items.isEmpty()) return emptyList()
+        val resolver = activity.applicationContext.contentResolver
+        val deletedIds = ArrayList<String>(items.size)
+        for (item in items) {
+            val photoId = item["photoId"]?.toString()?.trim().orEmpty()
+            val mediaStoreId = item["mediaStoreId"]?.toString()?.trim().orEmpty()
+            val contentUri = item["contentUri"]?.toString()?.trim().orEmpty()
+            val isVideo = item["mediaType"]?.toString()?.trim() == "video"
+            if (photoId.isEmpty()) continue
+
+            var fileRemovedOrGone = false
+            val targetFile = contentUri.takeIf { it.startsWith("/") }?.let { File(it) }
+            if (targetFile != null) {
+                if (!targetFile.exists()) {
+                    fileRemovedOrGone = true
+                } else {
+                    fileRemovedOrGone = try {
+                        targetFile.delete()
+                    } catch (_: Exception) {
+                        false
+                    }
+                }
+            }
+
+            val numericId = mediaStoreId.toLongOrNull()
+            if (numericId != null && numericId > 0L) {
+                val baseUri = if (isVideo) {
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                } else {
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                }
+                val itemUri = ContentUris.withAppendedId(baseUri, numericId)
+                try {
+                    val rows = resolver.delete(itemUri, null, null)
+                    if (rows > 0) {
+                        fileRemovedOrGone = true
+                    }
+                } catch (_: Exception) {
+                    // 无权限或条目已消失时保持原状态
+                }
+            }
+
+            if (fileRemovedOrGone) {
+                deletedIds.add(photoId)
+                if (targetFile != null) {
+                    MediaScannerConnection.scanFile(
+                        activity.applicationContext,
+                        arrayOf(targetFile.absolutePath),
+                        null,
+                        null,
+                    )
+                }
+            }
+        }
+        return deletedIds
     }
 
     private fun errorOutcome(photoId: String, srcPath: String, message: String): Map<String, Any?> {

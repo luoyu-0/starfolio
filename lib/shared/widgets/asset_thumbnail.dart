@@ -49,8 +49,8 @@ class _ThumbFetchScheduler {
   static final _ThumbFetchScheduler instance = _ThumbFetchScheduler._();
 
   static const int _maxConcurrent = 6;
-  static const int _maxCacheEntries = 260;
-  static const int _maxCacheBytes = 24 * 1024 * 1024;
+  static const int _maxCacheEntries = 180;
+  static const int _maxCacheBytes = 12 * 1024 * 1024;
   static const int _maxGridFallbackOriginBytes = 4 * 1024 * 1024;
 
   final LinkedHashMap<AssetThumbKey, Uint8List> _lruBytes =
@@ -59,6 +59,11 @@ class _ThumbFetchScheduler {
   final List<_ThumbJob> _queue = [];
   int _activeCount = 0;
   int _cachedBytes = 0;
+
+  void clearMemoryCache() {
+    _lruBytes.clear();
+    _cachedBytes = 0;
+  }
 
   Uint8List? getCached(AssetThumbKey key) {
     final hit = _lruBytes.remove(key);
@@ -318,6 +323,11 @@ class AssetThumbImageProvider extends ImageProvider<AssetThumbKey> {
   final bool isGif;
   final bool animateGif;
 
+  /// 清空缩略图字节 LRU 缓存（退后台或收到低内存信号时调用）。
+  static void clearMemoryCache() {
+    _ThumbFetchScheduler.instance.clearMemoryCache();
+  }
+
   @override
   bool operator ==(Object other) {
     return other is AssetThumbImageProvider &&
@@ -424,7 +434,10 @@ class AssetThumbnail extends StatelessWidget {
         filterQuality:
             fullResolution ? FilterQuality.medium : FilterQuality.low,
         frameBuilder: (ctx, child, frame, wasSynchronouslyLoaded) {
-          if (wasSynchronouslyLoaded || frame != null) {
+          if (wasSynchronouslyLoaded) {
+            return child;
+          }
+          if (frame != null) {
             return AnimatedOpacity(
               opacity: 1,
               duration: const Duration(milliseconds: 140),

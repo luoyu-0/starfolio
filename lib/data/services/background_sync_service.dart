@@ -53,12 +53,17 @@ void starfolioWorkmanagerDispatcher() {
         return true;
       }
 
-      await scanner.incrementalScan(
-        excludedAlbumNames: settings.excludedAlbums.toSet(),
-        excludeAppResources: settings.excludeAppResourceDirs,
-        onlyUserPhotoDirs: settings.scanUserDirsOnly,
-        computeDuplicateHashes: true,
-      );
+      // 后台任务先静默清理 30 天到期回收站项；无媒体变化时跳过全库增量扫描。
+      await scanner.purgeExpiredTrashSilently();
+      final hasChanges = await scanner.hasLikelyMediaChanges();
+      if (hasChanges) {
+        await scanner.incrementalScan(
+          excludedAlbumNames: settings.excludedAlbums.toSet(),
+          excludeAppResources: settings.excludeAppResourceDirs,
+          onlyUserPhotoDirs: settings.scanUserDirsOnly,
+          computeDuplicateHashes: true,
+        );
+      }
 
       final enabledRules = await db.getEnabledCustomCategories();
       if (enabledRules.isEmpty) return true;
@@ -218,6 +223,20 @@ class BackgroundSyncService {
     }
   }
 
+  /// 按当前持久化配置重新对账后台任务，主动取消历史版本残留的无约束周期任务。
+  static Future<void> reconcileWithCurrentSettings() async {
+    if (kIsWeb) return;
+    try {
+      final settings = await SettingsRepository().load();
+      await const BackgroundSyncService().syncSchedules(
+        scanEnabled: false,
+        autoClassifyMode: settings.backgroundAutoClassifyMode,
+      );
+    } catch (_) {
+      // 忽略异常避免影响前台运行。
+    }
+  }
+
   Future<void> _cancelTask(String uniqueName) {
     if (onCancel != null) {
       return onCancel!(uniqueName);
@@ -277,15 +296,17 @@ class BackgroundSyncService {
         constraints: Constraints(
           networkType: NetworkType.unmetered,
           requiresCharging: true,
+          requiresBatteryNotLow: true,
         ),
       );
     } else {
       await _registerPeriodicTask(
         uniqueName: kBackgroundClassifyUniqueName,
         taskName: kBackgroundClassifyTaskName,
-        frequency: const Duration(minutes: 15),
+        frequency: const Duration(minutes: 30),
         constraints: Constraints(
           networkType: NetworkType.connected,
+          requiresBatteryNotLow: true,
         ),
       );
     }

@@ -495,6 +495,39 @@ class NativeFileOpsService {
     }
   }
 
+  /// 仅在已授全文件访问权限时静默删除到期回收站原文件，返回成功删除或原文件已消失的 photoId 列表。
+  Future<List<String>> deleteFilesSilently({
+    required List<
+            ({
+              String photoId,
+              String mediaStoreId,
+              String contentUri,
+              String mediaType,
+            })>
+        items,
+  }) async {
+    if (items.isEmpty) return const [];
+    try {
+      final result = await _channel.invokeListMethod<String>(
+        'deleteFilesSilently',
+        {
+          'items': [
+            for (final item in items)
+              {
+                'photoId': item.photoId,
+                'mediaStoreId': item.mediaStoreId,
+                'contentUri': item.contentUri,
+                'mediaType': item.mediaType,
+              },
+          ],
+        },
+      );
+      return result ?? const [];
+    } catch (_) {
+      return const [];
+    }
+  }
+
   /// 兼容旧入口：弹出系统文件选择器或标准目录 Intent 打开指定文件夹（不再静默强跳 MT 管理器）。
   Future<bool> openFolder(
     String folderPath, {
