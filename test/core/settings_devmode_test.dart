@@ -306,13 +306,29 @@ void main() {
       expect(find.text('查看与导出诊断日志'), findsOneWidget);
       expect(find.text('退出开发者模式'), findsOneWidget);
 
-      // 开启首次使用预览后点击「退出开发者模式」，应同时关闭预览并收起开发者卡片
+      // 开启首次使用预览后，再次连点版本号 5 次退出开发者模式，应同步关闭预览并收起开发者卡片
       await tester.tap(find.text('切换为首次使用状态（预览新手引导）'));
       await tester.pumpAndSettle();
 
-      await tester.ensureVisible(find.text('退出开发者模式'));
-      await tester.tap(find.text('退出开发者模式'));
+      await tester.ensureVisible(versionTile);
       await tester.pumpAndSettle();
+      await tester.tap(versionTile);
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.tap(versionTile);
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(find.textContaining('再点'), findsNothing);
+
+      await tester.tap(versionTile);
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(find.text('再点 2 次退出开发者模式'), findsOneWidget);
+
+      await tester.tap(versionTile);
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(find.text('再点 1 次退出开发者模式'), findsOneWidget);
+
+      await tester.tap(versionTile);
+      await tester.pumpAndSettle();
+      expect(find.text('已退出开发者模式'), findsOneWidget);
 
       expect(find.text('开发者选项'), findsNothing);
       final persisted = await repo.load();

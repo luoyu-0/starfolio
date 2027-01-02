@@ -367,10 +367,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
 
   Future<void> _handleVersionTap() async {
     final current = ref.read(settingsProvider);
-    if (current.developerModeEnabled) {
-      showAppSnackBar(context, '当前已处于开发者模式');
-      return;
-    }
+    final isDev = current.developerModeEnabled;
     final now = DateTime.now();
     if (_lastVersionTapAt == null ||
         now.difference(_lastVersionTapAt!) > const Duration(seconds: 2)) {
@@ -383,6 +380,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
     if (_versionTapCount >= 5) {
       _versionTapCount = 0;
       _lastVersionTapAt = null;
+      if (isDev) {
+        await _exitDeveloperMode();
+        return;
+      }
       setState(() => _developerSectionOpen = true);
       await ref
           .read(settingsProvider.notifier)
@@ -393,7 +394,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
     }
     if (_versionTapCount >= 3) {
       final remaining = 5 - _versionTapCount;
-      showAppSnackBar(context, '再点 $remaining 次进入开发者模式');
+      showAppSnackBar(
+        context,
+        '再点 $remaining 次${isDev ? '退出' : '进入'}开发者模式',
+      );
     }
   }
 
@@ -402,6 +406,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
     ref.read(previewFirstLaunchProvider.notifier).state = false;
     _versionTapCount = 0;
     _lastVersionTapAt = null;
+    if (mounted) {
+      setState(() => _developerSectionOpen = false);
+    }
     await ref
         .read(settingsProvider.notifier)
         .update(current.copyWith(developerModeEnabled: false));
