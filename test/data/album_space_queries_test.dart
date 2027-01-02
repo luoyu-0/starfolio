@@ -653,7 +653,7 @@ void main() {
         expect(find.text('Camera'), findsOneWidget);
         expect(tester.takeException(), isNull);
 
-        // 2. CategoryPhotosPage (Trash with 30-day reminder card)
+        // 2. CategoryPhotosPage (Trash with compact AppBar storage info & countdown badge)
         await tester.pumpWidget(
           ProviderScope(
             overrides: [appDatabaseProvider.overrideWithValue(db)],
@@ -669,10 +669,12 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.textContaining('回收站照片仍占本地存储'), findsOneWidget);
-        expect(find.textContaining('其中 1 张已超过 30 天'), findsOneWidget);
-        expect(find.text('清理 30 天前'), findsOneWidget);
-        expect(find.text('一键清空'), findsOneWidget);
+        expect(find.textContaining('回收站照片仍占本地存储'), findsNothing);
+        expect(find.text('清理 30 天前'), findsNothing);
+        expect(find.text('一键清空'), findsNothing);
+        expect(find.textContaining('4.0 MB · 1 项'), findsOneWidget);
+        expect(find.text('清空'), findsOneWidget);
+        expect(find.text('即将清理'), findsOneWidget);
         expect(tester.takeException(), isNull);
 
         // 3. DuplicatesPage (Missing perceptual hash strip)

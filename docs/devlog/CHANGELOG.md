@@ -2,6 +2,14 @@
 
 > 按日期倒序记录每轮迭代的核心变更、验证结果与 Commit 索引。
 
+## 2027-01-02（第二十八轮）— 回收站与弹窗精修、丝滑多选自动滚动、30天倒计时与后台功耗内存优化
+
+- **统一确认弹窗与移除移入回收站 SnackBar**：新建 `starfolio_confirm_dialog.dart`，为 `category_photos_page.dart`、`photo_detail_page.dart`、`duplicates_page.dart` 全部移入回收站入口补充二级确认（说明 30 天内可恢复、到期自动清理）并移除成功后的 SnackBar；重复与相似图清理弹窗重构为通栏主行动「移入回收站」+ 次行等宽「取消 / 彻底删除」。
+- **回收站顶栏精简、30 天倒计时标识与静默清理**：移除重复的存储提醒卡片与「一键清空」按钮；顶栏副标题显示 `存储大小 · N 项`，清空按钮简化为「清空」；缩略图左上角新增倒计时徽章（≤3 天红底警示，隐私角标自动避让）；新增 `FileOpsHandler.kt` `deleteFilesSilently` 与 `MediaScanService.purgeExpiredTrashSilently` 实现到期静默清理（未授全文件管理权限时绝不强删 DB 防复活）。
+- **帧同步丝滑多选自动滚动（全应用）**：新建 `drag_select_auto_scroller.dart`（单 `Ticker` + `dt` 二次加速 + 可见项轻量注册表 `O(可见数)` 命中与 45ms 触觉节流），全量接入 `category_photos_page.dart`、`gallery_picker_dialog.dart` 与 `external_media_picker_page.dart`（多选模式）。
+- **内存、后台占用、耗电与发热优化（ADR-027）**：收紧 Flutter `imageCache`（400 项 / 56 MB）与 `AssetThumbnail` LRU（180 项 / 12 MB）；`OcrService` 支持闲置释放 `releaseIfIdle()`；`AppShell` 退后台/低内存时注销 MediaStore 监听、停定时器、清缓存并释放闲置 OCR；新增 `hasLikelyMediaChanges()` 极速指纹探测杜绝切前台空扫；`BackgroundSyncService` 增加 `requiresBatteryNotLow`、`realtime` 周期调整为 30 分钟并在启动时对账清理历史无约束 15 分钟僵尸任务；`AndroidManifest.xml` 禁用 ML Kit 后台遥测 `JobInfoSchedulerService` 与 `AlarmManagerSchedulerBroadcastReceiver`。
+- **验证**：`flutter analyze --no-pub` 0 issues；`flutter test --no-pub` 219/219 全部通过；分 ABI Release 构建 `app-arm64-v8a-release.apk`（35.99 MB）覆盖安装真机 `2710407a`，冷启 `353ms` 零崩溃，后台 PSS 由 **191.0 MB** 降至 **121.1 MB**（`-36.6%`），`Bitmap (malloced)` 由 **24.8 MB** 降至 **2.4 MB**（`-90.4%`），`Graphics` 由 **20.1 MB** 降至 **5.3 MB**（`-73.6%`），历史僵尸 Job 归零。
+
 ## 2027-01-02（第二十七轮 UI 微调）— 角色词典卡片标签换行规整
 
 - **排版优化**：`character_glossary_sheet.dart` 中将角色名称独立置于第一行（`maxLines: 1, overflow: TextOverflow.ellipsis`），作品、`→ 优先分类` 与 `N 张样图` 标签统一收拢到第二行 `Wrap` 中，不再与标题抢占宽度。

@@ -237,3 +237,12 @@
   - **分层角色容错与装饰字降权**：`CharacterProfile` 增加 `flexibleTraits` 与 0~4 张 `referenceImages`；Prompt 将特征拆为「核心强骨架 + 允许浮动」并在 `isLikelyDecorativeOcr` 命中短拉丁艺术字/`@` 水印时改标低权重 `ocr_decorative_hint`，配合反装饰字劫持指令保护视觉角色判定。
   - **用户独立管理 + 模型拼贴省流**：UI 坚持按单独图片选择/展示 0~4 张角色样图（不强制填满 4 张）；仅在定向复判命中时，通过 `ImageCompressor.composeSingleContactSheet` 在本地将 2~4 张图合成为 1 张图，并与规则参考图合并为单次 `verifyWithReferenceImages` 请求；配置备份严禁泄露本地样图绝对路径。
 - **状态**：已采纳并由 `token_accounting_test.dart`、`prompt_builder_test.dart`、`config_backup_codec_test.dart`、`bailian_models_test.dart`（210/210 全绿）守护。
+
+## ADR-027：回收站 30 天静默清理防复活边界、帧同步多选自动滚动与后台功耗/内存瘦身策略
+
+- **背景**：真机量化采集（`2710407a`，对比 `com.miui.gallery` v5.4.3.6）暴露三类体验与资源问题：① 回收站缺少每张图到期倒计时且仅停留在提醒卡片，缺少静默到期清理与二级确认；② 旧版多选边缘自动滚动在 `onLongPressMoveUpdate` 中单次固定步长 `jumpTo` 且遍历全量 `GlobalKey`，静止贴边无法连续滚动且易卡顿；③ Starfolio 后台 `TOTAL PSS` 达 **191.0 MB**（Bitmap 24.8 MB、Graphics 20.1 MB），存在历史遗留无约束 15 分钟 `JOB #45` 及 ML Kit `JobInfoSchedulerService` 息屏偷跑网络/WakeLock，切前台无变更探测直接全库扫图。
+- **决策**：
+  - **30 天静默清理严守防复活原则**：新增原生 `deleteFilesSilently`（仅 `hasAllFilesAccess() == true` 时物理删除并同步移除 MediaStore 条目）与 `MediaScanService.purgeExpiredTrashSilently`；未授全文件管理权限时仅清理外部已消失的到期 DB 记录，严禁只删 SQLite 行导致下次扫描复活原图，也绝不弹出系统删除授权窗。
+  - **帧同步自动滚动与可见项注册表**：抽离 `DragSelectAutoScroller`（单 `Ticker` 按真实 `dt` 与二次缓入曲线驱动，离开热区或抵达边界即 `stop()` 零空转）与 `DragSelectItemRegistry`（仅注册屏幕已挂载卡片，`O(可见数)` 命中与 45ms 触觉节流），统一复用至分类网格、内部选图器与外部选图器。
+  - **多层内存与后台功耗收口**：收紧 `imageCache`（400 项 / 56 MB）与缩略图字节 LRU（180 项 / 12 MB）；`OcrService` 支持 `releaseIfIdle()`；`AppShell` 在 `paused`/`hidden`/低内存回调中立即注销 MediaStore 监听、清空图像缓存并释放闲置 OCR 原生堆；切前台与后台 worker 统一先跑 `hasLikelyMediaChanges()` 轻量指纹探测；`BackgroundSyncService` 补充 `requiresBatteryNotLow: true`、`realtime` 周期放宽至 30 分钟并启动时对账取消历史僵尸任务；`AndroidManifest.xml` 禁用 ML Kit 传递依赖附带的 `JobInfoSchedulerService` 与 `AlarmManagerSchedulerBroadcastReceiver`。
+- **状态**：已采纳并由 `flutter analyze --no-pub`（0 issues）、`flutter test --no-pub`（219/219）、分 ABI Release 构建与真机复测（后台 PSS `191.0 → 121.1 MB`、Bitmap `24.8 → 2.4 MB`、Graphics `20.1 → 5.3 MB`、僵尸 Job 归零）守护。

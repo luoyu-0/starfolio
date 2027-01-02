@@ -182,20 +182,22 @@ void main() {
       expect(registered.first.frequency, const Duration(hours: 1));
       expect(registered.first.constraints.networkType, NetworkType.unmetered);
       expect(registered.first.constraints.requiresCharging, isTrue);
+      expect(registered.first.constraints.requiresBatteryNotLow, isTrue);
 
       cancelled.clear();
       registered.clear();
 
-      // 2. 实时模式：取消旧定时扫描，注册 15 分钟 connected 的自动整理兜底任务
+      // 2. 实时模式：取消旧定时扫描，注册 30 分钟 connected + batteryNotLow 的自动整理兜底任务
       await service.syncSchedules(
         autoClassifyMode: BackgroundAutoClassifyMode.realtime,
       );
       expect(cancelled, [kBackgroundScanUniqueName]);
       expect(registered.length, 1);
       expect(registered.first.uniqueName, kBackgroundClassifyUniqueName);
-      expect(registered.first.frequency, const Duration(minutes: 15));
+      expect(registered.first.frequency, const Duration(minutes: 30));
       expect(registered.first.constraints.networkType, NetworkType.connected);
       expect(registered.first.constraints.requiresCharging, isNot(isTrue));
+      expect(registered.first.constraints.requiresBatteryNotLow, isTrue);
 
       cancelled.clear();
       registered.clear();

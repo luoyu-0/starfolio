@@ -1085,7 +1085,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text(SystemCategories.trashName), findsOneWidget);
-      expect(find.text('清空回收站'), findsOneWidget);
+      expect(find.text('清空'), findsOneWidget);
+      expect(find.text('清空回收站'), findsNothing);
       expect(find.text('GIF'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
@@ -2456,6 +2457,12 @@ void main() {
     expect(find.text('已选 1 张'), findsOneWidget);
 
     await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    // 移入回收站前先弹出二级确认弹窗（明确说明 30 天自动清理）
+    expect(find.textContaining('30 天'), findsOneWidget);
+    expect(find.text('移入回收站'), findsOneWidget);
+
+    await tester.tap(find.text('移入回收站'));
     // 删除瞬间与退场动画期间均不得出现整页 loading 指示器闪白
     await tester.pump();
     expect(find.byType(CircularProgressIndicator), findsNothing);
@@ -2468,10 +2475,9 @@ void main() {
     expect(find.text('照片d2'), findsOneWidget);
     expect(find.text('照片d3'), findsOneWidget);
 
-    // 等待带撤销 SnackBar 准时关闭（1.5s），确认不常驻且无 pending Timer
-    await tester.pump(const Duration(milliseconds: 1600));
-    await tester.pumpAndSettle();
-    expect(find.text('已移入回收站（1 项）'), findsNothing);
+    // 有了二级确认弹窗后，不再弹出“已移入回收站”SnackBar
+    expect(find.textContaining('已移入回收站'), findsNothing);
+    expect(find.byType(SnackBar), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

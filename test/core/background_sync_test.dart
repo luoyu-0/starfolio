@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:starfolio/core/constants/system_categories.dart';
 import 'package:starfolio/data/repositories/settings_repository.dart';
+import 'package:starfolio/data/services/background_sync_service.dart';
+import 'package:workmanager/workmanager.dart';
 
 class _MemorySecureStorage extends FlutterSecureStorage {
   _MemorySecureStorage();
@@ -97,5 +99,55 @@ void main() {
     expect(reloaded.backgroundScanIntervalMinutes, 15);
     expect(reloaded.savedSignaturesJson.length, 1);
     expect(reloaded.backgroundAutoClassify, isTrue);
+  });
+
+  test('BackgroundSyncService enforces batteryNotLow and cancels legacy scan task',
+      () async {
+    final cancelled = <String>[];
+    final registered = <({
+      String uniqueName,
+      String taskName,
+      Duration frequency,
+      Constraints constraints,
+    })>[];
+
+    final service = BackgroundSyncService(
+      onCancel: (name) async => cancelled.add(name),
+      onRegister: ({
+        required uniqueName,
+        required taskName,
+        required frequency,
+        required constraints,
+      }) async {
+        registered.add((
+          uniqueName: uniqueName,
+          taskName: taskName,
+          frequency: frequency,
+          constraints: constraints,
+        ));
+      },
+    );
+
+    await service.syncSchedules(
+      scanEnabled: false,
+      autoClassifyMode: BackgroundAutoClassifyMode.realtime,
+    );
+    expect(cancelled, [kBackgroundScanUniqueName]);
+    expect(registered.length, 1);
+    expect(registered.single.uniqueName, kBackgroundClassifyUniqueName);
+    expect(registered.single.frequency, const Duration(minutes: 30));
+    expect(registered.single.constraints.requiresBatteryNotLow, isTrue);
+
+    cancelled.clear();
+    registered.clear();
+    await service.syncSchedules(
+      scanEnabled: false,
+      autoClassifyMode: BackgroundAutoClassifyMode.chargingWifi,
+    );
+    expect(cancelled, [kBackgroundScanUniqueName]);
+    expect(registered.single.frequency, const Duration(hours: 1));
+    expect(registered.single.constraints.requiresCharging, isTrue);
+    expect(registered.single.constraints.requiresBatteryNotLow, isTrue);
+    expect(registered.single.constraints.networkType, NetworkType.unmetered);
   });
 }

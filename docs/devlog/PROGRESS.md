@@ -33,32 +33,45 @@
 - **第 26 轮：开发者模式与首次使用预览、隐私锁安全区/生物识别优先/忘记 PIN 重置与恢复码、规则更新弹窗与整块 OCR 精修及独立可回滚架构重构**：已完成。
 - **第 27 轮：Token 记账防丢修复、角色词典强骨架/允许浮动分层容错、OCR 装饰性外文降权与 0~4 张独立样图自动拼贴定向复判**：已完成。
 - **第 27 轮补丁：修复排他置信度校准误杀（53% 踢回「待归类」）并全应用统一文案「置信度」**：已完成。
-- **第 27 轮 UI 微调：角色词典卡片标签统一移至第二行**：**已完成、通过全量测试并覆盖安装真机（`291ms` 零崩溃）**。
+- **第 27 轮 UI 微调：角色词典卡片标签统一移至第二行**：已完成。
+- **第 28 轮：回收站与弹窗精修、丝滑多选自动滚动、30天倒计时/静默清理与后台性能功耗专项优化**：**已完成、通过全量测试（219/219）并覆盖安装真机 `2710407a` 量化复测通过（后台 PSS 121.1 MB、僵尸 Job 归零、零崩溃）**。
 
 ## 本轮完成清单
 
-- [x] 根治前后台 Token 记账丢失（ADR-026）：
-  - `SettingsRepository.save()` 不再覆写 6 个用量统计键，新增 `recordTokenUsageDelta`（`prefs.reload()` 后增量累加落盘）与 `reloadUsageOnly`；
-  - `ClassificationPipelineNotifier._classifyAndMaybeVerify` 与 `background_sync_service.dart` 在拿到 HTTP 200 响应第一时间（`shouldAbort` 与 JSON 解析之前）立即记账；`AppShell` 回前台与 `UsageStatsPage` 打开时自动同步磁盘最新用量。
-- [x] 角色词典分层容错与 OCR 装饰性外文降权：
-  - `CharacterProfile` 新增 `flexibleTraits` 与 `referenceImages`（0~4 张本地绝对路径）；`ConfigBackupCodec` 导出保留 `flexible_traits` 并严禁泄露本地样图绝对路径，合并覆盖同名角色保留本机样图；
-  - `PromptBuilder` 新增 `isLikelyDecorativeOcr`（短纯拉丁词/`@` 水印改标低权重 `ocr_decorative_hint`）并在 System Prompt 写入反装饰字劫持原则与「核心强骨架 + 允许浮动」二创容错规则。
-- [x] 修复排他置信度校准误杀（`1.0 - 0.55 * 0.85 = 0.53` 误踢回「待归类」）：主选优先级高于次选时（如「AI形象」胜过「二次元图片」）跳过暴力惩罚并温和封顶 `0.92`；否则对达标且胜过次选的判定设防误杀底线 `max(threshold, 0.68)`；全应用文案「把握度」统一改为「置信度」
-- [x] 0~4 张独立角色样图管理与单图拼贴（Contact Sheet）定向复判：
-  - `ImageCompressor.composeSingleContactSheet` 支持 1 张原样、2~4 张自动拼贴为 1 张图；`BailianApiClient.verifyWithReferenceImages` 支持规则样图与角色拼贴图合并单次调用；
-  - `CharacterGlossarySheet` 按独立缩略图选择和展示 0~4 张样图（不强求填满），新增「允许浮动与多形态」输入框，AI 提取支持 1~4 张并自动回填；删除角色时安全清理无引用样图文件。
+- [x] **统一确认弹窗与移入回收站二级确认**（`starfolio_confirm_dialog.dart`）：
+  - 全量覆盖 `category_photos_page.dart`、`photo_detail_page.dart`、`duplicates_page.dart` 所有移入回收站入口，弹窗内统一说明「30 天内可恢复、到期自动清理」；
+  - 重复与相似图清理弹窗升级为通栏主行动「移入回收站」+ 次行等宽「取消 / 彻底删除」双层结构；
+  - 二级确认落地后移除移入回收站成功时的 SnackBar（保留彻底删除与异常提示）。
+- [x] **回收站顶栏精简、30 天倒计时标识与到期静默自动清理**：
+  - 移除回收站页重复的存储提醒卡片与「一键清空」按钮；顶栏副标题展示 `存储大小 · N 项`，右侧清空按钮简化为「清空」；
+  - `AppFormatters.formatTrashCountdown` 驱动缩略图左上角倒计时徽章（≤3 天红底警示，其余暗底白字；隐私徽章自动下移避让）；
+  - 新增 `FileOpsHandler.kt` `deleteFilesSilently` 与 `MediaScanService.purgeExpiredTrashSilently`（仅在已授全文件管理权限时静默物理删原文件+DB；未授权时仅清理外部已消失记录，严禁只删 DB 导致扫描复活，也绝不弹窗）。
+- [x] **帧同步丝滑多选自动滚动引擎（全应用推广）**（`drag_select_auto_scroller.dart`）：
+  - 使用单 `Ticker` + `dt` 真实帧间隔二次缓入加速曲线 + 仅追踪当前已挂载卡片的 `DragSelectItemRegistry`（O(可见数) 命中测试 + 45ms 触觉节流），彻底消除卡顿与扫隙断选；
+  - 已接入 `category_photos_page.dart`、`gallery_picker_dialog.dart`、`external_media_picker_page.dart`（多选模式）。
+- [x] **内存、后台占用、耗电与发热专项优化（ADR-027）**：
+  - 收紧 `PaintingBinding.instance.imageCache`（400 项 / 56 MB）与 `AssetThumbnail` LRU（180 项 / 12 MB），`wasSynchronouslyLoaded` 免套 `AnimatedOpacity`；
+  - `OcrService` 新增 `releaseIfIdle()`；`AppShell` 在 `paused`/`hidden` 与 `didHaveMemoryPressure` 时注销 MediaStore 监听、取消定时器、清图像缓存并释放闲置 OCR 原生堆；
+  - `MediaScanService.hasLikelyMediaChanges()` 极速指纹探测避免切前台空扫全库；
+  - `BackgroundSyncService` 增加 `requiresBatteryNotLow: true`、`realtime` 周期调至 30 分钟并在启动时对账取消历史无约束 15 分钟僵尸任务；
+  - `AndroidManifest.xml` 禁用 ML Kit 传递依赖附带的 `JobInfoSchedulerService` 与 `AlarmManagerSchedulerBroadcastReceiver` 后台遥测调度服务。
 
 ## 最新验证基线
 
-- `flutter analyze --no-pub`：`No issues found!`（4.6s）
-- `flutter test --no-pub`：210/210 全部通过（含新增 `token_accounting_test.dart`、`prompt_builder_test.dart` 装饰字降权与角色定向复判、`config_backup_codec_test.dart` 角色样图隐私红线与 `bailian_models_test.dart` 4 图提取）
+- `flutter analyze --no-pub`：`No issues found!`（4.4s）
+- `flutter test --no-pub`：219/219 全部通过（含新增 `trash_drag_and_perf_test.dart` 与更新后的 4 视口/调度/删除动画测试）
 - 分 ABI Release 构建（`scripts/build_release_split.ps1`）：
   - `app-arm64-v8a-release.apk`：**35.99 MB**
-  - `app-armeabi-v7a-release.apk`：**29.67 MB**
+  - `app-armeabi-v7a-release.apk`：**29.72 MB**
   - `app-x86_64-release.apk`：**38.01 MB**
-- 真机实测（`2710407a`，`arm64-v8a`）：`adb install -r` 覆盖安装成功，冷启动 `Status: ok`、`LaunchState: COLD`、`TotalTime: 303ms`，进程存活（PID `15470`），`logcat -b crash` 零报错
+- 真机实测与优化前后量化对比（`2710407a`，`arm64-v8a`）：
+  - 冷启动：`Status: ok`、`LaunchState: COLD`、`TotalTime: 353ms`，进程存活（PID `28693`），本应用零崩溃（logcat crash 中 `13:32:23` 为历史微信崩溃记录）；
+  - 后台 `TOTAL PSS`：**191.0 MB → 121.1 MB**（**-36.6%**，低于 MIUI 原生相册当前后台 `152.7 MB`）；
+  - 后台 `Graphics`：**20.1 MB → 5.3 MB**（**-73.6%**）；`Bitmap (malloced)`：**24.8 MB → 2.4 MB**（**-90.4%**）；
+  - `dumpsys jobscheduler`：历史无约束 15 分钟 `JOB #45` 与 ML Kit `JobInfoSchedulerService` 全部归零；
+  - 线程数：**72 → 69**（MIUI 原生相册为 147）。
 
 ## 下一步建议
 
-- 真机接入后重新打包安装，在「设置 → 高级识别偏好」开启「开发者 AI 诊断日志」，用 `DryRun` 或实际分类跑一批容易混淆的角色图与日常图，导出 `ai_trace.jsonl` 做针对性 Prompt/规则调优。
-- 后续如转为长期自用，可补充 Release 签名 Keystore 打正式包进一步提升帧率并缩小包体。
+- 如持续使用后台「实时」模式，可在真实日常充电/亮息屏循环 24h 后再次抓取 `dumpsys batterystats --charged` 与 `dumpsys procstats --hours 24` 做长周期能耗趋势确认。
+- 后续如转为长期自用，可补充 Release 签名 Keystore 打正式包进一步优化性能。
