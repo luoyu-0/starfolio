@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:uuid/uuid.dart';
@@ -17,10 +16,12 @@ import '../../data/models/domain_models.dart';
 import '../../data/services/native_file_ops_service.dart';
 import '../../shared/widgets/app_toast.dart';
 import '../../shared/widgets/asset_thumbnail.dart';
+import '../../shared/widgets/drag_select_auto_scroller.dart';
 import '../../shared/widgets/liquid_glass.dart';
 import '../../shared/widgets/motion_widgets.dart';
 import '../../shared/widgets/photo_selection_badge.dart';
 import '../../shared/widgets/section_card.dart';
+import '../../shared/widgets/starfolio_confirm_dialog.dart';
 import '../pipeline/classification_pipeline.dart';
 import '../rules/gallery_picker_dialog.dart';
 import 'photo_detail_page.dart';
@@ -68,7 +69,7 @@ class CategoryPhotosPage extends ConsumerStatefulWidget {
 }
 
 class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   final ScrollController _scrollController = ScrollController();
   late final AnimationController _relayoutController;
   late final CurvedAnimation _relayoutCurve;
@@ -92,8 +93,10 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
   Timer? _scrollerHideTimer;
   List<PhotoWithClassification> _currentDisplayList = const [];
 
-  // 短长按滑动多选状态
+  // 短长按滑动多选状态（帧同步自动滚动 + 可见项轻量注册表）
   final Map<String, GlobalKey> _tileKeys = {};
+  final DragSelectItemRegistry _dragRegistry = DragSelectItemRegistry();
+  late final DragSelectAutoScroller _dragAutoScroller;
   bool _isDragSelecting = false;
   bool _dragSelectValue = true;
   int _dragStartIdx = -1;
@@ -198,11 +201,22 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
       }
     });
     _scrollController.addListener(_onScroll);
+    _dragAutoScroller = DragSelectAutoScroller(
+      vsync: this,
+      scrollController: _scrollController,
+      viewportKey: _gridAreaKey,
+      onAutoScrollStep: (globalPos) {
+        if (!_isDragSelecting || _dragStartIdx < 0) return;
+        _updateDragSelectionAt(globalPos, _currentDisplayList, fromAutoScroll: true);
+      },
+    );
     _loadPhotos();
   }
 
   @override
   void dispose() {
+    _dragAutoScroller.dispose();
+    _dragRegistry.clear();
     _scrollerHideTimer?.cancel();
     _scrollerNotifier.dispose();
     _relayoutCurve.dispose();
@@ -701,9 +715,9 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
     LongPressStartDetails details,
     List<PhotoWithClassification> displayList,
   ) {
-    final hitIdx = _hitTestPhotoIndex(details.globalPosition, displayList);
-    if (hitIdx < 0) return;
-    HapticFeedback.selectionClick();
+    final hitIdx = _dragRegistry.hitTestIndex(details.globalPosition);
+    if (hitIdx < 0 || hitIdx >= displayList.length) return;
+    _dragRegistry.triggerSelectionHaptic(minInterval: Duration.zero);
     final photoId = displayList[hitIdx].photoId;
     final alreadySelected = _selectedIds.contains(photoId);
     _dragBaseSelected = Set<String>.from(_selectedIds);
@@ -711,6 +725,7 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
     _dragLastIdx = hitIdx;
     _dragSelectValue = !alreadySelected;
     _isDragSelecting = true;
+    _dragAutoScroller.updatePointer(details.globalPosition);
     setState(() {
       _inSelectionMode = true;
       if (_dragSelectValue) {
@@ -726,14 +741,33 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
     List<PhotoWithClassification> displayList,
   ) {
     if (!_isDragSelecting || _dragStartIdx < 0) return;
-    _maybeAutoScrollDuringDrag(details.globalPosition);
-    final hitIdx = _hitTestPhotoIndex(details.globalPosition, displayList);
-    if (hitIdx < 0 || hitIdx == _dragLastIdx) return;
+    _dragAutoScroller.updatePointer(details.globalPosition);
+    _updateDragSelectionAt(details.globalPosition, displayList);
+  }
+
+  void _updateDragSelectionAt(
+    Offset globalPosition,
+    List<PhotoWithClassification> displayList, {
+    bool fromAutoScroll = false,
+  }) {
+    if (displayList.isEmpty || _dragStartIdx < 0) return;
+    final hitIdx = _dragRegistry.hitTestIndex(
+      globalPosition,
+      allowNearestFallback: true,
+    );
+    if (hitIdx < 0 || hitIdx >= displayList.length || hitIdx == _dragLastIdx) {
+      return;
+    }
     _dragLastIdx = hitIdx;
+    if (!fromAutoScroll || (hitIdx % 2 == 0)) {
+      _dragRegistry.triggerSelectionHaptic();
+    }
     final lo = _dragStartIdx < hitIdx ? _dragStartIdx : hitIdx;
     final hi = _dragStartIdx < hitIdx ? hitIdx : _dragStartIdx;
+    final maxHi = hi.clamp(0, displayList.length - 1);
+    final minLo = lo.clamp(0, maxHi);
     final next = Set<String>.from(_dragBaseSelected);
-    for (var i = lo; i <= hi; i++) {
+    for (var i = minLo; i <= maxHi; i++) {
       final id = displayList[i].photoId;
       if (_dragSelectValue) {
         next.add(id);
@@ -749,46 +783,16 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
   }
 
   void _onLongPressEnd(LongPressEndDetails details) {
+    _finishDragSelect();
+  }
+
+  void _finishDragSelect() {
+    _dragAutoScroller.stop();
     if (!_isDragSelecting) return;
     _isDragSelecting = false;
     _dragStartIdx = -1;
     _dragLastIdx = -1;
     _dragBaseSelected = const {};
-  }
-
-  int _hitTestPhotoIndex(
-    Offset globalPosition,
-    List<PhotoWithClassification> displayList,
-  ) {
-    for (var i = 0; i < displayList.length; i++) {
-      final key = _tileKeys[displayList[i].photoId];
-      final ctx = key?.currentContext;
-      if (ctx == null) continue;
-      final ro = ctx.findRenderObject();
-      if (ro is! RenderBox || !ro.hasSize || !ro.attached) continue;
-      final topLeft = ro.localToGlobal(Offset.zero);
-      final rect = topLeft & ro.size;
-      if (rect.contains(globalPosition)) return i;
-    }
-    return -1;
-  }
-
-  void _maybeAutoScrollDuringDrag(Offset globalPosition) {
-    if (!_scrollController.hasClients) return;
-    final areaBox =
-        _gridAreaKey.currentContext?.findRenderObject() as RenderBox?;
-    if (areaBox == null || !areaBox.hasSize) return;
-    final top = areaBox.localToGlobal(Offset.zero).dy;
-    final bottom = top + areaBox.size.height;
-    final maxScroll = _scrollController.position.maxScrollExtent;
-    final current = _scrollController.offset;
-    const edge = 72.0;
-    const step = 18.0;
-    if (globalPosition.dy < top + edge && current > 0) {
-      _scrollController.jumpTo((current - step).clamp(0.0, maxScroll));
-    } else if (globalPosition.dy > bottom - edge && current < maxScroll) {
-      _scrollController.jumpTo((current + step).clamp(0.0, maxScroll));
-    }
   }
 
   Future<void> _batchMoveCategory() async {
@@ -1036,6 +1040,13 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
         .toList(growable: false);
     if (targets.isEmpty) return;
 
+    final confirmed = await showMoveToTrashConfirmDialog(
+      context,
+      count: targets.length,
+      isVideoOnly: targets.every((p) => p.isVideo),
+    );
+    if (!confirmed || !mounted) return;
+
     final ids = targets.map((e) => e.photoId).toList(growable: false);
     final db = ref.read(appDatabaseProvider);
     final revNotifier = ref.read(dataRevisionProvider.notifier);
@@ -1047,22 +1058,6 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
           await db.movePhotosToTrash(ids);
           revNotifier.state++;
         },
-      );
-      if (!mounted) return;
-      final messenger = ScaffoldMessenger.of(context);
-      showAppSnackBarWithMessenger(
-        messenger,
-        '已移入回收站（${ids.length} 项）',
-        action: SnackBarAction(
-          label: '撤销',
-          onPressed: () async {
-            await db.restorePhotosFromTrash(ids);
-            revNotifier.state++;
-            if (mounted) {
-              await _loadPhotos(silent: true);
-            }
-          },
-        ),
       );
     } catch (e) {
       if (!mounted) return;
@@ -1177,23 +1172,6 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
     final targets = _photos ?? const <PhotoWithClassification>[];
     if (targets.isEmpty) return;
     await _permanentlyDeleteTargets(targets, isEmptyAll: true);
-  }
-
-  Future<void> _cleanExpiredTrash(List<String> expiredIds) async {
-    final expiredSet = expiredIds.toSet();
-    final targets = (_photos ?? const <PhotoWithClassification>[])
-        .where((p) => expiredSet.contains(p.photoId))
-        .toList(growable: false);
-    if (targets.isEmpty) return;
-    await _permanentlyDeleteTargets(
-      targets,
-      isEmptyAll: false,
-      customTitle: '清理 30 天前回收站内容？',
-      customMessage:
-          '将调用系统相册永久删除超过 30 天未清理的 ${targets.length} 项原文件，此操作不可撤销。',
-      confirmLabel: '确认清理',
-      successMessagePrefix: '已清理 30 天前过期项',
-    );
   }
 
   Future<void> _batchPermanentlyDeleteSelected() async {
@@ -1387,18 +1365,50 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
                   : const Duration(milliseconds: 160),
               switchInCurve: Curves.easeOutCubic,
               switchOutCurve: Curves.easeInCubic,
-              child: Text(
-                _selectionMode
-                    ? '已选 ${_selectedIds.length} ${(_isTrash || _isVideos) ? '项' : '张'}'
-                    : _effectiveTitle,
-                key: ValueKey(
-                  _selectionMode
-                      ? 'sel_${_selectedIds.length}'
-                      : 'cat_$_effectiveTitle',
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
+              child: _selectionMode
+                  ? Text(
+                      '已选 ${_selectedIds.length} ${(_isTrash || _isVideos) ? '项' : '张'}',
+                      key: ValueKey('sel_${_selectedIds.length}'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    )
+                  : (_isTrash && trashSummary != null && !trashSummary.isEmpty)
+                      ? Column(
+                          key: ValueKey(
+                            'trash_${trashSummary.totalCount}_${trashSummary.totalBytes}',
+                          ),
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _effectiveTitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            Text(
+                              '${_formatStorageMb(trashSummary.totalBytes)} · ${trashSummary.totalCount} 项',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .labelSmall
+                                  ?.copyWith(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w500,
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                    height: 1.15,
+                                  ),
+                            ),
+                          ],
+                        )
+                      : Text(
+                          _effectiveTitle,
+                          key: ValueKey('cat_$_effectiveTitle'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
             ),
             actions: [
               if (_selectionMode)
@@ -1419,10 +1429,12 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
                   TextButton.icon(
                     style: TextButton.styleFrom(
                       foregroundColor: Theme.of(context).colorScheme.error,
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
                     ),
                     onPressed: _organizing ? null : _emptyTrash,
                     icon: const Icon(Icons.delete_sweep_outlined, size: 18),
-                    label: const Text('清空回收站'),
+                    label: const Text('清空'),
                   ),
                 if (_isUncategorized)
                   TextButton.icon(
@@ -1551,35 +1563,13 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
                                           _onLongPressMoveUpdate(d, displayList);
                                         }
                                         ..onLongPressEnd = _onLongPressEnd
-                                        ..onLongPressCancel = () {
-                                          _isDragSelecting = false;
-                                          _dragStartIdx = -1;
-                                          _dragLastIdx = -1;
-                                          _dragBaseSelected = const {};
-                                        };
+                                        ..onLongPressCancel = _finishDragSelect;
                                     },
                                   ),
                                 },
                                 child: CustomScrollView(
                                   controller: _scrollController,
                                   slivers: [
-                                if (_isTrash &&
-                                    trashSummary != null &&
-                                    !trashSummary.isEmpty)
-                                  SliverPadding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      12,
-                                      6,
-                                      12,
-                                      8,
-                                    ),
-                                    sliver: SliverToBoxAdapter(
-                                      child: _buildTrashStorageBanner(
-                                        context,
-                                        trashSummary,
-                                      ),
-                                    ),
-                                  ),
                                 if (!_isTrash)
                                   SliverToBoxAdapter(
                                     child: SingleChildScrollView(
@@ -1885,102 +1875,6 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
     return _isExcluded ? PrivacyLockGate(child: page) : page;
   }
 
-  Widget _buildTrashStorageBanner(
-    BuildContext context,
-    TrashStorageSummary summary,
-  ) {
-    final scheme = Theme.of(context).colorScheme;
-    final hasExpired = summary.hasExpired;
-    final accentColor = hasExpired ? scheme.error : const Color(0xFFD97706);
-
-    return GlassSurfaceCard(
-      borderRadius: BorderRadius.circular(18),
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: accentColor.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(
-                  hasExpired
-                      ? Icons.auto_delete_outlined
-                      : Icons.storage_rounded,
-                  size: 18,
-                  color: accentColor,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '回收站照片仍占本地存储 ${_formatStorageMb(summary.totalBytes)}（共 ${summary.totalCount} 张）',
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                            fontWeight: FontWeight.w600,
-                            height: 1.3,
-                          ),
-                    ),
-                    if (hasExpired) ...[
-                      const SizedBox(height: 3),
-                      Text(
-                        '其中 ${summary.expiredCount} 张已超过 30 天，建议清理释放空间',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: scheme.error,
-                              fontWeight: FontWeight.w600,
-                            ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              if (hasExpired)
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    foregroundColor: scheme.error,
-                    side: BorderSide(
-                      color: scheme.error.withValues(alpha: 0.45),
-                    ),
-                  ),
-                  onPressed: _organizing
-                      ? null
-                      : () => _cleanExpiredTrash(summary.expiredPhotoIds),
-                  icon: const Icon(Icons.schedule_rounded, size: 16),
-                  label: const Text('清理 30 天前'),
-                ),
-              FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  backgroundColor: scheme.error,
-                  foregroundColor: scheme.onError,
-                ),
-                onPressed: _organizing ? null : _emptyTrash,
-                icon: const Icon(Icons.delete_sweep_outlined, size: 16),
-                label: const Text('一键清空'),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildSelectionActionsRow(BuildContext context) {
     final hasSelection = _selectedIds.isNotEmpty;
     final isSingle = _selectedIds.length == 1;
@@ -2129,20 +2023,25 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
       itemCount: items.length,
       itemBuilder: (context, index) {
         final item = items[index];
+        final globalIdx =
+            fullDisplayList.indexWhere((e) => e.photoId == item.photoId);
         final selected = _selectedIds.contains(item.photoId);
         final removing = _removingIds.contains(item.photoId);
         final tileKey = _tileKeys.putIfAbsent(item.photoId, GlobalKey.new);
         final relayoutDelta = _relayoutDeltas[item.photoId];
+        final countdown = (_isTrash && item.deletedAt != null)
+            ? AppFormatters.formatTrashCountdown(item.deletedAt!)
+            : null;
         final tile = _PhotoGridTile(
           key: ValueKey('tile_${item.photoId}'),
           photo: item,
           selected: selected,
           removing: removing,
           selectionMode: _selectionMode,
+          trashCountdownLabel: countdown?.label,
+          trashCountdownUrgent: countdown?.urgent ?? false,
           onTap: () {
             if (removing) return;
-            final globalIdx =
-                fullDisplayList.indexWhere((e) => e.photoId == item.photoId);
             _openDetail(fullDisplayList, globalIdx >= 0 ? globalIdx : 0);
           },
           onToggleSelection: () {
@@ -2156,23 +2055,28 @@ class _CategoryPhotosPageState extends ConsumerState<CategoryPhotosPage>
             });
           },
         );
-        return KeyedSubtree(
-          key: tileKey,
-          child: relayoutDelta == null
-              ? tile
-              : AnimatedBuilder(
-                  animation: _relayoutCurve,
-                  child: RepaintBoundary(child: tile),
-                  builder: (_, child) {
-                    final offset = Offset.lerp(
-                      relayoutDelta,
-                      Offset.zero,
-                      _relayoutCurve.value,
-                    )!;
-                    return Transform.translate(offset: offset, child: child);
-                  },
-                ),
+        final trackedTile = DragSelectTileTracker(
+          registry: _dragRegistry,
+          index: globalIdx >= 0 ? globalIdx : index,
+          child: KeyedSubtree(
+            key: tileKey,
+            child: relayoutDelta == null
+                ? tile
+                : AnimatedBuilder(
+                    animation: _relayoutCurve,
+                    child: RepaintBoundary(child: tile),
+                    builder: (_, child) {
+                      final offset = Offset.lerp(
+                        relayoutDelta,
+                        Offset.zero,
+                        _relayoutCurve.value,
+                      )!;
+                      return Transform.translate(offset: offset, child: child);
+                    },
+                  ),
+          ),
         );
+        return trackedTile;
       },
     );
   }
@@ -2484,6 +2388,8 @@ class _PhotoGridTile extends StatelessWidget {
     required this.selected,
     this.removing = false,
     required this.selectionMode,
+    this.trashCountdownLabel,
+    this.trashCountdownUrgent = false,
     required this.onTap,
     this.onToggleSelection,
   });
@@ -2492,6 +2398,8 @@ class _PhotoGridTile extends StatelessWidget {
   final bool selected;
   final bool removing;
   final bool selectionMode;
+  final String? trashCountdownLabel;
+  final bool trashCountdownUrgent;
   final VoidCallback onTap;
   final VoidCallback? onToggleSelection;
 
@@ -2535,9 +2443,39 @@ class _PhotoGridTile extends StatelessWidget {
                       isGif: isGif,
                     ),
                   ),
-                  if (photo.privacyFlag)
+                  if (trashCountdownLabel != null &&
+                      trashCountdownLabel!.isNotEmpty)
                     Positioned(
                       top: 4,
+                      left: 4,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 1.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: trashCountdownUrgent
+                              ? const Color(0xE0D9384A)
+                              : Colors.black.withValues(alpha: 0.58),
+                          borderRadius: BorderRadius.circular(5),
+                        ),
+                        child: Text(
+                          trashCountdownLabel!,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w700,
+                            height: 1.15,
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (photo.privacyFlag)
+                    Positioned(
+                      top: (trashCountdownLabel != null &&
+                              trashCountdownLabel!.isNotEmpty)
+                          ? 24
+                          : 4,
                       left: 4,
                       child: Container(
                         padding: const EdgeInsets.symmetric(

@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:photo_manager/photo_manager.dart';
@@ -5,9 +6,9 @@ import 'package:photo_manager/photo_manager.dart';
 import '../../app/providers.dart';
 import '../../core/constants/system_categories.dart';
 import '../../data/database/app_database.dart';
-import '../../shared/widgets/asset_thumbnail.dart';
-
 import '../../shared/widgets/app_toast.dart';
+import '../../shared/widgets/asset_thumbnail.dart';
+import '../../shared/widgets/drag_select_auto_scroller.dart';
 enum _PickerSourceMode { folder, virtualAlbum }
 
 /// QQ 风格全屏相册选图器：
@@ -202,10 +203,20 @@ class _GalleryPickerPage extends StatefulWidget {
   State<_GalleryPickerPage> createState() => _GalleryPickerPageState();
 }
 
-class _GalleryPickerPageState extends State<_GalleryPickerPage> {
+class _GalleryPickerPageState extends State<_GalleryPickerPage>
+    with TickerProviderStateMixin {
   static const int _pageSize = 120;
   final List<AssetEntity> _selected = [];
   final ScrollController _scrollController = ScrollController();
+  final GlobalKey _gridViewportKey = GlobalKey();
+  final DragSelectItemRegistry _dragRegistry = DragSelectItemRegistry();
+  late final DragSelectAutoScroller _dragAutoScroller;
+  bool _isDragSelecting = false;
+  bool _dragSelectValue = true;
+  int _dragStartIdx = -1;
+  int _dragLastIdx = -1;
+  List<AssetEntity> _dragBaseSelected = const [];
+  bool _dragLimitNotified = false;
 
   _PickerSourceMode _sourceMode = _PickerSourceMode.folder;
   late _PickerAlbumInfo _currentAlbum = widget.initialAlbum;
@@ -231,12 +242,116 @@ class _GalleryPickerPageState extends State<_GalleryPickerPage> {
   void initState() {
     super.initState();
     _scrollController.addListener(_onScroll);
+    _dragAutoScroller = DragSelectAutoScroller(
+      vsync: this,
+      scrollController: _scrollController,
+      viewportKey: _gridViewportKey,
+      onAutoScrollStep: (globalPos) {
+        if (!_isDragSelecting || _dragStartIdx < 0) return;
+        _updateDragSelectionAt(globalPos, fromAutoScroll: true);
+      },
+    );
   }
 
   @override
   void dispose() {
+    _dragAutoScroller.dispose();
+    _dragRegistry.clear();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  void _onLongPressStart(LongPressStartDetails details) {
+    final hitIdx = _dragRegistry.hitTestIndex(details.globalPosition);
+    if (hitIdx < 0 || hitIdx >= _assets.length) return;
+    final asset = _assets[hitIdx];
+    final alreadySelected = _selected.any((e) => e.id == asset.id);
+    if (!alreadySelected && _selected.length >= widget.maxSelection) {
+      showAppSnackBar(context, '最多只能选择 ${widget.maxSelection} 张图片');
+      return;
+    }
+    _dragRegistry.triggerSelectionHaptic(minInterval: Duration.zero);
+    _dragBaseSelected = List<AssetEntity>.from(_selected);
+    _dragStartIdx = hitIdx;
+    _dragLastIdx = hitIdx;
+    _dragSelectValue = !alreadySelected;
+    _dragLimitNotified = false;
+    _isDragSelecting = true;
+    _dragAutoScroller.updatePointer(details.globalPosition);
+    setState(() {
+      if (_dragSelectValue) {
+        if (!_selected.any((e) => e.id == asset.id) &&
+            _selected.length < widget.maxSelection) {
+          _selected.add(asset);
+        }
+      } else {
+        _selected.removeWhere((e) => e.id == asset.id);
+      }
+    });
+  }
+
+  void _onLongPressMoveUpdate(LongPressMoveUpdateDetails details) {
+    if (!_isDragSelecting || _dragStartIdx < 0) return;
+    _dragAutoScroller.updatePointer(details.globalPosition);
+    _updateDragSelectionAt(details.globalPosition);
+  }
+
+  void _updateDragSelectionAt(
+    Offset globalPosition, {
+    bool fromAutoScroll = false,
+  }) {
+    if (_assets.isEmpty || _dragStartIdx < 0) return;
+    final hitIdx = _dragRegistry.hitTestIndex(
+      globalPosition,
+      allowNearestFallback: true,
+    );
+    if (hitIdx < 0 || hitIdx >= _assets.length || hitIdx == _dragLastIdx) {
+      return;
+    }
+    _dragLastIdx = hitIdx;
+    if (!fromAutoScroll || (hitIdx % 2 == 0)) {
+      _dragRegistry.triggerSelectionHaptic();
+    }
+    final lo = (_dragStartIdx < hitIdx ? _dragStartIdx : hitIdx)
+        .clamp(0, _assets.length - 1);
+    final hi = (_dragStartIdx < hitIdx ? hitIdx : _dragStartIdx)
+        .clamp(lo, _assets.length - 1);
+    final next = List<AssetEntity>.from(_dragBaseSelected);
+    var hitLimit = false;
+    for (var i = lo; i <= hi; i++) {
+      final candidate = _assets[i];
+      final existingIdx = next.indexWhere((e) => e.id == candidate.id);
+      if (_dragSelectValue) {
+        if (existingIdx == -1) {
+          if (next.length < widget.maxSelection) {
+            next.add(candidate);
+          } else {
+            hitLimit = true;
+          }
+        }
+      } else if (existingIdx != -1) {
+        next.removeAt(existingIdx);
+      }
+    }
+    if (hitLimit && !_dragLimitNotified) {
+      _dragLimitNotified = true;
+      showAppSnackBar(context, '最多只能选择 ${widget.maxSelection} 张图片');
+    }
+    setState(() {
+      _selected
+        ..clear()
+        ..addAll(next);
+    });
+  }
+
+  void _finishDragSelect() {
+    _dragAutoScroller.stop();
+    if (!_isDragSelecting) return;
+    _isDragSelecting = false;
+    _dragStartIdx = -1;
+    _dragLastIdx = -1;
+    _dragBaseSelected = const [];
+    _dragLimitNotified = false;
   }
 
   void _onScroll() {
@@ -516,6 +631,7 @@ class _GalleryPickerPageState extends State<_GalleryPickerPage> {
             ),
             Expanded(
               child: Stack(
+                key: _gridViewportKey,
                 children: [
                   _loadingAlbum
                       ? const Center(child: CircularProgressIndicator())
@@ -529,34 +645,61 @@ class _GalleryPickerPageState extends State<_GalleryPickerPage> {
                                     ?.copyWith(color: scheme.onSurfaceVariant),
                               ),
                             )
-                          : GridView.builder(
-                              controller: _scrollController,
-                              padding: const EdgeInsets.all(2),
-                              gridDelegate:
-                                  SliverGridDelegateWithFixedCrossAxisCount(
-                                crossAxisCount: crossAxisCount,
-                                crossAxisSpacing: 2,
-                                mainAxisSpacing: 2,
-                              ),
-                              itemCount: _assets.length +
-                                  (_loadingMore ? crossAxisCount : 0),
-                              itemBuilder: (context, index) {
-                                if (index >= _assets.length) {
-                                  return ColoredBox(
-                                    color: scheme.surfaceContainer,
-                                  );
-                                }
-                                final asset = _assets[index];
-                                final selIdx = _selected
-                                    .indexWhere((e) => e.id == asset.id);
-                                final isSelected = selIdx != -1;
-                                return _PickerGridCell(
-                                  asset: asset,
-                                  selectedNumber: isSelected ? selIdx + 1 : null,
-                                  onTapImage: () => _openPreview(_assets, index),
-                                  onTapCheckbox: () => _toggleSelect(asset),
-                                );
+                          : RawGestureDetector(
+                              gestures: {
+                                LongPressGestureRecognizer:
+                                    GestureRecognizerFactoryWithHandlers<
+                                        LongPressGestureRecognizer>(
+                                  () => LongPressGestureRecognizer(
+                                    duration: const Duration(milliseconds: 240),
+                                  ),
+                                  (instance) {
+                                    instance
+                                      ..onLongPressStart = _onLongPressStart
+                                      ..onLongPressMoveUpdate =
+                                          _onLongPressMoveUpdate
+                                      ..onLongPressEnd = (_) {
+                                        _finishDragSelect();
+                                      }
+                                      ..onLongPressCancel = _finishDragSelect;
+                                  },
+                                ),
                               },
+                              child: GridView.builder(
+                                controller: _scrollController,
+                                padding: const EdgeInsets.all(2),
+                                gridDelegate:
+                                    SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: crossAxisCount,
+                                  crossAxisSpacing: 2,
+                                  mainAxisSpacing: 2,
+                                ),
+                                itemCount: _assets.length +
+                                    (_loadingMore ? crossAxisCount : 0),
+                                itemBuilder: (context, index) {
+                                  if (index >= _assets.length) {
+                                    return ColoredBox(
+                                      color: scheme.surfaceContainer,
+                                    );
+                                  }
+                                  final asset = _assets[index];
+                                  final selIdx = _selected
+                                      .indexWhere((e) => e.id == asset.id);
+                                  final isSelected = selIdx != -1;
+                                  return DragSelectTileTracker(
+                                    registry: _dragRegistry,
+                                    index: index,
+                                    child: _PickerGridCell(
+                                      asset: asset,
+                                      selectedNumber:
+                                          isSelected ? selIdx + 1 : null,
+                                      onTapImage: () =>
+                                          _openPreview(_assets, index),
+                                      onTapCheckbox: () => _toggleSelect(asset),
+                                    ),
+                                  );
+                                },
+                              ),
                             ),
                   if (_albumDropdownOpen) ...[
                     Positioned.fill(

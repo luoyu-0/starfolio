@@ -25,6 +25,7 @@ import '../../shared/widgets/asset_thumbnail.dart';
 import '../../shared/widgets/liquid_glass.dart';
 import '../../shared/widgets/motion_widgets.dart';
 import '../../shared/widgets/section_card.dart';
+import '../../shared/widgets/starfolio_confirm_dialog.dart';
 import '../editor/image_editor_page.dart';
 import '../pipeline/classification_pipeline.dart';
 import '../settings/character_glossary_sheet.dart';
@@ -897,6 +898,13 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
   Future<void> _moveCurrentToTrash() async {
     final photo = _currentPhoto;
     if (photo == null || photo.isTrashed) return;
+    final confirmed = await showMoveToTrashConfirmDialog(
+      context,
+      count: 1,
+      isVideoOnly: photo.isVideo,
+    );
+    if (!confirmed || !mounted) return;
+
     final removedIndex = _currentIndex;
     final db = ref.read(appDatabaseProvider);
     final revisionNotifier = ref.read(dataRevisionProvider.notifier);
@@ -907,26 +915,6 @@ class _PhotoDetailPageState extends ConsumerState<PhotoDetailPage> {
       revisionNotifier.state++;
       if (!mounted) return;
       _removeItemAtAndSync(removedIndex);
-      showAppSnackBarWithMessenger(messenger, photo.isVideo ? '已将视频移入回收站' : '已移入回收站', action: SnackBarAction(
-            label: '撤销',
-            onPressed: () async {
-              await db.restorePhotosFromTrash([photo.photoId]);
-              revisionNotifier.state++;
-              if (!mounted) return;
-              final restored = await db.getPhotoDetail(photo.photoId);
-              if (!mounted || restored == null) return;
-              setState(() {
-                final copy = List<PhotoWithClassification>.from(_photos);
-                final insertAt = removedIndex.clamp(0, copy.length);
-                copy.insert(insertAt, restored);
-                _photos = copy;
-                _currentIndex = insertAt;
-              });
-              if (_pageController.hasClients) {
-                _pageController.jumpToPage(_currentIndex);
-              }
-            },
-          ));
     } catch (e) {
       if (!mounted) return;
       showAppSnackBarWithMessenger(messenger, '移入回收站失败：$e');

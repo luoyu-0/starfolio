@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:photo_manager/photo_manager.dart';
@@ -9,11 +10,11 @@ import '../../core/constants/system_categories.dart';
 import '../../core/utils/formatters.dart';
 import '../../data/models/domain_models.dart';
 import '../../data/services/external_picker_service.dart';
+import '../../shared/widgets/app_toast.dart';
 import '../../shared/widgets/asset_thumbnail.dart';
+import '../../shared/widgets/drag_select_auto_scroller.dart';
 import '../../shared/widgets/liquid_glass.dart';
 import '../../shared/widgets/photo_selection_badge.dart';
-
-import '../../shared/widgets/app_toast.dart';
 enum _ExtPickerSourceMode { virtualAlbum, folder }
 
 class _ExtSelectableItem {
@@ -80,11 +81,21 @@ class ExternalMediaPickerPage extends ConsumerStatefulWidget {
 }
 
 class _ExternalMediaPickerPageState
-    extends ConsumerState<ExternalMediaPickerPage> {
+    extends ConsumerState<ExternalMediaPickerPage>
+    with TickerProviderStateMixin {
   static const int _maxMultiSelection = 50;
   static const int _pageSize = 120;
 
   final ScrollController _scrollCtrl = ScrollController();
+  final GlobalKey _gridViewportKey = GlobalKey();
+  final DragSelectItemRegistry _dragRegistry = DragSelectItemRegistry();
+  late final DragSelectAutoScroller _dragAutoScroller;
+  bool _isDragSelecting = false;
+  bool _dragSelectValue = true;
+  int _dragStartIdx = -1;
+  int _dragLastIdx = -1;
+  List<_ExtSelectableItem> _dragBaseSelected = const [];
+  bool _dragLimitNotified = false;
   final TextEditingController _searchCtrl = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
   Timer? _searchDebounce;
@@ -124,16 +135,123 @@ class _ExternalMediaPickerPageState
   void initState() {
     super.initState();
     _scrollCtrl.addListener(_onScroll);
+    _dragAutoScroller = DragSelectAutoScroller(
+      vsync: this,
+      scrollController: _scrollCtrl,
+      viewportKey: _gridViewportKey,
+      onAutoScrollStep: (globalPos) {
+        if (!_isDragSelecting || _dragStartIdx < 0) return;
+        _updateDragSelectionAt(globalPos, fromAutoScroll: true);
+      },
+    );
     _bootstrap();
   }
 
   @override
   void dispose() {
+    _dragAutoScroller.dispose();
+    _dragRegistry.clear();
     _searchDebounce?.cancel();
     _scrollCtrl.dispose();
     _searchCtrl.dispose();
     _searchFocus.dispose();
     super.dispose();
+  }
+
+  void _onLongPressStart(LongPressStartDetails details) {
+    if (!widget.request.allowMultiple) return;
+    final hitIdx = _dragRegistry.hitTestIndex(details.globalPosition);
+    if (hitIdx < 0 || hitIdx >= _items.length) return;
+    final item = _items[hitIdx];
+    final alreadySelected =
+        _selected.any((e) => e.mediaStoreId == item.mediaStoreId);
+    if (!alreadySelected && _selected.length >= _maxSelection) {
+      showAppSnackBar(context, '单次最多选择 $_maxSelection 项');
+      return;
+    }
+    _dragRegistry.triggerSelectionHaptic(minInterval: Duration.zero);
+    _dragBaseSelected = List<_ExtSelectableItem>.from(_selected);
+    _dragStartIdx = hitIdx;
+    _dragLastIdx = hitIdx;
+    _dragSelectValue = !alreadySelected;
+    _dragLimitNotified = false;
+    _isDragSelecting = true;
+    _dragAutoScroller.updatePointer(details.globalPosition);
+    setState(() {
+      if (_dragSelectValue) {
+        if (!_selected.any((e) => e.mediaStoreId == item.mediaStoreId) &&
+            _selected.length < _maxSelection) {
+          _selected.add(item);
+        }
+      } else {
+        _selected.removeWhere((e) => e.mediaStoreId == item.mediaStoreId);
+      }
+    });
+  }
+
+  void _onLongPressMoveUpdate(LongPressMoveUpdateDetails details) {
+    if (!_isDragSelecting || _dragStartIdx < 0) return;
+    _dragAutoScroller.updatePointer(details.globalPosition);
+    _updateDragSelectionAt(details.globalPosition);
+  }
+
+  void _updateDragSelectionAt(
+    Offset globalPosition, {
+    bool fromAutoScroll = false,
+  }) {
+    if (_items.isEmpty || _dragStartIdx < 0) return;
+    final hitIdx = _dragRegistry.hitTestIndex(
+      globalPosition,
+      allowNearestFallback: true,
+    );
+    if (hitIdx < 0 || hitIdx >= _items.length || hitIdx == _dragLastIdx) {
+      return;
+    }
+    _dragLastIdx = hitIdx;
+    if (!fromAutoScroll || (hitIdx % 2 == 0)) {
+      _dragRegistry.triggerSelectionHaptic();
+    }
+    final lo = (_dragStartIdx < hitIdx ? _dragStartIdx : hitIdx)
+        .clamp(0, _items.length - 1);
+    final hi = (_dragStartIdx < hitIdx ? hitIdx : _dragStartIdx)
+        .clamp(lo, _items.length - 1);
+    final next = List<_ExtSelectableItem>.from(_dragBaseSelected);
+    var hitLimit = false;
+    for (var i = lo; i <= hi; i++) {
+      final candidate = _items[i];
+      final existingIdx =
+          next.indexWhere((e) => e.mediaStoreId == candidate.mediaStoreId);
+      if (_dragSelectValue) {
+        if (existingIdx == -1) {
+          if (next.length < _maxSelection) {
+            next.add(candidate);
+          } else {
+            hitLimit = true;
+          }
+        }
+      } else if (existingIdx != -1) {
+        next.removeAt(existingIdx);
+      }
+    }
+    if (hitLimit && !_dragLimitNotified) {
+      _dragLimitNotified = true;
+      showAppSnackBar(context, '单次最多选择 $_maxSelection 项');
+    }
+    setState(() {
+      _selected
+        ..clear()
+        ..addAll(next);
+    });
+  }
+
+  void _finishDragSelect() {
+    _dragAutoScroller.stop();
+    if (!_isDragSelecting) return;
+    _isDragSelecting = false;
+    _dragStartIdx = -1;
+    _dragLastIdx = -1;
+    _dragBaseSelected = const [];
+    _dragLimitNotified = false;
   }
 
   bool _matchesRequestFilter(PhotoWithClassification p) {
@@ -703,6 +821,7 @@ class _ExternalMediaPickerPageState
                 // 主网格 + 下拉面板
                 Expanded(
                   child: Stack(
+                    key: _gridViewportKey,
                     children: [
                       _loading
                           ? const Center(child: CircularProgressIndicator())
@@ -720,33 +839,62 @@ class _ExternalMediaPickerPageState
                                         ),
                                   ),
                                 )
-                              : GridView.builder(
-                                  controller: _scrollCtrl,
-                                  padding: const EdgeInsets.all(2),
-                                  gridDelegate:
-                                      SliverGridDelegateWithFixedCrossAxisCount(
-                                    crossAxisCount: crossAxisCount,
-                                    crossAxisSpacing: 2,
-                                    mainAxisSpacing: 2,
-                                  ),
-                                  itemCount: _items.length +
-                                      (_loadingMore ? crossAxisCount : 0),
-                                  itemBuilder: (context, index) {
-                                    if (index >= _items.length) {
-                                      return ColoredBox(
-                                        color: scheme.surfaceContainer,
+                              : RawGestureDetector(
+                                  gestures: widget.request.allowMultiple
+                                      ? {
+                                          LongPressGestureRecognizer:
+                                              GestureRecognizerFactoryWithHandlers<
+                                                  LongPressGestureRecognizer>(
+                                            () => LongPressGestureRecognizer(
+                                              duration: const Duration(
+                                                milliseconds: 240,
+                                              ),
+                                            ),
+                                            (instance) {
+                                              instance
+                                                ..onLongPressStart =
+                                                    _onLongPressStart
+                                                ..onLongPressMoveUpdate =
+                                                    _onLongPressMoveUpdate
+                                                ..onLongPressEnd = (_) {
+                                                  _finishDragSelect();
+                                                }
+                                                ..onLongPressCancel =
+                                                    _finishDragSelect;
+                                            },
+                                          ),
+                                        }
+                                      : const {},
+                                  child: GridView.builder(
+                                    controller: _scrollCtrl,
+                                    padding: const EdgeInsets.all(2),
+                                    gridDelegate:
+                                        SliverGridDelegateWithFixedCrossAxisCount(
+                                      crossAxisCount: crossAxisCount,
+                                      crossAxisSpacing: 2,
+                                      mainAxisSpacing: 2,
+                                    ),
+                                    itemCount: _items.length +
+                                        (_loadingMore ? crossAxisCount : 0),
+                                    itemBuilder: (context, index) {
+                                      if (index >= _items.length) {
+                                        return ColoredBox(
+                                          color: scheme.surfaceContainer,
+                                        );
+                                      }
+                                      final item = _items[index];
+                                      final selIdx = _selected.indexWhere(
+                                        (e) =>
+                                            e.mediaStoreId == item.mediaStoreId,
                                       );
-                                    }
-                                    final item = _items[index];
-                                    final selIdx = _selected.indexWhere(
-                                      (e) =>
-                                          e.mediaStoreId == item.mediaStoreId,
-                                    );
-                                    final selectedNumber =
-                                        selIdx >= 0 ? selIdx + 1 : null;
-                                    return GestureDetector(
-                                      onTap: () => _toggleSelect(item),
-                                      child: Stack(
+                                      final selectedNumber =
+                                          selIdx >= 0 ? selIdx + 1 : null;
+                                      return DragSelectTileTracker(
+                                        registry: _dragRegistry,
+                                        index: index,
+                                        child: GestureDetector(
+                                          onTap: () => _toggleSelect(item),
+                                          child: Stack(
                                         fit: StackFit.expand,
                                         children: [
                                           AssetThumbnail(
@@ -838,9 +986,11 @@ class _ExternalMediaPickerPageState
                                             ),
                                         ],
                                       ),
-                                    );
-                                  },
-                                ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
                       if (_dropdownOpen) ...[
                         Positioned.fill(
                           child: GestureDetector(

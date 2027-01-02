@@ -9,6 +9,7 @@ import '../../shared/widgets/asset_thumbnail.dart';
 import '../../shared/widgets/liquid_glass.dart';
 import '../../shared/widgets/photo_selection_badge.dart';
 import '../../shared/widgets/section_card.dart';
+import '../../shared/widgets/starfolio_confirm_dialog.dart';
 import '../pipeline/classification_pipeline.dart';
 
 
@@ -190,31 +191,11 @@ class _DuplicatesPageState extends ConsumerState<DuplicatesPage> {
     }
     if (idsToDelete.isEmpty) return;
 
-    final mode = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('移入回收站（${idsToDelete.length} 张）？'),
-        content: const Text(
-          '默认将选中的重复副本移入「回收站」，并保留每组未勾选的照片。你可随时撤销或恢复，也可在「回收站」彻底清空以释放空间。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            style: TextButton.styleFrom(
-              foregroundColor: Theme.of(ctx).colorScheme.error,
-            ),
-            onPressed: () => Navigator.of(ctx).pop('permanent'),
-            child: const Text('彻底删除'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop('trash'),
-            child: const Text('移入回收站'),
-          ),
-        ],
-      ),
+    final reclaimBytes = _totalSelectedBytes(groups);
+    final mode = await showDuplicateDeleteConfirmDialog(
+      context,
+      count: idsToDelete.length,
+      reclaimSizeLabel: _formatBytes(reclaimBytes),
     );
     if (mode == null || !mounted) return;
 
@@ -227,15 +208,6 @@ class _DuplicatesPageState extends ConsumerState<DuplicatesPage> {
         await db.movePhotosToTrash(idsToDelete);
         _selectedToDelete.clear();
         revNotifier.state++;
-        if (!mounted) return;
-        final messenger = ScaffoldMessenger.of(context);
-        showAppSnackBarWithMessenger(messenger, '已移入回收站（${idsToDelete.length} 张），可在回收站彻底清空', action: SnackBarAction(
-              label: '撤销',
-              onPressed: () async {
-                await db.restorePhotosFromTrash(idsToDelete);
-                revNotifier.state++;
-              },
-            ));
         return;
       }
 

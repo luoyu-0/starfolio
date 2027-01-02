@@ -57,6 +57,25 @@ abstract final class AppFormatters {
     return '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
   }
 
+  /// 格式化回收站剩余自动清理倒计时（默认 30 天有效期）。
+  static ({String label, bool urgent}) formatTrashCountdown(
+    DateTime deletedAt, {
+    DateTime? now,
+    int expireDays = 30,
+  }) {
+    final expireAt = deletedAt.add(Duration(days: expireDays));
+    final remaining = expireAt.difference(now ?? DateTime.now());
+    if (remaining <= Duration.zero) {
+      return (label: '即将清理', urgent: true);
+    }
+    if (remaining.inHours < 24) {
+      final hours = remaining.inHours < 1 ? 1 : remaining.inHours;
+      return (label: '$hours小时', urgent: true);
+    }
+    final days = ((remaining.inSeconds + 3599) ~/ 86400).clamp(1, expireDays);
+    return (label: '$days天', urgent: days <= 3);
+  }
+
   /// 格式化为 `YYYY-MM-DD HH:mm`。
   static String formatDateTimeMinute(DateTime dt, {bool toLocal = false}) {
     final target = toLocal ? dt.toLocal() : dt;
