@@ -16,6 +16,7 @@ import 'api_key_guide_sheet.dart';
 import 'character_glossary_sheet.dart';
 import 'move_ledger_page.dart';
 import 'usage_stats_page.dart';
+import 'widgets/about_section_content.dart';
 import 'widgets/ai_diagnostic_log_sheet.dart';
 import 'widgets/config_backup_sheet.dart';
 import 'widgets/default_folder_opener_sheet.dart';
@@ -62,11 +63,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
   bool _testingConnection = false;
   String? _testMessage;
   bool _testOk = false;
+  bool _aiSectionOpen = false;
+  bool _privacySectionOpen = false;
+  bool _organizeSectionOpen = false;
+  bool _appearanceSectionOpen = false;
   bool _apiAdvancedOpen = false;
   bool _customTemplateOpen = false;
   bool _automationOpen = false;
   bool _classifyAdvancedOpen = false;
-  bool _developerSectionOpen = true;
+  bool _developerSectionOpen = false;
+  bool _aboutSectionOpen = false;
   bool _syncedFromSettings = false;
   int _versionTapCount = 0;
   DateTime? _lastVersionTapAt;
@@ -503,6 +509,94 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
     );
   }
 
+  String _themeModeLabel(ThemeMode mode) {
+    switch (mode) {
+      case ThemeMode.light:
+        return '晴空浅';
+      case ThemeMode.dark:
+        return '深空暗';
+      case ThemeMode.system:
+        return '自动';
+    }
+  }
+
+  Widget _buildCollapsibleSectionCard({
+    Key? cardKey,
+    required IconData icon,
+    required String title,
+    String? subtitle,
+    Widget? trailingBadge,
+    required bool expanded,
+    required VoidCallback onToggle,
+    required Widget child,
+  }) {
+    final g = StarfolioGlassTheme.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    return GlassSurfaceCard(
+      key: cardKey,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: onToggle,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Row(
+                children: [
+                  Icon(icon, size: 18, color: g.accent),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleSmall
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                        if (subtitle != null && subtitle.isNotEmpty) ...[
+                          const SizedBox(height: 1),
+                          Text(
+                            subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context)
+                                .textTheme
+                                .labelSmall
+                                ?.copyWith(
+                                  color: scheme.onSurfaceVariant,
+                                  fontSize: 11,
+                                ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  if (trailingBadge != null) ...[
+                    const SizedBox(width: 8),
+                    trailingBadge,
+                  ],
+                  const SizedBox(width: 4),
+                  AnimatedExpandArrow(expanded: expanded),
+                ],
+              ),
+            ),
+          ),
+          AnimatedExpandableSection(
+            expanded: expanded,
+            child: child,
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -564,7 +658,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    '常用配置一目了然，高阶参数按需展开',
+                    '各大模块默认折叠，按需展开配置',
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
@@ -572,72 +666,69 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                   const SizedBox(height: 14),
 
                   // 1. AI 服务连接
-                  GlassSurfaceCard(
+                  _buildCollapsibleSectionCard(
+                    cardKey: const ValueKey('settings_ai_section_card'),
+                    icon: Icons.auto_awesome_outlined,
+                    title: 'AI 服务连接',
+                    subtitle: settings.primaryModel,
+                    expanded: _aiSectionOpen,
+                    onToggle: () =>
+                        setState(() => _aiSectionOpen = !_aiSectionOpen),
+                    trailingBadge: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: (settings.hasApiKey
+                                ? const Color(0xFF169963)
+                                : Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant)
+                            .withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: Text(
+                        settings.hasApiKey ? '已连接' : '未配置',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: settings.hasApiKey
+                              ? const Color(0xFF169963)
+                              : Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant,
+                        ),
+                      ),
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                'AI 服务连接',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .titleSmall
-                                    ?.copyWith(fontWeight: FontWeight.w700),
-                              ),
-                            ),
-                            TextButton.icon(
-                              onPressed: () => showApiKeyGuideSheet(context),
-                              style: TextButton.styleFrom(
-                                visualDensity: VisualDensity.compact,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 4,
-                                ),
-                                minimumSize: Size.zero,
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              ),
-                              icon: const Icon(
-                                Icons.help_outline_rounded,
-                                size: 15,
-                              ),
-                              label: const Text(
-                                '获取指引',
-                                style: TextStyle(fontSize: 12),
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Container(
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton.icon(
+                            onPressed: () => showApiKeyGuideSheet(context),
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 9,
-                                vertical: 3,
+                                horizontal: 8,
+                                vertical: 4,
                               ),
-                              decoration: BoxDecoration(
-                                color: (settings.hasApiKey
-                                        ? const Color(0xFF169963)
-                                        : Theme.of(context)
-                                            .colorScheme
-                                            .onSurfaceVariant)
-                                    .withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(99),
-                              ),
-                              child: Text(
-                                settings.hasApiKey ? '已连接' : '未配置',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
-                                  color: settings.hasApiKey
-                                      ? const Color(0xFF169963)
-                                      : Theme.of(context)
-                                          .colorScheme
-                                          .onSurfaceVariant,
-                                ),
-                              ),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             ),
-                          ],
+                            icon: const Icon(
+                              Icons.help_outline_rounded,
+                              size: 15,
+                            ),
+                            label: const Text(
+                              '获取指引',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ),
                         ),
-                        const SizedBox(height: 10),
+                        const SizedBox(height: 6),
                         TextField(
                           controller: _apiKeyController,
                           obscureText: _obscureApiKey,
@@ -757,18 +848,20 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                   const SizedBox(height: 12),
 
                   // 2. 扫描与隐私安全（保护应用/游戏内置资源与敏感图）
-                  GlassSurfaceCard(
-                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+                  _buildCollapsibleSectionCard(
+                    cardKey: const ValueKey('settings_privacy_section_card'),
+                    icon: Icons.shield_outlined,
+                    title: '扫描与隐私安全',
+                    subtitle:
+                        '${settings.privacyFilterEnabled ? '敏感拦截已开' : '敏感拦截已关'} · 隐私锁${privacyLockEnabled ? '已开启' : '未开启'}',
+                    expanded: _privacySectionOpen,
+                    onToggle: () => setState(
+                      () => _privacySectionOpen = !_privacySectionOpen,
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Text(
-                          '扫描与隐私安全',
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleSmall
-                              ?.copyWith(fontWeight: FontWeight.w700),
-                        ),
+                        const SizedBox(height: 6),
                         SwitchListTile(
                           contentPadding: EdgeInsets.zero,
                           title: const Text('仅扫描常用用户目录'),
@@ -867,17 +960,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                   const SizedBox(height: 12),
 
                   // 3. 整理、命名与角色词典（高频项外露，物理与后台自动化收拢）
-                  GlassSurfaceCard(
+                  _buildCollapsibleSectionCard(
+                    cardKey: const ValueKey('settings_organize_section_card'),
+                    icon: Icons.folder_special_outlined,
+                    title: '整理、命名与角色词典',
+                    subtitle:
+                        '角色 ${settings.characterGlossary.length} 个 · 后台${BackgroundAutoClassifyMode.label(settings.backgroundAutoClassifyMode)}',
+                    expanded: _organizeSectionOpen,
+                    onToggle: () => setState(
+                      () => _organizeSectionOpen = !_organizeSectionOpen,
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Text(
-                          '整理、命名与角色词典',
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleSmall
-                              ?.copyWith(fontWeight: FontWeight.w700),
-                        ),
                         const SizedBox(height: 10),
                         Wrap(
                           spacing: 8,
@@ -1274,17 +1369,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                   const SizedBox(height: 12),
 
                   // 4. 外观与进阶参数
-                  GlassSurfaceCard(
+                  _buildCollapsibleSectionCard(
+                    cardKey: const ValueKey('settings_appearance_section_card'),
+                    icon: Icons.palette_outlined,
+                    title: '外观风格与识别偏好',
+                    subtitle:
+                        '${_themeModeLabel(settings.themeMode)} · 置信度 ${(settings.confidenceThreshold * 100).round()}%',
+                    expanded: _appearanceSectionOpen,
+                    onToggle: () => setState(
+                      () => _appearanceSectionOpen = !_appearanceSectionOpen,
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Text(
-                          '外观风格',
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleSmall
-                              ?.copyWith(fontWeight: FontWeight.w700),
-                        ),
                         const SizedBox(height: 10),
                         SizedBox(
                           width: double.infinity,
@@ -1502,167 +1599,80 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                   ),
                   if (settings.developerModeEnabled) ...[
                     const SizedBox(height: 12),
-                    GlassSurfaceCard(
-                      key: const ValueKey('settings_developer_options_card'),
+                    _buildCollapsibleSectionCard(
+                      cardKey: const ValueKey('settings_developer_options_card'),
+                      icon: Icons.developer_mode_rounded,
+                      title: '开发者选项',
+                      subtitle: '首次使用预览 · 脱敏诊断日志',
+                      expanded: _developerSectionOpen,
+                      onToggle: () => setState(
+                        () => _developerSectionOpen = !_developerSectionOpen,
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          InkWell(
-                            borderRadius: BorderRadius.circular(10),
-                            onTap: () => setState(
-                              () =>
-                                  _developerSectionOpen = !_developerSectionOpen,
+                          const SizedBox(height: 6),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('切换为首次使用状态（预览新手引导）'),
+                            subtitle: const Text(
+                              '仅在首页预览冷启动新手引导，绝不删除 API Key、规则或相册数据',
                             ),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 2),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    Icons.developer_mode_rounded,
-                                    size: 18,
-                                    color: g.accent,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      '开发者选项',
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .titleSmall
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                    ),
-                                  ),
-                                  AnimatedExpandArrow(
-                                    expanded: _developerSectionOpen,
-                                  ),
-                                ],
-                              ),
+                            value: ref.watch(previewFirstLaunchProvider),
+                            onChanged: (v) {
+                              ref
+                                  .read(previewFirstLaunchProvider.notifier)
+                                  .state = v;
+                              showAppSnackBar(
+                                context,
+                                v
+                                    ? '已开启首次使用预览，返回相册首页即可查看'
+                                    : '已关闭首次使用预览',
+                              );
+                            },
+                          ),
+                          const Divider(height: 12),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('开发者 AI 诊断日志'),
+                            subtitle: const Text(
+                              '仅本地脱敏记录输入输出，不存密钥、原图或敏感拦截正文',
+                            ),
+                            value: settings.aiDiagnosticLogEnabled,
+                            onChanged: (v) => notifier.update(
+                              settings.copyWith(aiDiagnosticLogEnabled: v),
                             ),
                           ),
-                          AnimatedExpandableSection(
-                            expanded: _developerSectionOpen,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                const SizedBox(height: 6),
-                                SwitchListTile(
-                                  contentPadding: EdgeInsets.zero,
-                                  title: const Text('切换为首次使用状态（预览新手引导）'),
-                                  subtitle: const Text(
-                                    '仅在首页预览冷启动新手引导，绝不删除 API Key、规则或相册数据',
-                                  ),
-                                  value: ref.watch(previewFirstLaunchProvider),
-                                  onChanged: (v) {
-                                    ref
-                                        .read(
-                                          previewFirstLaunchProvider.notifier,
-                                        )
-                                        .state = v;
-                                    showAppSnackBar(
-                                      context,
-                                      v
-                                          ? '已开启首次使用预览，返回相册首页即可查看'
-                                          : '已关闭首次使用预览',
-                                    );
-                                  },
-                                ),
-                                const Divider(height: 12),
-                                SwitchListTile(
-                                  contentPadding: EdgeInsets.zero,
-                                  title: const Text('开发者 AI 诊断日志'),
-                                  subtitle: const Text(
-                                    '仅本地脱敏记录输入输出，不存密钥、原图或敏感拦截正文',
-                                  ),
-                                  value: settings.aiDiagnosticLogEnabled,
-                                  onChanged: (v) => notifier.update(
-                                    settings.copyWith(
-                                      aiDiagnosticLogEnabled: v,
-                                    ),
-                                  ),
-                                ),
-                                ListTile(
-                                  contentPadding: EdgeInsets.zero,
-                                  title: const Text('查看与导出诊断日志'),
-                                  trailing: const Icon(
-                                    Icons.chevron_right_rounded,
-                                  ),
-                                  onTap: _openDiagnosticLogs,
-                                ),
-                                const Divider(height: 12),
-                                OutlinedButton.icon(
-                                  onPressed: _exitDeveloperMode,
-                                  icon: const Icon(
-                                    Icons.logout_rounded,
-                                    size: 18,
-                                  ),
-                                  label: const Text('退出开发者模式'),
-                                ),
-                              ],
-                            ),
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('查看与导出诊断日志'),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: _openDiagnosticLogs,
+                          ),
+                          const Divider(height: 12),
+                          OutlinedButton.icon(
+                            onPressed: _exitDeveloperMode,
+                            icon: const Icon(Icons.logout_rounded, size: 18),
+                            label: const Text('退出开发者模式'),
                           ),
                         ],
                       ),
                     ),
                   ],
                   const SizedBox(height: 12),
-                  // 6. 当前版本（连点 5 次进入开发者模式）
-                  GlassSurfaceCard(
-                    key: const ValueKey('settings_version_tile'),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 14,
-                    ),
-                    onTap: _handleVersionTap,
-                    child: Row(
-                      children: [
-                        Text(
-                          '当前版本',
-                          style: Theme.of(context)
-                              .textTheme
-                              .bodyMedium
-                              ?.copyWith(fontWeight: FontWeight.w600),
-                        ),
-                        if (settings.developerModeEnabled) ...[
-                          const SizedBox(width: 8),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: g.accentSoft,
-                              borderRadius: BorderRadius.circular(99),
-                            ),
-                            child: Text(
-                              '开发者',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: g.accent,
-                              ),
-                            ),
-                          ),
-                        ],
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            AppDefaults.appVersionDisplay,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.end,
-                            style: Theme.of(context)
-                                .textTheme
-                                .bodySmall
-                                ?.copyWith(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant,
-                                ),
-                          ),
-                        ),
-                      ],
+                  // 6. 关于我们（产品简介、当前版本、隐私使用声明、反馈与贡献）
+                  _buildCollapsibleSectionCard(
+                    cardKey: const ValueKey('settings_about_card'),
+                    icon: Icons.info_outline_rounded,
+                    title: '关于我们',
+                    subtitle:
+                        '${AppDefaults.appName} ${AppDefaults.appVersionDisplay}',
+                    expanded: _aboutSectionOpen,
+                    onToggle: () =>
+                        setState(() => _aboutSectionOpen = !_aboutSectionOpen),
+                    child: AboutSectionContent(
+                      developerModeEnabled: settings.developerModeEnabled,
+                      onVersionTap: _handleVersionTap,
                     ),
                   ),
                   KeyboardInsetSpacer(extra: baseBottomPad),
