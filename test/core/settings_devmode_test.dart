@@ -306,24 +306,26 @@ void main() {
       expect(find.text('查看与导出诊断日志'), findsOneWidget);
       expect(find.text('退出开发者模式'), findsOneWidget);
 
-      // 开启首次使用预览后，再次连点版本号 5 次退出开发者模式，应同步关闭预览并收起开发者卡片
+      // 开启首次使用预览后，等待前一轮 SnackBar 自动关闭（1.5s）再连点版本号 5 次退出开发者模式
       await tester.tap(find.text('切换为首次使用状态（预览新手引导）'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 1600));
       await tester.pumpAndSettle();
 
       await tester.ensureVisible(versionTile);
       await tester.pumpAndSettle();
       await tester.tap(versionTile);
-      await tester.pump(const Duration(milliseconds: 80));
+      await tester.pump(const Duration(milliseconds: 100));
       await tester.tap(versionTile);
-      await tester.pump(const Duration(milliseconds: 80));
+      await tester.pump(const Duration(milliseconds: 100));
       expect(find.textContaining('再点'), findsNothing);
 
       await tester.tap(versionTile);
-      await tester.pump(const Duration(milliseconds: 80));
+      await tester.pump(const Duration(milliseconds: 250));
       expect(find.text('再点 2 次退出开发者模式'), findsOneWidget);
 
       await tester.tap(versionTile);
-      await tester.pump(const Duration(milliseconds: 80));
+      await tester.pump(const Duration(milliseconds: 250));
       expect(find.text('再点 1 次退出开发者模式'), findsOneWidget);
 
       await tester.tap(versionTile);
