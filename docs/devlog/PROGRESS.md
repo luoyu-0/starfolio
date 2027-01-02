@@ -35,7 +35,8 @@
 - **第 27 轮补丁：修复排他置信度校准误杀（53% 踢回「待归类」）并全应用统一文案「置信度」**：已完成。
 - **第 27 轮 UI 微调：角色词典卡片标签统一移至第二行**：已完成。
 - **第 28 轮：回收站与弹窗精修、丝滑多选自动滚动、30天倒计时/静默清理与后台性能功耗专项优化**：已完成。
-- **第 28 轮补丁：去重页底部按钮改为「删除」、设置页各大模块默认折叠与底部「关于我们」栏**：**已完成、通过全量测试（224/224）并覆盖安装真机 `2710407a`**。
+- **第 28 轮补丁：去重页底部按钮改为「删除」、设置页各大模块默认折叠与底部「关于我们」栏**：已完成。
+- **v1.0.0 (1) 正式版发布**：**已完成正式 Release Keystore 签名配置、全量 224/224 测试、4 份正式签名 APK（分 ABI + 通用全量）与 `SHA256SUMS.txt` 验签归档，打 Tag `v1.0.0` 并发布 GitHub Release**。
 
 ## 本轮完成清单
 
@@ -61,10 +62,12 @@
 
 - `flutter analyze --no-pub`：`No issues found!`（4.3s）
 - `flutter test --no-pub`：224/224 全部通过（含新增设置页默认折叠断言与 4 视口「关于我们」/隐私声明/反馈贡献弹窗测试）
-- 分 ABI Release 构建（`scripts/build_release_split.ps1`）：
-  - `app-arm64-v8a-release.apk`：**35.99 MB**
-  - `app-armeabi-v7a-release.apk`：**29.72 MB**
-  - `app-x86_64-release.apk`：**38.01 MB**
+- 分 ABI Release 正式签名构建（`scripts/build_release_split.ps1` + 通用全量构建，证书 `CN=Starfolio`）：
+  - `Starfolio-v1.0.0-arm64-v8a.apk`：**36.05 MB**
+  - `Starfolio-v1.0.0-armeabi-v7a.apk`：**29.74 MB**
+  - `Starfolio-v1.0.0-x86_64.apk`：**38.14 MB**
+  - `Starfolio-v1.0.0-universal.apk`：**96.04 MB**
+- 全部 4 个 APK 经 `apksigner verify --print-certs` 验签通过，SHA-256 摘要归档至 `SHA256SUMS.txt`（仓库 `dist/` 与签名密钥均通过 `.gitignore` 严格隔离）。
 - 真机实测与优化前后量化对比（`2710407a`，`arm64-v8a`）：
   - 冷启动：`Status: ok`、`LaunchState: COLD`、`TotalTime: 353ms`，进程存活（PID `28693`），本应用零崩溃（logcat crash 中 `13:32:23` 为历史微信崩溃记录）；
   - 后台 `TOTAL PSS`：**191.0 MB → 121.1 MB**（**-36.6%**，低于 MIUI 原生相册当前后台 `152.7 MB`）；

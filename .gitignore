@@ -49,3 +49,9 @@ app.*.map.json
 
 # Local reference materials
 reference/
+
+# Android release signing secrets & local release dist
+android/key.properties
+*.jks
+*.keystore
+/dist/

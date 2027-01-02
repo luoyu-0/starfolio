@@ -2,6 +2,17 @@
 
 > 按日期倒序记录每轮迭代的核心变更、验证结果与 Commit 索引。
 
+## 2027-01-02（v1.0.0 正式版发布）— Android 正式签名配置与首个 Release
+
+- **正式签名配置**：`.gitignore` 新增忽略 `android/key.properties`、`*.jks`、`*.keystore` 与 `/dist/`；`android/app/build.gradle.kts` 支持读取本地 `android/key.properties` 进行正式 Release 签名，未配置时回退 Debug 签名以兼容开源克隆构建。
+- **正式安装包与校验**：
+  - `Starfolio-v1.0.0-arm64-v8a.apk`（36.05 MB，推荐主流 64 位 Android 真机）
+  - `Starfolio-v1.0.0-armeabi-v7a.apk`（29.74 MB，32 位 ARM 设备）
+  - `Starfolio-v1.0.0-x86_64.apk`（38.14 MB，x86_64 模拟器/平板）
+  - `Starfolio-v1.0.0-universal.apk`（96.04 MB，通用全量包）
+  - 证书签发者 `CN=Starfolio`（SHA-256：`f19f4080...1321`），全量附带 `SHA256SUMS.txt`。
+- **验证**：`flutter analyze --no-pub` 0 issues；`flutter test --no-pub` 224/224 全部通过；4 个 APK 均通过 `apksigner verify --print-certs`。
+
 ## 2027-01-02（第二十八轮补丁）— 去重页按钮文案精简、设置页默认折叠与「关于我们」栏
 
 - **重复与相似页文案优化**（`3a1189c`）：`duplicates_page.dart` 底部主按钮从「移入回收站」简化为「删除」，与二次确认弹窗内的「移入回收站 / 彻底删除 / 取消」选项匹配。
