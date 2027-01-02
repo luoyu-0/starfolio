@@ -667,7 +667,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 验证 API Key 区域「获取指引」入口
+      // 先展开「AI 服务连接」验证 API Key 区域「获取指引」入口
+      await tester.tap(find.text('AI 服务连接'));
+      await tester.pumpAndSettle();
       expect(find.text('获取指引'), findsOneWidget);
       await tester.tap(find.text('获取指引'));
       await tester.pumpAndSettle();
@@ -675,7 +677,14 @@ void main() {
       await tester.tap(find.byTooltip('关闭'));
       await tester.pumpAndSettle();
 
-      // 滚动并打开「配置备份与恢复」
+      // 展开「整理、命名与角色词典」并打开「配置备份与恢复」
+      await tester.scrollUntilVisible(
+        find.text('整理、命名与角色词典'),
+        220,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('整理、命名与角色词典'));
+      await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         find.text('配置备份与恢复'),
         220,

@@ -219,12 +219,15 @@ void main() {
     await tester.tap(find.text('设置').last);
     await tester.pumpAndSettle();
 
-    // 展开高级接口与模型下拉框
+    // 先展开「AI 服务连接」再展开高级接口与模型下拉框
+    await tester.tap(find.text('AI 服务连接'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('自定义接口与模型（高级）'));
     await tester.pumpAndSettle();
     expect(find.text('主力模型'), findsOneWidget);
     expect(find.text('复判模型'), findsOneWidget);
-    expect(find.text('qwen3.5-flash'), findsOneWidget);
+    // 折叠头副标题也会展示当前主力模型名
+    expect(find.text('qwen3.5-flash'), findsWidgets);
 
     await tester.tap(find.text('主力模型'));
     await tester.pumpAndSettle();
@@ -666,7 +669,7 @@ void main() {
           matching: find.byType(ListView),
         )
         .first;
-    await tester.drag(settingsList, const Offset(0, -420));
+    await tester.tap(find.text('整理、命名与角色词典'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('自定义'));
     await tester.pumpAndSettle();
@@ -680,12 +683,25 @@ void main() {
     ]) {
       expect(find.text(token), findsOneWidget);
     }
-    await tester.drag(settingsList, const Offset(0, -140));
-    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('{AI标题}'));
     await tester.tap(find.text('{AI标题}'));
     await tester.pumpAndSettle();
-    await tester.drag(settingsList, const Offset(0, -420));
+    await tester.scrollUntilVisible(
+      find.text('外观风格与识别偏好'),
+      260,
+      scrollable: find
+          .descendant(of: settingsList, matching: find.byType(Scrollable))
+          .first,
+    );
+    await tester.tap(find.text('外观风格与识别偏好'));
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('高级识别偏好（阈值 / 并发）'),
+      240,
+      scrollable: find
+          .descendant(of: settingsList, matching: find.byType(Scrollable))
+          .first,
+    );
     await tester.tap(find.text('高级识别偏好（阈值 / 并发）'));
     await tester.pumpAndSettle();
     expect(find.textContaining('单次预算保护上限'), findsNothing);
@@ -1795,6 +1811,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    await tester.tap(find.text('整理、命名与角色词典'));
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('物理整理与后台自动化'),
       260,
@@ -2279,6 +2297,8 @@ void main() {
             matching: find.byType(ListView),
           )
           .first;
+      await tester.tap(find.text('整理、命名与角色词典'));
+      await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         find.text('文件定位方式'),
         220,

@@ -263,13 +263,17 @@ void main() {
       expect(find.text('开发者 AI 诊断日志'), findsNothing);
       expect(find.text('查看与导出诊断日志'), findsNothing);
 
-      // 滚动到底部查看「当前版本」行
-      final versionTile = find.byKey(const ValueKey('settings_version_tile'));
+      // 滚动到底部展开「关于我们」并查看「当前版本」行
+      final aboutCard = find.byKey(const ValueKey('settings_about_card'));
       await tester.scrollUntilVisible(
-        versionTile,
+        aboutCard,
         240,
         scrollable: find.byType(Scrollable).first,
       );
+      await tester.tap(find.text('关于我们'));
+      await tester.pumpAndSettle();
+
+      final versionTile = find.byKey(const ValueKey('settings_version_tile'));
       await tester.ensureVisible(versionTile);
       await tester.pumpAndSettle();
       expect(find.text('当前版本'), findsOneWidget);
@@ -471,6 +475,8 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        await tester.tap(find.text('整理、命名与角色词典'));
+        await tester.pumpAndSettle();
         await tester.scrollUntilVisible(
           find.text('物理整理与后台自动化'),
           240,
@@ -512,6 +518,120 @@ void main() {
         final renameOnlyRect = tester.getRect(find.text('仅重命名'));
         expect((moveRenameRect.top - moveOnlyRect.top).abs(), lessThan(2.0));
         expect((moveOnlyRect.top - renameOnlyRect.top).abs(), lessThan(2.0));
+        expect(tester.takeException(), isNull);
+      });
+    }
+  });
+
+  group('设置页默认折叠与「关于我们」栏（4 视口无溢出）', () {
+    const viewports = <(String, Size, double)>[
+      ('phone_portrait', Size(1080 / 2.75, 2340 / 2.75), 2.75),
+      ('tablet_portrait', Size(1600 / 2.0, 2560 / 2.0), 2.0),
+      ('tablet_landscape_16_10', Size(2560 / 2.0, 1600 / 2.0), 2.0),
+      ('tablet_landscape_4_3', Size(2048 / 2.0, 1536 / 2.0), 2.0),
+    ];
+
+    testWidgets('全部大模块（含已开启的开发者选项）初始均默认折叠', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'developer_mode_enabled': true,
+      });
+      final repo = SettingsRepository(secureStorage: _MemorySecureStorage());
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            settingsRepositoryProvider.overrideWithValue(repo),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const Scaffold(body: SettingsPage()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 外层大模块标题均可见
+      expect(find.text('AI 服务连接'), findsOneWidget);
+      expect(find.text('扫描与隐私安全'), findsOneWidget);
+      expect(find.text('整理、命名与角色词典'), findsOneWidget);
+      expect(find.text('外观风格与识别偏好'), findsOneWidget);
+      expect(find.text('开发者选项'), findsOneWidget);
+      expect(find.text('关于我们'), findsOneWidget);
+
+      // 所有模块内部控件初始均为折叠不可命中态（SizedBox.shrink）
+      expect(find.text('阿里云百炼 API Key').hitTestable(), findsNothing);
+      expect(find.text('仅扫描常用用户目录').hitTestable(), findsNothing);
+      expect(find.text('配置备份与恢复').hitTestable(), findsNothing);
+      expect(find.text('晴空浅').hitTestable(), findsNothing);
+      expect(find.text('退出开发者模式').hitTestable(), findsNothing);
+      expect(find.text('隐私使用声明').hitTestable(), findsNothing);
+      expect(find.text('反馈与贡献').hitTestable(), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    for (final (label, logicalSize, dpr) in viewports) {
+      testWidgets('关于我们及其弹窗在 $label 渲染无溢出', (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final repo = SettingsRepository(secureStorage: _MemorySecureStorage());
+        final db = AppDatabase(NativeDatabase.memory());
+        addTearDown(db.close);
+
+        tester.view.devicePixelRatio = dpr;
+        tester.view.physicalSize = Size(
+          logicalSize.width * dpr,
+          logicalSize.height * dpr,
+        );
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              appDatabaseProvider.overrideWithValue(db),
+              settingsRepositoryProvider.overrideWithValue(repo),
+            ],
+            child: MaterialApp(
+              theme: label.contains('landscape')
+                  ? AppTheme.dark()
+                  : AppTheme.light(),
+              home: const Scaffold(body: SettingsPage()),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.scrollUntilVisible(
+          find.text('关于我们'),
+          240,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(find.text('关于我们'));
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('纯客户端智能相册整理与检索工具'), findsOneWidget);
+        expect(find.text('当前版本'), findsOneWidget);
+        expect(find.text(AppDefaults.appVersionDisplay), findsOneWidget);
+        expect(find.text('隐私使用声明'), findsOneWidget);
+        expect(find.text('反馈与贡献'), findsOneWidget);
+
+        await tester.ensureVisible(find.text('隐私使用声明'));
+        await tester.tap(find.text('隐私使用声明'));
+        await tester.pumpAndSettle();
+        expect(find.text('零自建后端，数据纯本机存储'), findsOneWidget);
+        await tester.tap(find.text('我知道了'));
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(find.text('反馈与贡献'));
+        await tester.tap(find.text('反馈与贡献'));
+        await tester.pumpAndSettle();
+        expect(find.text('开源仓库'), findsOneWidget);
+        expect(find.text('问题反馈（Issue）'), findsOneWidget);
+        await tester.tap(find.text('关闭'));
+        await tester.pumpAndSettle();
+
         expect(tester.takeException(), isNull);
       });
     }
