@@ -426,7 +426,7 @@ class _DuplicatesPageState extends ConsumerState<DuplicatesPage> {
                                 : () => _deleteSelected(groups),
                             icon: const Icon(Icons.delete_outline_rounded,
                                 size: 18),
-                            label: Text(_deleting ? '处理中…' : '移入回收站'),
+                            label: Text(_deleting ? '处理中…' : '删除'),
                           ),
                         ],
                       ),
