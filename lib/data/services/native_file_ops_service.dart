@@ -528,6 +528,23 @@ class NativeFileOpsService {
     }
   }
 
+  /// 调用系统浏览器打开外部 http/https 链接（零第三方依赖）。
+  Future<bool> openExternalUrl(String url) async {
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return false;
+    }
+    try {
+      return await _channel.invokeMethod<bool>(
+            'openExternalUrl',
+            {'url': uri.toString()},
+          ) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// 兼容旧入口：弹出系统文件选择器或标准目录 Intent 打开指定文件夹（不再静默强跳 MT 管理器）。
   Future<bool> openFolder(
     String folderPath, {

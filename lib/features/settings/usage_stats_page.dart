@@ -1,13 +1,14 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/utils/usage_chart_data.dart';
-import '../../shared/widgets/liquid_glass.dart';
-
 import '../../shared/widgets/app_toast.dart';
+import '../../shared/widgets/liquid_glass.dart';
 /// 克制的色盲友好统计图色板（参考 Okabe-Ito 衍生规范）。
 abstract final class _ChartPalette {
   static const Color promptBlue = Color(0xFF2563EB);
@@ -28,6 +29,8 @@ enum _UsageSection {
 /// Token 消耗总览与模型对比可视化页面（纯 Flutter `CustomPainter`，零新增依赖）。
 class UsageStatsPage extends ConsumerStatefulWidget {
   const UsageStatsPage({super.key});
+
+  static const String bailianConsoleUrl = 'https://bailian.console.aliyun.com/';
 
   @override
   ConsumerState<UsageStatsPage> createState() => _UsageStatsPageState();
@@ -86,6 +89,26 @@ class _UsageStatsPageState extends ConsumerState<UsageStatsPage> {
     ref.invalidate(dbModelUsageProvider);
     ref.invalidate(dbDailyUsageProvider);
     showAppSnackBar(context, '已刷新最新统计');
+  }
+
+  Future<void> _openBailianConsole() async {
+    final ok = await ref
+        .read(nativeFileOpsServiceProvider)
+        .openExternalUrl(UsageStatsPage.bailianConsoleUrl);
+    if (ok || !mounted) return;
+    await Clipboard.setData(
+      const ClipboardData(text: UsageStatsPage.bailianConsoleUrl),
+    );
+    if (!mounted) return;
+    showAppSnackBar(context, '无法直接打开浏览器，已复制百炼控制台链接');
+  }
+
+  Future<void> _copyBailianConsoleUrl() async {
+    await Clipboard.setData(
+      const ClipboardData(text: UsageStatsPage.bailianConsoleUrl),
+    );
+    if (!mounted) return;
+    showAppSnackBar(context, '已复制百炼控制台链接');
   }
 
   @override
@@ -292,6 +315,76 @@ class _UsageStatsPageState extends ConsumerState<UsageStatsPage> {
                                   ],
                                 ),
                               ],
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+
+                      // 1.5 直达阿里云百炼官方控制台查看实时账单与模型成本
+                      GlassSurfaceCard(
+                        key: const ValueKey('usage_bailian_console_card'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                        onTap: _openBailianConsole,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.translucent,
+                          onLongPress: _copyBailianConsoleUrl,
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 34,
+                                height: 34,
+                                decoration: BoxDecoration(
+                                  color: StarfolioGlassTheme.of(context)
+                                      .accentSoft,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Icon(
+                                  Icons.account_balance_wallet_outlined,
+                                  size: 18,
+                                  color: StarfolioGlassTheme.of(context).accent,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '前往阿里云百炼控制台',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleSmall
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '查看官方实时账单与各模型最新成本 · bailian.console.aliyun.com',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelSmall
+                                          ?.copyWith(
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Icon(
+                                Icons.open_in_new_rounded,
+                                size: 18,
+                                color: StarfolioGlassTheme.of(context).accent,
+                              ),
                             ],
                           ),
                         ),

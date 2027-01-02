@@ -576,6 +576,8 @@ void main() {
       expect(find.text('扫描与隐私安全'), findsOneWidget);
       expect(find.text('整理、命名与角色词典'), findsOneWidget);
       expect(find.text('外观风格与识别偏好'), findsOneWidget);
+      expect(find.text('用量与模型对比'), findsOneWidget);
+      expect(find.textContaining('已索引'), findsNothing);
       expect(find.text('开发者选项'), findsOneWidget);
       expect(find.text('关于我们'), findsOneWidget);
 

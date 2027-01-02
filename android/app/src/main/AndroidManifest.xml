@@ -107,6 +107,10 @@
             <action android:name="android.intent.action.VIEW"/>
             <data android:mimeType="video/*"/>
         </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="https"/>
+        </intent>
         <package android:name="bin.mt.plus"/>
         <package android:name="bin.mt.plus.canary"/>
     </queries>

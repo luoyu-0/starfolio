@@ -549,6 +549,7 @@ void main() {
       // 默认展开的核心卡片（已移除两张模型柱状对比卡片）
       expect(find.text('用量与模型对比'), findsOneWidget);
       expect(find.text('累计消耗总览'), findsOneWidget);
+      expect(find.text('前往阿里云百炼控制台'), findsOneWidget);
       expect(find.text('每日消耗趋势'), findsOneWidget);
       expect(find.text('各模型实际消耗对比'), findsNothing);
       expect(find.text('各模型输入/输出占比'), findsOneWidget);

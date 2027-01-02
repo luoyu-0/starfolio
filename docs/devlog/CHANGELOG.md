@@ -7,6 +7,7 @@
 - **重复与相似页文案优化**（`3a1189c`）：`duplicates_page.dart` 底部主按钮从「移入回收站」简化为「删除」，与二次确认弹窗内的「移入回收站 / 彻底删除 / 取消」选项匹配。
 - **设置页大模块统一默认折叠**：`settings_page.dart` 新增统一 `_buildCollapsibleSectionCard`，将「AI 服务连接」「扫描与隐私安全」「整理、命名与角色词典」「外观风格与识别偏好」「开发者选项」「关于我们」统一改造为与开发者选项一致的可折叠卡片并默认全部折叠，折叠头保留紧凑状态摘要（主力模型、连接状态、隐私锁状态、角色数、后台模式、主题与置信度）。连点版本号 5 次解锁开发者模式时自动展开开发者选项便于立即操作。
 - **底部新增「关于我们」折叠栏**：抽离 `lib/features/settings/widgets/about_section_content.dart`，收纳产品简介、当前版本（含 5 连击开发者彩蛋）、隐私使用声明弹窗（4 条本地存储/离线拦截/最小权限/API 直连说明）与反馈与贡献弹窗（GitHub 仓库及 Issue 链接一键复制，零新增依赖）。
+- **设置页「用量与模型对比」入口精简与控制台直达**：`settings_page.dart` 移除「已索引 XX 张」，直接以「用量与模型对比」作为行标题并统一左侧图标样式；`FileOpsHandler.kt` 与 `native_file_ops_service.dart` 新增零依赖 `openExternalUrl`（严格校验 `http/https`）；`usage_stats_page.dart` 新增「前往阿里云百炼控制台」入口卡（`https://bailian.console.aliyun.com/`，失败自动回退复制并提示，支持长按复制）。
 - **开发版本彩蛋对称退出**：`settings_page.dart` 中 `_handleVersionTap` 支持连点版本号 5 次进入开发者模式后，再次连点 5 次对称退出（第 3、4 次提示「再点 2/1 次退出开发者模式」，第 5 次同步关闭首次使用预览并收起「开发者选项」）。
 - **验证**：`flutter analyze --no-pub` 0 issues；`flutter test --no-pub` 224/224 全部通过（含新增默认折叠与 4 视口「关于我们」弹窗测试）。
 

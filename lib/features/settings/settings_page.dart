@@ -608,7 +608,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
   Widget build(BuildContext context) {
     super.build(context);
     final settings = ref.watch(settingsProvider);
-    final stats = ref.watch(libraryStatsProvider).valueOrNull;
     final notifier = ref.read(settingsProvider.notifier);
     final g = StarfolioGlassTheme.of(context);
     final useBottomInset = MediaQuery.sizeOf(context).width < 720;
@@ -1566,7 +1565,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                   ),
                   const SizedBox(height: 12),
 
-                  // 5. 紧凑索引与花费概览
+                  // 5. 用量与模型对比
                   GlassSurfaceCard(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 16,
@@ -1575,29 +1574,36 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                     onTap: () => _openUsageStats(context),
                     child: Row(
                       children: [
-                        Text(
-                          '已索引 ${stats?.totalPhotos ?? 0} 张',
-                          style: Theme.of(context)
-                              .textTheme
-                              .bodyMedium
-                              ?.copyWith(fontWeight: FontWeight.w600),
+                        Icon(
+                          Icons.insights_rounded,
+                          size: 18,
+                          color: g.accent,
                         ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            '用量与模型对比 · ¥${settings.estimatedCostCny.toStringAsFixed(4)}',
+                            '用量与模型对比',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.end,
                             style: Theme.of(context)
                                 .textTheme
-                                .bodySmall
-                                ?.copyWith(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant,
-                                ),
+                                .titleSmall
+                                ?.copyWith(fontWeight: FontWeight.w700),
                           ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '¥${settings.estimatedCostCny.toStringAsFixed(4)}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context)
+                              .textTheme
+                              .bodySmall
+                              ?.copyWith(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                              ),
                         ),
                         const SizedBox(width: 2),
                         const Icon(Icons.chevron_right_rounded, size: 18),

@@ -219,6 +219,10 @@ class FileOpsHandler(
                     }
                 }
             }
+            "openExternalUrl" -> {
+                val url = call.argument<String>("url")?.trim().orEmpty()
+                result.success(openExternalUrl(url))
+            }
             else -> result.notImplemented()
         }
     }
@@ -1467,6 +1471,26 @@ class FileOpsHandler(
             }
         }
         return deletedIds
+    }
+
+    private fun openExternalUrl(rawUrl: String): Boolean {
+        val uri = try {
+            Uri.parse(rawUrl)
+        } catch (_: Exception) {
+            return false
+        }
+        val scheme = uri.scheme?.lowercase(Locale.US) ?: return false
+        if (scheme != "http" && scheme != "https") return false
+        return try {
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                addCategory(Intent.CATEGORY_BROWSABLE)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            activity.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun errorOutcome(photoId: String, srcPath: String, message: String): Map<String, Any?> {
